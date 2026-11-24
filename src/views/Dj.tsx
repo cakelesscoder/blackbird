@@ -147,19 +147,11 @@ function ScrollingWave({ deck }: { deck: number }) {
   };
 
   return (
-    <div className={`wave-strip deck-${deck}`} onDragOver={(e) => e.preventDefault()} onDrop={(e) => dropToDeck(e, deck)}>
+    <div className={`wave-strip deck-${deck}`} data-drop={`deck-${deck}`}>
       <span className="wave-tag">{DECK_NAMES[deck]}</span>
       <canvas ref={ref} onPointerDown={onDown} onWheel={(e) => setSpan((s) => Math.max(3, Math.min(40, s * (e.deltaY > 0 ? 1.15 : 0.87))))} />
     </div>
   );
-}
-
-function dropToDeck(e: React.DragEvent, deck: number) {
-  e.preventDefault();
-  const raw = e.dataTransfer.getData("application/x-deckify-songs");
-  if (!raw) return;
-  const songs: Song[] = JSON.parse(raw);
-  if (songs[0]) cmd.deckLoad(deck, songs[0]);
 }
 
 function Overview({ deck }: { deck: number }) {
@@ -240,7 +232,7 @@ function DeckPanel({ deck }: { deck: number }) {
   const nudge = (v: number) => cmd.deckSet(deck, "nudge", v);
 
   return (
-    <div className={`deck deck-${deck}`} onDragOver={(e) => e.preventDefault()} onDrop={(e) => dropToDeck(e, deck)}>
+    <div className={`deck deck-${deck}`} data-drop={`deck-${deck}`}>
       <div className="deck-top">
         {song?.coverArt ? <img className="deck-art" src={coverUrl(song.coverArt, 96)} alt="" /> : <div className="deck-art empty">{DECK_NAMES[deck]}</div>}
         <div className="deck-meta">

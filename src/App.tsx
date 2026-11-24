@@ -7,6 +7,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { Sidebar } from "./components/Sidebar";
 import { EqPanel, NowPlayingPanel, QueuePanel } from "./components/Panels";
 import { ContextMenu, Toasts } from "./components/ContextMenu";
+import { DragGhost } from "./components/DragGhost";
 import { IBack, IForward, ISearch } from "./components/Icons";
 import { Login } from "./views/Login";
 import { Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search } from "./views/Library";
@@ -25,6 +26,7 @@ export default function App() {
       <Shell main={<Main />} render={renderPanel} />
       <ContextMenu />
       <Toasts />
+      <DragGhost />
       <OutputError />
     </>
   );

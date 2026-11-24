@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { cmd, EqSettings, Song } from "../lib/api";
+import { cmd, EqSettings } from "../lib/api";
+import { beginDrag, useDnd } from "../lib/dnd";
 import { useApp } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
 import { ITrash } from "./Icons";
@@ -9,8 +10,7 @@ import { ITrash } from "./Icons";
 export function QueuePanel() {
   const p = useApp((s) => s.player);
   const ref = useRef<HTMLDivElement>(null);
-  const [dragFrom, setDragFrom] = useState<number | null>(null);
-  const [over, setOver] = useState<number | null>(null);
+  const over = useDnd((s) => s.drag?.over ?? null);
   const idx = p?.index ?? -1;
 
   useEffect(() => {
@@ -21,61 +21,36 @@ export function QueuePanel() {
   if (!p) return null;
   const total = p.queue.reduce((a, s) => a + (s.duration ?? 0), 0);
 
-  const onDrop = (e: React.DragEvent, at: number) => {
-    e.preventDefault();
-    const ext = e.dataTransfer.getData("application/x-deckify-songs");
-    if (ext) {
-      const songs: Song[] = JSON.parse(ext);
-      // insert at position: queue_add only supports next/append, so append then move
-      cmd.queueAdd(songs, false).then(async () => {
-        const n = p.queue.length;
-        for (let k = 0; k < songs.length; k++) await cmd.queueMove(n + k, Math.min(at + k, n + k));
-      });
-    } else if (dragFrom != null && dragFrom !== at) {
-      cmd.queueMove(dragFrom, at > dragFrom ? at - 1 : at);
-    }
-    setDragFrom(null);
-    setOver(null);
-  };
-
   return (
-    <div className="queue">
+    <div className="queue" data-drop="queue">
       <div className="panel-head">
         <span className="panel-title">Queue</span>
         <span className="dim small">{p.queue.length} tracks · {fmtTime(total)}</span>
         <span className="spacer" />
         <button className="text-btn" onClick={() => cmd.queueClear()} title="Clear everything except the current track">Clear</button>
       </div>
-      <div
-        className="q-list scroll"
-        ref={ref}
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => onDrop(e, p.queue.length)}
-      >
+      <div className="q-list scroll" ref={ref}>
         {p.queue.length === 0 && <div className="empty-note">Queue is empty. Double-click a track to start, or drag tracks here.</div>}
         {p.queue.map((s, i) => (
           <div
             key={`${s.id}-${i}`}
-            className={`q-row ${i === idx ? "current" : ""} ${i < idx ? "past" : ""} ${over === i ? "drop-above" : ""}`}
-            draggable
-            onDragStart={() => setDragFrom(i)}
-            onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setOver(i); }}
-            onDragLeave={() => setOver(null)}
-            onDrop={(e) => { e.stopPropagation(); onDrop(e, i); }}
+            data-drop={`queue:${i}`}
+            className={`q-row ${i === idx ? "current" : ""} ${i < idx ? "past" : ""} ${over === `queue:${i}` ? "drop-above" : ""}`}
+            onPointerDown={(e) => beginDrag(e, () => ({ kind: "queue", index: i, song: s }))}
             onDoubleClick={() => cmd.playIndex(i)}
             onContextMenu={(e) => {
               e.preventDefault();
               useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: [s], queueIndex: i !== idx ? i : undefined } });
             }}
           >
-            {s.coverArt ? <img src={coverUrl(s.coverArt, 64)} alt="" loading="lazy" /> : <div className="q-art" />}
+            {s.coverArt ? <img src={coverUrl(s.coverArt, 64)} alt="" loading="lazy" draggable={false} /> : <div className="q-art" />}
             <div className="q-meta">
               <div className="q-title">{s.title}</div>
               <div className="q-artist">{s.artist}</div>
             </div>
             <span className="q-dur">{fmtTime(s.duration)}</span>
             {i !== idx && (
-              <button className="icon-btn q-del" title="Remove" onClick={() => cmd.queueRemove(i)}>
+              <button className="icon-btn q-del" title="Remove" onPointerDown={(e) => e.stopPropagation()} onClick={() => cmd.queueRemove(i)}>
                 <ITrash size={13} />
               </button>
             )}

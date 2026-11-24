@@ -1,6 +1,7 @@
 import { memo, useMemo, useRef, useState, useEffect } from "react";
 import { cmd, Song } from "../lib/api";
 import { useApp } from "../lib/store";
+import { beginDrag, consumeDragClick } from "../lib/dnd";
 import { fmtTime } from "../lib/util";
 import { ICheck } from "./Icons";
 
@@ -17,7 +18,9 @@ interface Props {
 const ROW_H = 34;
 
 /** Virtualised, compact track list. Double-click plays, right-click for the menu. */
-export const TrackTable = memo(function TrackTable({ songs, showAlbum = true, showArtist = true, numbered = "index", discs }: Props) {
+export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum = true, showArtist: wantArtist = true, numbered = "index", discs }: Props) {
+  let showAlbum = wantAlbum;
+  let showArtist = wantArtist;
   const playing = useApp((s) => {
     const p = s.player;
     return p ? p.deck_songs[p.active]?.id : undefined;
@@ -27,6 +30,18 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum = true, sh
   const [anchor, setAnchor] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState([0, 60]);
+  const [width, setWidth] = useState(1000);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // Drop columns as the table narrows; the artist moves under the title.
+  showAlbum = showAlbum && width >= 720;
+  const artistInline = showArtist && width < 500;
+  showArtist = showArtist && !artistInline;
 
   // Rows with optional disc headers.
   const rows = useMemo(() => {
@@ -63,6 +78,7 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum = true, sh
   }, [rows.length]);
 
   const click = (e: React.MouseEvent, i: number) => {
+    if (consumeDragClick()) return;
     const next = new Set(e.ctrlKey || e.metaKey ? sel : []);
     if (e.shiftKey && anchor != null) {
       const [a, b] = [Math.min(anchor, i), Math.max(anchor, i)];
@@ -83,11 +99,11 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum = true, sh
     useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: picked } });
   };
 
-  const dragStart = (e: React.DragEvent, i: number) => {
-    const picked = sel.has(i) ? [...sel].sort((a, b) => a - b).map((k) => songs[k]) : [songs[i]];
-    e.dataTransfer.setData("application/x-deckify-songs", JSON.stringify(picked));
-    e.dataTransfer.effectAllowed = "copy";
-  };
+  const dragStart = (e: React.PointerEvent, i: number) =>
+    beginDrag(e, () => ({
+      kind: "songs",
+      songs: sel.has(i) ? [...sel].sort((a, b) => a - b).map((k) => songs[k]) : [songs[i]],
+    }));
 
   const cols = `36px minmax(160px, 2fr) ${showArtist ? "minmax(100px, 1.2fr)" : ""} ${showAlbum ? "minmax(100px, 1.2fr)" : ""} 22px 54px`;
   const [a, b] = range;
@@ -120,11 +136,13 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum = true, sh
               onClick={(e) => click(e, r.i)}
               onDoubleClick={() => cmd.playQueue(songs, r.i)}
               onContextMenu={(e) => context(e, r.i)}
-              draggable
-              onDragStart={(e) => dragStart(e, r.i)}
+              onPointerDown={(e) => dragStart(e, r.i)}
             >
               <span className="num">{isPlaying ? <span className="eq-anim"><i /><i /><i /></span> : numbered === "track" ? s.track ?? "" : r.i + 1}</span>
-              <span className="title">{s.title}</span>
+              <span className="title">
+                {s.title}
+                {artistInline && <span className="sub">{s.artist}</span>}
+              </span>
               {showArtist && <span className="dim">{s.artist}</span>}
               {showAlbum && <span className="dim">{s.album}</span>}
               <span className="dl">{downloads.has(s.id) && <ICheck size={12} />}</span>

@@ -26,7 +26,7 @@ export function PlayerBar() {
   };
 
   return (
-    <div className="playerbar">
+    <div className="playerbar" data-drop="play">
       <div className="pb-now">
         {song?.coverArt ? <img className="pb-art" src={coverUrl(song.coverArt, 128)} alt="" /> : <div className="pb-art empty" />}
         <div className="pb-meta">
