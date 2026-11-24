@@ -62,6 +62,12 @@ pub struct Settings {
     /// DJ mode: run BPM/waveform analysis and show the decks. Off = lean listening mode.
     pub dj_mode: bool,
     pub eq: EqSettings,
+    /// When another app starts playing media: "pause" | "duck" | "ignore".
+    pub other_media: String,
+    /// Pause other media players when Deckify starts playing.
+    pub pause_others: bool,
+    /// Keep the session from idling (screen blank/lock) while music plays.
+    pub inhibit_idle: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -82,6 +88,6 @@ impl Default for EqSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default() }
+        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true }
     }
 }

@@ -730,6 +730,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cpal",
+ "dbus",
  "dirs 5.0.1",
  "futures-util",
  "md5",

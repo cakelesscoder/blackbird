@@ -116,6 +116,9 @@ pub struct PlayerView {
     pub sync_mix: bool,
     pub volume: f32,
     pub dj_mode: bool,
+    pub other_media: String,
+    pub pause_others: bool,
+    pub inhibit_idle: bool,
     pub eq: crate::config::EqSettings,
     pub hotcues: [Vec<Option<f64>>; 2],
 }
@@ -168,6 +171,9 @@ impl Player {
             sync_mix: self.settings.sync_mix,
             volume: self.settings.volume,
             dj_mode: self.settings.dj_mode,
+            other_media: self.settings.other_media.clone(),
+            pause_others: self.settings.pause_others,
+            inhibit_idle: self.settings.inhibit_idle,
             eq: self.settings.eq.clone(),
             hotcues: [0, 1].map(|d| {
                 self.deck_song[d]
@@ -226,6 +232,9 @@ pub struct Core {
     pub downloads: Arc<Downloads>,
     pub local: Arc<Library>,
     pub media: Mutex<Option<std::sync::mpsc::Sender<crate::media::Msg>>>,
+    #[cfg(target_os = "linux")]
+    pub bus: Mutex<Option<std::sync::mpsc::Sender<crate::mediabus::BusCmd>>>,
+    ducked: std::sync::atomic::AtomicBool,
     /// (song id, playing, last position push) last sent to the OS media controls.
     media_last: Mutex<(Option<String>, bool, Instant, f64)>,
     bpm_overrides: Mutex<std::collections::HashMap<String, f64>>,
@@ -251,6 +260,9 @@ impl Core {
             downloads: Downloads::new(),
             local: Library::new(),
             media: Mutex::new(None),
+            #[cfg(target_os = "linux")]
+            bus: Mutex::new(None),
+            ducked: std::sync::atomic::AtomicBool::new(false),
             media_last: Mutex::new((None, false, Instant::now(), 0.0)),
             bpm_overrides: Mutex::new(config::load(&config::bpm_overrides_path()).unwrap_or_default()),
         })
@@ -474,6 +486,20 @@ impl Core {
         self.emit_player();
     }
 
+    /// Pause everything (no-op if nothing is playing). Resume restores the same decks.
+    pub fn pause_all(self: &Arc<Self>) {
+        if self.engine.lock().decks.iter().any(|d| d.playing) {
+            self.toggle_play();
+        }
+    }
+
+    /// Temporarily drop the volume while another app plays.
+    pub fn set_duck(&self, on: bool) {
+        self.ducked.store(on, Ordering::Relaxed);
+        let v = self.player.lock().settings.volume;
+        self.engine.lock().master = if on { v * 0.25 } else { v };
+    }
+
     pub fn active_pos(&self) -> f64 {
         let a = self.player.lock().active;
         self.engine.lock().decks[a].pos_secs()
@@ -531,6 +557,12 @@ impl Core {
         }
         if let Some(tx) = tx {
             let _ = tx.send(if song.is_some() { crate::media::Msg::State { playing, pos } } else { crate::media::Msg::Stopped });
+        }
+        #[cfg(target_os = "linux")]
+        if state_changed {
+            if let Some(bus) = self.bus.lock().as_ref() {
+                let _ = bus.send(crate::mediabus::BusCmd::Playing(playing));
+            }
         }
     }
 
@@ -764,9 +796,21 @@ impl Core {
         }
     }
 
+    pub fn set_media_behaviour(&self, other_media: String, pause_others: bool, inhibit_idle: bool) {
+        {
+            let mut p = self.player.lock();
+            p.settings.other_media = other_media;
+            p.settings.pause_others = pause_others;
+            p.settings.inhibit_idle = inhibit_idle;
+        }
+        self.save_settings();
+        self.emit_player();
+    }
+
     pub fn set_volume(&self, v: f32) {
         let v = v.clamp(0.0, 1.0);
-        self.engine.lock().master = v;
+        let ducked = self.ducked.load(Ordering::Relaxed);
+        self.engine.lock().master = if ducked { v * 0.25 } else { v };
         self.player.lock().settings.volume = v;
         self.save_settings();
     }

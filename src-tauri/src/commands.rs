@@ -179,6 +179,11 @@ pub fn set_dj_mode(core: S<'_>, on: bool) {
 }
 
 #[tauri::command]
+pub fn set_media_behaviour(core: S<'_>, other_media: String, pause_others: bool, inhibit_idle: bool) {
+    core.set_media_behaviour(other_media, pause_others, inhibit_idle)
+}
+
+#[tauri::command]
 pub fn set_auto(core: S<'_>, on: bool) {
     core.set_auto(on)
 }

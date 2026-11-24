@@ -4,6 +4,8 @@ mod config;
 mod downloads;
 mod library;
 mod media;
+#[cfg(target_os = "linux")]
+mod mediabus;
 mod player;
 mod subsonic;
 
@@ -58,6 +60,19 @@ pub fn run() {
             });
         })
         .setup(|app| {
+            // Name our audio stream properly in PipeWire/Pulse (volume mixers, "now playing" UIs).
+            #[cfg(target_os = "linux")]
+            {
+                if std::env::var_os("PIPEWIRE_PROPS").is_none() {
+                    std::env::set_var(
+                        "PIPEWIRE_PROPS",
+                        r#"{ application.name = "Deckify" application.icon-name = "deckify" media.role = "Music" media.name = "Deckify" node.name = "Deckify" }"#,
+                    );
+                }
+                if std::env::var_os("PULSE_PROP").is_none() {
+                    std::env::set_var("PULSE_PROP", "application.name=Deckify application.icon_name=deckify media.role=music");
+                }
+            }
             let engine = Arc::new(Mutex::new(Engine::new(48000)));
             if let Err(e) = audio::output::start(engine.clone()) {
                 eprintln!("audio output failed: {e:#}");
@@ -74,6 +89,10 @@ pub fn run() {
             #[cfg(not(windows))]
             let hwnd = None;
             *core.media.lock() = Some(media::spawn(core.clone(), hwnd));
+            #[cfg(target_os = "linux")]
+            {
+                *core.bus.lock() = Some(mediabus::spawn(core.clone()));
+            }
             #[cfg(debug_assertions)]
             dev_ctl(app.handle().clone());
             app.manage(core);
@@ -101,6 +120,7 @@ pub fn run() {
             commands::set_crossfade,
             commands::set_volume,
             commands::set_auto,
+            commands::set_media_behaviour,
             commands::set_eq,
             commands::set_dj_mode,
             commands::deck_load,
