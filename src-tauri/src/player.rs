@@ -235,6 +235,7 @@ pub struct Core {
     pub local: Arc<Library>,
     pub media: Mutex<Option<std::sync::mpsc::Sender<crate::media::Msg>>>,
     pub recording: Mutex<Option<crate::audio::recorder::Recording>>,
+    pub midi: crate::midi::Shared,
     #[cfg(target_os = "linux")]
     pub bus: Mutex<Option<std::sync::mpsc::Sender<crate::mediabus::BusCmd>>>,
     ducked: std::sync::atomic::AtomicBool,
@@ -266,6 +267,7 @@ impl Core {
             local: Library::new(),
             media: Mutex::new(None),
             recording: Mutex::new(None),
+            midi: crate::midi::new_state(),
             #[cfg(target_os = "linux")]
             bus: Mutex::new(None),
             ducked: std::sync::atomic::AtomicBool::new(false),
@@ -543,6 +545,125 @@ impl Core {
             e.set_norm(d, lid, g, false);
         }
         self.emit_player();
+    }
+
+    // ---------- recording ----------
+
+    pub fn record_start(&self) -> anyhow::Result<String> {
+        let mut rec = self.recording.lock();
+        if let Some(r) = rec.as_ref() {
+            return Ok(r.path.display().to_string());
+        }
+        let rate = self.engine.lock().out_rate;
+        let (r, prod) = crate::audio::recorder::start(rate)?;
+        {
+            let mut e = self.engine.lock();
+            e.rec_frames = 0;
+            e.rec_dropped = 0;
+            e.recorder = Some(prod);
+        }
+        let path = r.path.display().to_string();
+        *rec = Some(r);
+        Ok(path)
+    }
+
+    pub fn record_stop(&self) -> anyhow::Result<(String, f64)> {
+        let Some(r) = self.recording.lock().take() else { anyhow::bail!("not recording") };
+        let rate = {
+            let mut e = self.engine.lock();
+            e.recorder = None;
+            e.out_rate
+        };
+        let (path, frames) = r.finish()?;
+        Ok((path.display().to_string(), frames as f64 / rate as f64))
+    }
+
+    pub fn toggle_recording(&self) {
+        let recording = self.recording.lock().is_some();
+        let msg = if recording {
+            self.record_stop().map(|(p, s)| format!("Saved {:.0}s mix → {p}", s))
+        } else {
+            self.record_start().map(|p| format!("Recording to {p}"))
+        };
+        self.toast(msg.unwrap_or_else(|e| e.to_string()));
+    }
+
+    // ---------- sampler ----------
+
+    pub fn sampler_pad(&self, i: usize) {
+        self.engine.lock().pad_trigger(i);
+    }
+
+    /// Capture the deck's active loop (or the last `beats` beats) onto a pad as a beat-locked loop.
+    pub fn capture_loop(&self, deck: usize, pad: usize, beats: f64) -> anyhow::Result<String> {
+        let (track, start, end, bpm, src_rate) = {
+            let e = self.engine.lock();
+            let d = &e.decks[deck];
+            let track = d.track.clone().ok_or_else(|| anyhow::anyhow!("deck is empty"))?;
+            let bpm = d.bpm().ok_or_else(|| anyhow::anyhow!("this deck has no beat grid yet"))?;
+            let sr = track.sample_rate as f64;
+            let (s, en) = match d.loop_ {
+                Some((s, en)) => (s, en),
+                None => {
+                    let period = 60.0 / bpm * sr;
+                    let off = d.analysis.as_ref().map_or(0.0, |a| a.beat_offset) * sr;
+                    let start = off + (((d.pos - off) / period).floor() - beats) * period;
+                    (start.max(0.0), start.max(0.0) + beats * period)
+                }
+            };
+            let sr_u = track.sample_rate;
+            (track, s, en, bpm, sr_u)
+        };
+        let (s, en) = (start.round() as usize, (end.round() as usize).min(track.decoded_frames()));
+        if en <= s + 64 {
+            anyhow::bail!("nothing to capture there yet");
+        }
+        let mut data = Vec::with_capacity((en - s) * 2);
+        for i in s..en {
+            let (l, r) = track.frame(i);
+            data.push(l);
+            data.push(r);
+        }
+        let len_beats = ((en - s) as f64 / src_rate as f64) * bpm / 60.0;
+        let len_beats = (len_beats * 4.0).round() / 4.0; // tidy float noise
+        let name = format!("Loop {} · {} beats", ["A", "B"][deck], len_beats);
+        let sample = Arc::new(crate::audio::sampler::Sample { data, rate: src_rate });
+        let old = self.engine.lock().pad_set(pad, sample, name.clone(), true, len_beats, Some(bpm));
+        drop(old);
+        Ok(name)
+    }
+
+    /// Decode a song (first 60 s) onto a pad as a one-shot.
+    pub fn pad_load_song(self: &Arc<Self>, pad: usize, song: Song) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> anyhow::Result<()> {
+                let cancel = Arc::new(AtomicBool::new(false));
+                let local = me.local.path_of(&song.id).or_else(|| me.downloads.local_path(&song.id));
+                let (source, ext): (Box<dyn MediaSource>, Option<String>) = match &local {
+                    Some(p) => (Box::new(std::fs::File::open(p)?), p.extension().and_then(|e| e.to_str()).map(str::to_string)),
+                    None => {
+                        let url = me.api.read().as_ref().map(|a| a.stream_url(&song.id)).ok_or_else(|| anyhow::anyhow!("not connected"))?;
+                        (Box::new(net::open(&url, cancel.clone())?), song.suffix.clone())
+                    }
+                };
+                let buf = decode_progressive(source, ext.as_deref(), Some(60.0_f64.min(song.duration.unwrap_or(60.0))), cancel, |_| {})?;
+                let frames = buf.decoded_frames().min(buf.sample_rate as usize * 60);
+                let mut data = Vec::with_capacity(frames * 2);
+                for i in 0..frames {
+                    let (l, r) = buf.frame(i);
+                    data.push(l);
+                    data.push(r);
+                }
+                let sample = Arc::new(crate::audio::sampler::Sample { data, rate: buf.sample_rate });
+                let old = me.engine.lock().pad_set(pad, sample, song.title.clone(), false, 0.0, None);
+                drop(old);
+                Ok(())
+            })();
+            if let Err(e) = result {
+                me.toast(format!("Couldn't load pad: {e}"));
+            }
+        });
     }
 
     /// Pause everything (no-op if nothing is playing). Resume restores the same decks.

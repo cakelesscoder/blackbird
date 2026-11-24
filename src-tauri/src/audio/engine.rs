@@ -14,6 +14,7 @@ use serde::Serialize;
 use super::analysis::Analysis;
 use super::dsp::{soft_clip, DeckEq, GraphicEq, SweepFilter};
 use super::fx::{Echo, Reverb};
+use super::sampler::{Pad, Sample, PADS};
 use super::track::TrackBuffer;
 
 pub const DECKS: usize = 2;
@@ -301,6 +302,8 @@ pub struct Engine {
     /// Split cue: left ear = master (mono), right ear = cue/PFL (mono).
     pub cue_split: bool,
     pub cue_volume: f32,
+    /// Sampler pads, mixed over the decks.
+    pub pads: Vec<Pad>,
     /// Mix recorder feed (master output, interleaved stereo).
     pub recorder: Option<rtrb::Producer<f32>>,
     pub rec_frames: u64,
@@ -333,6 +336,7 @@ impl Engine {
             master_eq: GraphicEq::new(fs),
             cue_split: false,
             cue_volume: 0.8,
+            pads: vec![Pad::default(); PADS],
             recorder: None,
             rec_frames: 0,
             rec_dropped: 0,
@@ -404,6 +408,54 @@ impl Engine {
             o.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         old
+    }
+
+    // ---------- sampler ----------
+
+    pub fn load_builtin_pads(&mut self) {
+        for (i, (name, s)) in super::sampler::builtin(self.out_rate).into_iter().enumerate().take(PADS) {
+            self.pads[i] = Pad { sample: Some(s), name, ..Pad::default() };
+        }
+    }
+
+    pub fn pad_trigger(&mut self, i: usize) {
+        if let Some(p) = self.pads.get_mut(i) {
+            p.trigger();
+        }
+    }
+
+    /// Put a sample on a pad; returns the previous one to drop outside the lock.
+    pub fn pad_set(&mut self, i: usize, sample: Arc<Sample>, name: String, looped: bool, beats: f64, bpm: Option<f64>) -> Option<Arc<Sample>> {
+        let p = self.pads.get_mut(i)?;
+        let old = p.sample.replace(sample);
+        p.name = name;
+        p.looped = looped;
+        p.beats = beats;
+        p.bpm = bpm;
+        p.playing = false;
+        p.pos = 0.0;
+        p.env = 0.0;
+        p.env_target = 0.0;
+        old
+    }
+
+    pub fn pad_clear(&mut self, i: usize) -> Option<Arc<Sample>> {
+        let p = self.pads.get_mut(i)?;
+        let old = p.sample.take();
+        *p = Pad::default();
+        old
+    }
+
+    pub fn pad_gain(&mut self, i: usize, g: f32) {
+        if let Some(p) = self.pads.get_mut(i) {
+            p.gain = g.clamp(0.0, 1.5);
+        }
+    }
+
+    pub fn pads_stop(&mut self) {
+        for p in &mut self.pads {
+            p.env_target = 0.0;
+        }
     }
 
     /// Set a deck's normalisation gain. `immediate` jumps (before playback);
@@ -923,6 +975,14 @@ impl Engine {
                 d.echo.set_delay_secs(secs, out_rate_u);
             }
         }
+        // The deck sampler loops lock to: audible, playing, with a beat grid.
+        let master = (0..DECKS)
+            .filter(|&i| self.decks[i].playing && self.decks[i].bpm().is_some())
+            .max_by(|&a, &b| {
+                let w = |i: usize| self.decks[i].volume * if i == 0 { 1.0 - self.crossfader } else { 1.0 + self.crossfader };
+                w(a).partial_cmp(&w(b)).unwrap_or(std::cmp::Ordering::Equal)
+            });
+        let pads_active = self.pads.iter().any(|p| p.playing);
         for frame in out.chunks_mut(channels) {
             let mut cue = (0.0f32, 0.0f32);
             if self.transition.is_some() {
@@ -1026,6 +1086,24 @@ impl Engine {
                     cue.1 += r * d.gain;
                 }
             }
+            let mut mix = mix;
+            if pads_active {
+                let (mb, mbpm) = match master {
+                    Some(m) => {
+                        let d = &self.decks[m];
+                        let a = d.analysis.as_ref();
+                        let bpm = d.bpm().unwrap_or(120.0);
+                        let beats = (d.pos_secs() - a.map_or(0.0, |a| a.beat_offset)) * bpm / 60.0;
+                        (Some(beats), d.live_bpm())
+                    }
+                    None => (None, None),
+                };
+                for p in self.pads.iter_mut() {
+                    let (l, r) = p.next(out_rate, mb, mbpm);
+                    mix.0 += l;
+                    mix.1 += r;
+                }
+            }
             let mix = if self.master_eq.active() { self.master_eq.process(mix.0, mix.1) } else { mix };
             // Visualiser taps the mix before master volume, so it moves even when you're quiet.
             self.viz[self.viz_pos] = (mix.0 + mix.1) * 0.5;
@@ -1084,6 +1162,19 @@ impl Engine {
             cue_volume: self.cue_volume,
             spectrum: Vec::new(),
             recording: self.recorder.as_ref().map(|_| self.rec_frames as f64 / self.out_rate as f64),
+            pads: self
+                .pads
+                .iter()
+                .map(|p| PadSnapshot {
+                    loaded: p.sample.is_some(),
+                    name: p.name.clone(),
+                    playing: p.playing && p.env_target > 0.0,
+                    looped: p.looped,
+                    beats: p.beats,
+                    gain: p.gain,
+                    progress: p.sample.as_ref().map_or(0.0, |s| (p.pos / s.frames().max(1) as f64) as f32),
+                })
+                .collect(),
             mix_progress: match &self.transition {
                 Some(Transition { kind: TransitionKind::Fade { started, frames, elapsed, .. }, to, .. }) if *frames > 4800.0 => {
                     Some(MixProgress { to: *to, progress: if *started { (*elapsed / *frames) as f32 } else { 0.0 } })
@@ -1191,8 +1282,20 @@ pub struct EngineSnapshot {
     pub spectrum: Vec<u8>,
     /// Seconds recorded so far, while recording.
     pub recording: Option<f64>,
+    pub pads: Vec<PadSnapshot>,
     /// A timed mix in progress (Auto DJ or the Mix button).
     pub mix_progress: Option<MixProgress>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct PadSnapshot {
+    pub loaded: bool,
+    pub name: String,
+    pub playing: bool,
+    pub looped: bool,
+    pub beats: f64,
+    pub gain: f32,
+    pub progress: f32,
 }
 
 #[derive(Serialize, Clone, Copy)]

@@ -281,43 +281,94 @@ pub fn mix_cancel(core: S<'_>) {
 /// Start recording the master output. Returns the file path.
 #[tauri::command]
 pub fn record_start(core: S<'_>) -> R<String> {
-    let mut rec = core.recording.lock();
-    if let Some(r) = rec.as_ref() {
-        return Ok(r.path.display().to_string());
-    }
-    let rate = core.engine.lock().out_rate;
-    let (r, prod) = crate::audio::recorder::start(rate).map_err(err)?;
-    {
-        let mut e = core.engine.lock();
-        e.rec_frames = 0;
-        e.rec_dropped = 0;
-        e.recorder = Some(prod);
-    }
-    let path = r.path.display().to_string();
-    *rec = Some(r);
-    Ok(path)
+    core.record_start().map_err(err)
 }
 
 /// Stop recording; returns (path, seconds).
 #[tauri::command]
 pub fn record_stop(core: S<'_>) -> R<(String, f64)> {
-    let Some(r) = core.recording.lock().take() else { return Err("not recording".into()) };
-    let (rate, dropped) = {
-        let mut e = core.engine.lock();
-        e.recorder = None;
-        (e.out_rate, e.rec_dropped)
-    };
-    let (path, frames) = r.finish().map_err(err)?;
-    if dropped > 0 {
-        eprintln!("recording dropped {dropped} frames");
-    }
-    Ok((path.display().to_string(), frames as f64 / rate as f64))
+    core.record_stop().map_err(err)
 }
 
 /// Beat-grid edit (see Core::edit_grid). Returns the new (bpm, offset).
 #[tauri::command]
 pub fn deck_grid(core: S<'_>, deck: usize, action: String, value: Option<f64>) -> R<(f64, f64)> {
     core.edit_grid(check_deck(deck)?, &action, value.unwrap_or(0.0)).ok_or_else(|| "no beat grid on this deck yet".into())
+}
+
+// ---------- sampler ----------
+
+#[tauri::command]
+pub fn pad_trigger(core: S<'_>, pad: usize) {
+    core.sampler_pad(pad)
+}
+
+#[tauri::command]
+pub fn pad_capture(core: S<'_>, deck: usize, pad: usize, beats: Option<f64>) -> R<String> {
+    core.capture_loop(check_deck(deck)?, pad, beats.unwrap_or(4.0)).map_err(err)
+}
+
+#[tauri::command]
+pub fn pad_load(core: S<'_>, pad: usize, song: Song) {
+    core.pad_load_song(pad, song)
+}
+
+#[tauri::command]
+pub fn pad_clear(core: S<'_>, pad: usize) {
+    let old = core.engine.lock().pad_clear(pad);
+    drop(old);
+}
+
+#[tauri::command]
+pub fn pad_gain(core: S<'_>, pad: usize, gain: f32) {
+    core.engine.lock().pad_gain(pad, gain)
+}
+
+#[tauri::command]
+pub fn pads_stop(core: S<'_>) {
+    core.engine.lock().pads_stop()
+}
+
+#[tauri::command]
+pub fn pads_reset(core: S<'_>) {
+    core.engine.lock().load_builtin_pads()
+}
+
+// ---------- MIDI ----------
+
+#[derive(Serialize)]
+pub struct MidiStatus {
+    devices: Vec<(String, Option<&'static str>)>,
+    bindings: HashMap<String, crate::midi::Binding>,
+    learning: Option<(String, u8)>,
+    actions: Vec<(&'static str, &'static str, bool)>,
+}
+
+#[tauri::command]
+pub fn midi_status(core: S<'_>) -> MidiStatus {
+    let st = core.midi.lock();
+    MidiStatus { devices: st.devices.clone(), bindings: st.user.clone(), learning: st.learning.clone(), actions: crate::midi::ACTIONS.to_vec() }
+}
+
+#[tauri::command]
+pub fn midi_learn(core: S<'_>, action: Option<String>, deck: u8) {
+    core.midi.lock().learning = action.map(|a| (a, deck));
+}
+
+#[tauri::command]
+pub fn midi_clear(core: S<'_>, action: String, deck: u8) {
+    let mut st = core.midi.lock();
+    st.user.retain(|_, b| !(b.action == action && b.deck == deck));
+    crate::midi::save_user(&st.user);
+}
+
+#[tauri::command]
+pub fn midi_invert(core: S<'_>, key: String, invert: bool) {
+    let mut st = core.midi.lock();
+    if let Some(b) = st.user.get_mut(&key) {
+        b.invert = invert;
+    }
+    crate::midi::save_user(&st.user);
 }
 
 #[tauri::command]

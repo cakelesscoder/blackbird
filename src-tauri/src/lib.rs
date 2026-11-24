@@ -4,6 +4,7 @@ mod config;
 mod downloads;
 mod library;
 mod media;
+mod midi;
 #[cfg(target_os = "linux")]
 mod mediabus;
 mod player;
@@ -82,6 +83,8 @@ pub fn run() {
             if let Some(session) = config::load::<subsonic::Session>(&config::session_path()) {
                 *core.api.write() = Some(subsonic::Subsonic::new(session));
             }
+            core.engine.lock().load_builtin_pads();
+            midi::spawn(core.clone(), core.midi.clone());
             core.spawn_conductor();
             // OS media keys / now-playing widgets.
             #[cfg(windows)]
@@ -138,6 +141,17 @@ pub fn run() {
             commands::deck_grid,
             commands::record_start,
             commands::record_stop,
+            commands::pad_trigger,
+            commands::pad_capture,
+            commands::pad_load,
+            commands::pad_clear,
+            commands::pad_gain,
+            commands::pads_stop,
+            commands::pads_reset,
+            commands::midi_status,
+            commands::midi_learn,
+            commands::midi_clear,
+            commands::midi_invert,
             commands::mix_cancel,
             commands::set_cue_mode,
             commands::set_crossfader,
