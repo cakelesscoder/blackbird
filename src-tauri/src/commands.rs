@@ -224,6 +224,33 @@ pub fn deck_sync(core: S<'_>, deck: usize) -> R<bool> {
     Ok(core.engine.lock().sync(check_deck(deck)?))
 }
 
+#[tauri::command]
+pub fn deck_loop(core: S<'_>, deck: usize, action: String, beats: Option<f64>) -> R<()> {
+    let deck = check_deck(deck)?;
+    let mut e = core.engine.lock();
+    match action.as_str() {
+        "beats" => e.loop_beats(deck, beats.unwrap_or(4.0)),
+        "halve" => e.loop_scale(deck, 0.5),
+        "double" => e.loop_scale(deck, 2.0),
+        "mark" => e.loop_mark(deck),
+        _ => e.loop_exit(deck),
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn deck_hotcue(core: S<'_>, deck: usize, n: usize, action: Option<String>) -> R<()> {
+    core.hotcue(check_deck(deck)?, n, action.as_deref().unwrap_or("press"));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_cue_mode(core: S<'_>, split: bool, volume: f32) {
+    let mut e = core.engine.lock();
+    e.cue_split = split;
+    e.cue_volume = volume.clamp(0.0, 1.5);
+}
+
 /// Correct a deck's BPM (None = back to the detected value).
 #[tauri::command]
 pub fn deck_set_bpm(core: S<'_>, deck: usize, bpm: Option<f64>) -> R<()> {

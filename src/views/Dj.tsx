@@ -6,6 +6,7 @@ import { Knob } from "../components/Panels";
 import { Fader } from "../components/Fader";
 import { TrackTable } from "../components/TrackTable";
 import { IPause, IPlay, ISearch } from "../components/Icons";
+import { camelot, compatibility, compatibleKeys, keyName, shiftedKey } from "../lib/music";
 
 const DECK_NAMES = ["A", "B"];
 const cssVar = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -13,12 +14,18 @@ const deckColor = (d: number) => cssVar(d === 0 ? "--accent" : "--accent2");
 
 export function DjView() {
   const auto = useApp((s) => s.player?.auto ?? false);
+  const [coach, setCoach] = useState(() => localStorage.getItem("deckify-coach") !== "off");
+  const toggleCoach = () => {
+    localStorage.setItem("deckify-coach", coach ? "off" : "on");
+    setCoach(!coach);
+  };
   return (
     <div className="dj">
       <div className="dj-waves">
         <ScrollingWave deck={0} />
         <ScrollingWave deck={1} />
       </div>
+      <Coach on={coach} toggle={toggleCoach} />
       <div className="dj-console">
         <DeckPanel deck={0} />
         <Mixer auto={auto} />
@@ -117,6 +124,28 @@ function ScrollingWave({ deck }: { deck: number }) {
         }
         ctx.globalAlpha = 1;
       }
+      // loop region
+      if (snap.loop_start != null && snap.loop_end != null) {
+        const x0 = (snap.loop_start - t0) / secPerPx, x1 = (snap.loop_end - t0) / secPerPx;
+        ctx.fillStyle = "rgba(107, 220, 107, 0.18)";
+        ctx.fillRect(x0, 0, x1 - x0, H);
+        ctx.fillStyle = "#6bdc6b";
+        ctx.fillRect(x0, 0, dpr * 2, H);
+        ctx.fillRect(x1 - dpr * 2, 0, dpr * 2, H);
+      }
+      // hot cues
+      const cues = useApp.getState().player?.hotcues[deck] ?? [];
+      cues.forEach((t, n) => {
+        if (t == null) return;
+        const x = (t - t0) / secPerPx;
+        if (x < -20 || x > W + 20) return;
+        ctx.fillStyle = PAD_COLORS[n];
+        ctx.fillRect(x, 0, dpr * 2, H);
+        ctx.fillRect(x, 0, 14 * dpr, 12 * dpr);
+        ctx.fillStyle = "#111";
+        ctx.font = `bold ${9 * dpr}px system-ui`;
+        ctx.fillText(String(n + 1), x + 4 * dpr, 9.5 * dpr);
+      });
       // cue marker
       const cx = (snap.cue - t0) / secPerPx;
       if (cx >= 0 && cx <= W) {
@@ -240,6 +269,7 @@ function DeckPanel({ deck }: { deck: number }) {
           <div className="deck-title">{song?.title ?? "Empty deck"}</div>
           <div className="deck-artist">{song?.artist ?? "Drag a track here"}</div>
         </div>
+        <KeyReadout deck={deck} />
         <BpmReadout deck={deck} />
       </div>
       <Overview deck={deck} />
@@ -248,6 +278,8 @@ function DeckPanel({ deck }: { deck: number }) {
         {d.buffering && <span className="buffering-tag">buffering</span>}
         <span>-{fmtTime(Math.max(0, d.duration - pos))}</span>
       </div>
+      <HotCues deck={deck} />
+      <LoopControls deck={deck} />
       <div className="deck-body">
         <div className="deck-buttons">
           <button className={`deck-btn cue`} onClick={() => cmd.deckCue(deck)} title="Cue: while playing, jump back to the cue point; while paused, set it">CUE</button>
@@ -279,6 +311,71 @@ function DeckPanel({ deck }: { deck: number }) {
           <button className="range-btn" onClick={() => setRange(RANGES[(RANGES.indexOf(range) + 1) % RANGES.length])}>±{Math.round(range * 100)}</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function KeyReadout({ deck }: { deck: number }) {
+  const d = useEngine((s) => s.snap?.decks[deck]);
+  const other = useEngine((s) => s.snap?.decks[1 - deck]);
+  if (!d?.key) return d?.loaded && !d.analyzed ? <div className="deck-key dim">…</div> : null;
+  const { key, semis } = shiftedKey(d.key, d.rate);
+  let compat: string | null = null;
+  if (other?.key && other.loaded) compat = compatibility(key, shiftedKey(other.key, other.rate).key);
+  return (
+    <div className={`deck-key ${compat ?? ""}`}
+      title={`Key ${keyName(d.key)} (${camelot(d.key)})${semis ? `, heard as ${keyName(key)} at this tempo (${semis > 0 ? "+" : ""}${semis} semitone)` : ""}.
+Mixes well with ${compatibleKeys(key).join(", ")}.${compat ? ` Versus the other deck: ${compat}.` : ""}`}>
+      <b>{camelot(key)}</b>
+      <span>{keyName(key)}{semis ? "*" : ""}</span>
+    </div>
+  );
+}
+
+const PAD_COLORS = ["#ff5c5c", "#ff9f40", "#ffd93d", "#6bdc6b", "#3ddbd9", "#4d8bff", "#a66bff", "#ff6bd6"];
+
+function HotCues({ deck }: { deck: number }) {
+  const cues = useApp((s) => s.player?.hotcues[deck]);
+  const loaded = useEngine((s) => s.snap?.decks[deck].loaded ?? false);
+  return (
+    <div className="hotcues">
+      {Array.from({ length: 8 }, (_, n) => {
+        const t = cues?.[n];
+        const set = t != null;
+        return (
+          <button key={n} className={`pad ${set ? "set" : ""}`} disabled={!loaded}
+            style={set ? { ["--pad" as string]: PAD_COLORS[n] } : undefined}
+            onClick={(e) => cmd.deckHotcue(deck, n, e.shiftKey ? "clear" : "press")}
+            onContextMenu={(e) => { e.preventDefault(); if (set) cmd.deckHotcue(deck, n, "clear"); }}
+            title={set ? `Hot cue ${n + 1} at ${fmtTime(t)}: click to jump, right-click to clear` : `Set hot cue ${n + 1} here (snaps to the beat)`}>
+            {n + 1}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const LOOP_SIZES = [1, 2, 4, 8, 16];
+
+function LoopControls({ deck }: { deck: number }) {
+  const d = useEngine((s) => s.snap?.decks[deck]);
+  if (!d) return null;
+  const active = d.loop_start != null && d.loop_end != null;
+  const len = active && d.bpm ? ((d.loop_end! - d.loop_start!) * d.bpm) / 60 : null;
+  const fmt = (b: number) => (b >= 1 ? String(Math.round(b)) : b === 0.5 ? "½" : b === 0.25 ? "¼" : b.toFixed(2));
+  return (
+    <div className={`loops ${active ? "active" : ""}`}>
+      <span className="loop-label">LOOP</span>
+      {LOOP_SIZES.map((b) => (
+        <button key={b} disabled={!d.loaded} className={len != null && Math.abs(len - b) < 0.01 ? "on" : ""}
+          onClick={() => (len != null && Math.abs(len - b) < 0.01 ? cmd.deckLoop(deck, "exit") : cmd.deckLoop(deck, "beats", b))}
+          title={`${b}-beat loop from the last beat (click again to exit)`}>{b}</button>
+      ))}
+      <button disabled={!active} onClick={() => cmd.deckLoop(deck, "halve")} title="Halve loop">½</button>
+      <button disabled={!active} onClick={() => cmd.deckLoop(deck, "double")} title="Double loop">2×</button>
+      <button className={d.loop_in != null ? "on" : ""} disabled={!d.loaded} onClick={() => cmd.deckLoop(deck, "mark")} title="Manual loop: press once for IN, again for OUT">{d.loop_in != null ? "OUT" : "IN"}</button>
+      {active && <button className="exit" onClick={() => cmd.deckLoop(deck, "exit")} title="Exit loop">{len != null ? fmt(len) : ""} ✕</button>}
     </div>
   );
 }
@@ -376,6 +473,8 @@ function Mixer({ auto }: { auto: boolean }) {
         <Channel deck={0} />
         <Channel deck={1} />
       </div>
+      <FxRow />
+      <CueRow />
       <BeatMatch />
       <div className="xfader">
         <span>A</span>
@@ -389,6 +488,50 @@ function Mixer({ auto }: { auto: boolean }) {
         </button>
         {auto && <span className="dim small">{transitioning ? "mixing…" : p?.crossfade ? `${p.crossfade}s ${p.sync_mix ? "beat-matched" : "fades"}` : "gapless (set a crossfade)"}</span>}
       </div>
+    </div>
+  );
+}
+
+const ECHO_BEATS = [0.25, 0.5, 0.75, 1, 2];
+const beatLabel = (b: number) => ({ 0.25: "¼", 0.5: "½", 0.75: "¾", 1: "1", 2: "2" } as Record<number, string>)[b] ?? String(b);
+
+function FxRow() {
+  const decks = useEngine((s) => s.snap?.decks);
+  if (!decks) return null;
+  const fx = (deck: number) => {
+    const d = decks[deck];
+    const color = deckColor(deck);
+    const next = ECHO_BEATS[(ECHO_BEATS.indexOf(d.echo_beats) + 1) % ECHO_BEATS.length] ?? 0.75;
+    return (
+      <div className={`fx deck-${deck}`}>
+        <Knob size={26} label="ECHO" value={d.echo} defaultValue={0} onChange={(v) => cmd.deckSet(deck, "echo", v)} color={color}
+          title="Echo amount (synced to the beat). Turn it up, then pull the fader down for an echo-out." />
+        <button className="fx-beats" title="Echo time in beats" onClick={() => cmd.deckSet(deck, "echo_beats", next)}>{beatLabel(d.echo_beats)}</button>
+        <Knob size={26} label="VERB" value={d.reverb} defaultValue={0} onChange={(v) => cmd.deckSet(deck, "reverb", v)} color={color} title="Reverb amount" />
+      </div>
+    );
+  };
+  return <div className="fx-row">{fx(0)}<span className="fx-label">FX</span>{fx(1)}</div>;
+}
+
+function CueRow() {
+  const s = useEngine((st) => st.snap);
+  if (!s) return null;
+  const pfl = (deck: number) => (
+    <button className={`pfl-btn deck-${deck} ${s.decks[deck].pfl ? "on" : ""}`} onClick={() => cmd.deckSet(deck, "pfl", s.decks[deck].pfl ? 0 : 1)}
+      title={`Headphone cue for deck ${DECK_NAMES[deck]}: hear it in your cue ear before the crowd does`}>
+      🎧 {DECK_NAMES[deck]}
+    </button>
+  );
+  return (
+    <div className="cue-row">
+      {pfl(0)}
+      <button className={`btn small ${s.cue_split ? "accent" : ""}`} onClick={() => cmd.setCueMode(!s.cue_split, s.cue_volume)}
+        title="Split cue for one pair of earphones: LEFT ear = what the crowd hears (master), RIGHT ear = decks with 🎧 on">
+        Split cue {s.cue_split ? "on" : "off"}
+      </button>
+      {s.cue_split && <Knob size={22} value={s.cue_volume / 1.2} defaultValue={0.8 / 1.2} onChange={(v) => cmd.setCueMode(true, v * 1.2)} title="Cue volume" />}
+      {pfl(1)}
     </div>
   );
 }
@@ -427,6 +570,102 @@ function BeatMatch() {
         <i className="centre" />
         {phase != null && <i className="dot" style={{ left: `${50 + phase * 100}%` }} />}
       </div>
+    </div>
+  );
+}
+
+// ---------------- coach ----------------
+
+type Tip = { text: string; tone?: "good" | "warn" };
+
+/** Bars/beats into the track from the beat grid (assumes the first beat is a downbeat). */
+function barPos(d: { bpm: number | null; beat_offset: number }, pos: number) {
+  if (!d.bpm) return null;
+  const beats = Math.floor(((pos - d.beat_offset) * d.bpm) / 60);
+  if (beats < 0) return null;
+  return { bar: Math.floor(beats / 4) + 1, beat: (beats % 4) + 1, toPhrase: 16 - (beats % 16) };
+}
+
+function coachTips(): Tip[] {
+  const s = useEngine.getState().snap;
+  const p = useApp.getState().player;
+  if (!s || !p) return [];
+  const [a, b] = s.decks;
+  const tips: Tip[] = [];
+  if (p.auto) return [{ text: "Auto DJ is mixing your queue. Watch the crossfader and tempo move, or load a deck to take over." }];
+  if (!a.loaded && !b.loaded) return [{ text: "Drag a track onto each deck from the browser below. Start with two tracks of similar tempo." }];
+  if (!a.loaded || !b.loaded) return [{ text: `Load a second track onto deck ${a.loaded ? "B" : "A"}. Pick one within a few BPM of the first.` }];
+  if (!a.analyzed || !b.analyzed) return [{ text: "Analysing the tracks for tempo, beats and key…" }];
+  const playing = a.playing ? 0 : b.playing ? 1 : null;
+  if (playing == null) return [{ text: "Press play on one deck. That's your 'live' track. The other one is what you'll mix in." }];
+  const live = s.decks[playing];
+  const nextIdx = 1 - playing;
+  const next = s.decks[nextIdx];
+  const L = DECK_NAMES[playing], N = DECK_NAMES[nextIdx];
+  const dBpm = (next.bpm ?? 0) * next.rate - (live.bpm ?? 0) * live.rate;
+  const liveBar = barPos(live, livePos(playing));
+
+  if (next.key && live.key) {
+    const c = compatibility(shiftedKey(next.key, next.rate).key, shiftedKey(live.key, live.rate).key);
+    if (c === "clash") tips.push({ text: `Keys may clash (${camelot(shiftedKey(live.key, live.rate).key)} vs ${camelot(shiftedKey(next.key, next.rate).key)}). Mix quickly, or pick a track in ${compatibleKeys(shiftedKey(live.key, live.rate).key).join(" / ")}.`, tone: "warn" });
+  }
+  if (!next.playing) {
+    if (Math.abs(dBpm) > 0.05) {
+      const pct = (((live.bpm! * live.rate) / next.bpm! - 1) * 100).toFixed(1);
+      tips.unshift({ text: `Deck ${N} is ${Math.abs(dBpm).toFixed(1)} BPM ${dBpm > 0 ? "faster" : "slower"} than ${L}. Press SYNC on ${N}, or set its tempo to ${+pct > 0 ? "+" : ""}${pct}% by hand.` });
+    } else if (next.eq[0] > 0.3) {
+      tips.unshift({ text: `Tempos match. Turn deck ${N}'s LOW all the way down first, so two bass lines don't fight when it comes in.` });
+    } else if (liveBar) {
+      tips.unshift({ text: `Ready. Start ${N} on a phrase: ${liveBar.toPhrase === 16 ? "now!" : `${liveBar.toPhrase} beat${liveBar.toPhrase > 1 ? "s" : ""} until ${L}'s next 4-bar phrase.`} Keep the crossfader on ${L} and listen in your cue ear.`, tone: liveBar.toPhrase === 16 ? "good" : undefined });
+    }
+    return tips;
+  }
+  // both playing
+  const ph = (d: typeof a, pos: number) => ((((pos - d.beat_offset) * d.bpm!) / 60) % 1 + 1) % 1;
+  let diff = ph(next, livePos(nextIdx)) - ph(live, livePos(playing));
+  diff = (((diff % 1) + 1.5) % 1) - 0.5;
+  const ms = (diff * 60000) / (live.bpm! * live.rate);
+  if (Math.abs(dBpm) > 0.05) tips.unshift({ text: `Tempos differ by ${dBpm.toFixed(2)} BPM, so the beats will drift apart. Press SYNC on ${N}.`, tone: "warn" });
+  else if (Math.abs(ms) > 12) tips.unshift({ text: `Beats are ${Math.abs(ms).toFixed(0)} ms apart (${N} ${ms > 0 ? "ahead" : "behind"}). Hold ${ms > 0 ? "‹‹" : "››"} on ${N} briefly to nudge it into line.`, tone: "warn" });
+  else {
+    const x = s.crossfader, towardNext = nextIdx === 1 ? x : -x;
+    if (towardNext < 0.9) tips.unshift({ text: `Locked in. Bring ${N} in: slide the crossfader towards ${N} over 8–16 beats, then swap bass on a downbeat (LOW down on ${L}, up on ${N}).`, tone: "good" });
+    else if (live.volume > 0.05 && s.decks[playing].playing) tips.unshift({ text: `Mix done! ${N} is now live. Stop ${L} and load the next track onto it.`, tone: "good" });
+  }
+  return tips;
+}
+
+function Coach({ on, toggle }: { on: boolean; toggle: () => void }) {
+  const [tips, setTips] = useState<Tip[]>([]);
+  const [bars, setBars] = useState<(ReturnType<typeof barPos>)[]>([null, null]);
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(() => {
+      setTips(coachTips());
+      const s = useEngine.getState().snap;
+      if (s) setBars([0, 1].map((d) => (s.decks[d].loaded ? barPos(s.decks[d], livePos(d)) : null)));
+    }, 150);
+    return () => clearInterval(t);
+  }, [on]);
+  const counter = (d: number) => {
+    const b = bars[d];
+    return (
+      <div className={`phrase deck-${d}`} title="Bar.beat from the beat grid, and progress through the current 4-bar phrase">
+        <b>{DECK_NAMES[d]}</b>
+        {b ? <>{b.bar}.{b.beat}<span className="dots">{Array.from({ length: 16 }, (_, i) => <i key={i} className={i < 16 - b.toPhrase + 1 ? "on" : ""} />)}</span></> : <span className="dim">-</span>}
+      </div>
+    );
+  };
+  return (
+    <div className={`coach ${on ? "" : "off"}`}>
+      <button className={`coach-toggle ${on ? "on" : ""}`} onClick={toggle} title="Coach mode: live tips for learning to mix">🎓 Coach</button>
+      {on && (
+        <>
+          {counter(0)}
+          <div className={`coach-tip ${tips[0]?.tone ?? ""}`}>{tips[0]?.text ?? ""}{tips[1] && <span className="coach-more"> · {tips[1].text}</span>}</div>
+          {counter(1)}
+        </>
+      )}
     </div>
   );
 }

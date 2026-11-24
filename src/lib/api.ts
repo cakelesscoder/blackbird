@@ -83,6 +83,7 @@ export interface PlayerView {
   volume: number;
   dj_mode: boolean;
   eq: EqSettings;
+  hotcues: [(number | null)[], (number | null)[]];
 }
 
 export interface DeckSnapshot {
@@ -107,6 +108,14 @@ export interface DeckSnapshot {
   beat_offset: number;
   analyzed: boolean;
   level: number;
+  key: { tonic: number; minor: boolean; camelot: number } | null;
+  loop_start: number | null;
+  loop_end: number | null;
+  loop_in: number | null;
+  echo: number;
+  reverb: number;
+  echo_beats: number;
+  pfl: boolean;
 }
 
 export interface EngineSnapshot {
@@ -116,6 +125,8 @@ export interface EngineSnapshot {
   master_level: number;
   transitioning: boolean;
   output_error: string | null;
+  cue_split: boolean;
+  cue_volume: number;
 }
 
 export interface DownloadEntry {
@@ -171,6 +182,9 @@ export const cmd = {
   deckSet: (deck: number, param: string, value: number) => invoke("deck_set", { deck, param, value }),
   deckSync: (deck: number) => invoke<boolean>("deck_sync", { deck }),
   deckSetBpm: (deck: number, bpm: number | null) => invoke("deck_set_bpm", { deck, bpm }),
+  deckLoop: (deck: number, action: "beats" | "halve" | "double" | "mark" | "exit", beats?: number) => invoke("deck_loop", { deck, action, beats }),
+  deckHotcue: (deck: number, n: number, action?: "press" | "clear") => invoke("deck_hotcue", { deck, n, action }),
+  setCueMode: (split: boolean, volume: number) => invoke("set_cue_mode", { split, volume }),
   setCrossfader: (x: number) => invoke("set_crossfader", { x }),
   getWaveform: (deck: number) => invoke<ArrayBuffer>("get_waveform", { deck }),
 

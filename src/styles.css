@@ -469,3 +469,44 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .bpm-ratios .btn { justify-content: center; padding: 0 6px; }
 .btn.tap { font-weight: 800; letter-spacing: .08em; min-width: 64px; justify-content: center; }
 .btn.tap:active { background: var(--accent); color: var(--accent-text); }
+
+/* ---------------- DJ v2: hot cues, loops, key, FX, cue, coach ---------------- */
+.deck-top { position: relative; }
+.deck-key { display: flex; flex-direction: column; align-items: flex-end; line-height: 1; padding: 2px 6px; border-radius: 6px; }
+.deck-key b { font-size: 1.15em; }
+.deck-key span { font-size: .7em; color: var(--text-faint); }
+.deck-key.perfect b, .deck-key.good b { color: #6bdc6b; }
+.deck-key.clash b { color: #ff7a59; }
+.hotcues { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.pad { height: 22px; border-radius: 5px; background: var(--panel-3); color: var(--text-faint); font-size: .75em; font-weight: 800; border: 1px solid var(--border); }
+.pad.set { background: color-mix(in srgb, var(--pad) 30%, var(--panel-3)); color: var(--pad); border-color: color-mix(in srgb, var(--pad) 60%, transparent); }
+.pad:hover:not(:disabled) { filter: brightness(1.25); }
+.loops { display: flex; gap: 3px; align-items: center; }
+.loop-label { font-size: .68em; font-weight: 800; color: var(--text-faint); letter-spacing: .08em; margin-right: 2px; }
+.loops button { height: 22px; min-width: 24px; padding: 0 5px; border-radius: 5px; background: var(--panel-3); font-size: .75em; font-weight: 700; color: var(--text-dim); }
+.loops button.on { background: #6bdc6b; color: #111; }
+.loops button.exit { margin-left: auto; color: #6bdc6b; }
+.loops button:hover:not(:disabled) { color: var(--text); }
+.fx-row { display: flex; align-items: center; gap: 6px; width: 100%; justify-content: space-between; }
+.fx { display: flex; align-items: center; gap: 2px; }
+.fx.deck-1 { flex-direction: row-reverse; }
+.fx-label { font-size: .65em; font-weight: 800; color: var(--text-faint); letter-spacing: .1em; }
+.fx-beats { font-size: .7em; font-weight: 800; color: var(--text-dim); background: var(--panel-3); border-radius: 4px; padding: 1px 5px; }
+.cue-row { display: flex; align-items: center; gap: 6px; width: 100%; justify-content: space-between; }
+.pfl-btn { height: 22px; padding: 0 8px; border-radius: 5px; background: var(--panel-3); font-size: .78em; font-weight: 700; color: var(--text-dim); }
+.pfl-btn.on.deck-0 { background: var(--accent); color: var(--accent-text); }
+.pfl-btn.on.deck-1 { background: var(--accent2); color: #111; }
+.coach { display: flex; align-items: center; gap: 10px; background: var(--panel-2); border-radius: var(--radius-sm); padding: 5px 8px; min-height: 34px; flex: none; }
+.coach.off { background: none; padding: 0; min-height: 0; }
+.coach-toggle { height: 24px; padding: 0 10px; border-radius: 999px; background: var(--panel-3); font-size: .82em; font-weight: 700; color: var(--text-dim); flex: none; }
+.coach-toggle.on { background: var(--accent-soft); color: var(--accent); }
+.coach-tip { flex: 1; font-size: .9em; line-height: 1.3; }
+.coach-tip.good { color: #6bdc6b; }
+.coach-tip.warn { color: #ffb020; }
+.coach-more { color: var(--text-dim); }
+.phrase { display: flex; flex-direction: column; align-items: center; font-size: .78em; font-variant-numeric: tabular-nums; gap: 2px; min-width: 64px; flex: none; }
+.phrase b { font-size: .8em; color: var(--text-faint); }
+.phrase .dots { display: grid; grid-template-columns: repeat(16, 3px); gap: 1px; }
+.phrase .dots i { height: 5px; border-radius: 1px; background: var(--panel-3); }
+.phrase.deck-0 .dots i.on { background: var(--accent); }
+.phrase.deck-1 .dots i.on { background: var(--accent2); }

@@ -38,6 +38,11 @@ pub fn session_path() -> PathBuf {
     config_dir().join("session.json")
 }
 
+/// Per-song hot cues: { song id: [secs or null; 8] }.
+pub fn hotcues_path() -> PathBuf {
+    config_dir().join("hotcues.json")
+}
+
 /// Per-song BPM corrections: { song id: bpm }.
 pub fn bpm_overrides_path() -> PathBuf {
     config_dir().join("bpm.json")

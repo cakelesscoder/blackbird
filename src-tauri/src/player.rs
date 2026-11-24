@@ -96,6 +96,7 @@ pub struct Player {
     bad: HashSet<String>,
     scrobble: [ScrobbleState; 2],
     analyzing: [u64; 2],
+    hotcues: std::collections::HashMap<String, Vec<Option<f64>>>,
     pub settings: Settings,
 }
 
@@ -113,7 +114,10 @@ pub struct PlayerView {
     pub volume: f32,
     pub dj_mode: bool,
     pub eq: crate::config::EqSettings,
+    pub hotcues: [Vec<Option<f64>>; 2],
 }
+
+pub const HOTCUES: usize = 8;
 
 impl Player {
     /// Analysis (BPM, beat grid, waveform, silence trim) is only worth its CPU
@@ -142,6 +146,7 @@ impl Player {
             bad: HashSet::new(),
             scrobble: [ScrobbleState::default(); 2],
             analyzing: [0; 2],
+            hotcues: config::load(&config::hotcues_path()).unwrap_or_default(),
             settings,
         }
     }
@@ -160,6 +165,12 @@ impl Player {
             volume: self.settings.volume,
             dj_mode: self.settings.dj_mode,
             eq: self.settings.eq.clone(),
+            hotcues: [0, 1].map(|d| {
+                self.deck_song[d]
+                    .as_ref()
+                    .and_then(|s| self.hotcues.get(&s.id).cloned())
+                    .unwrap_or_else(|| vec![None; HOTCUES])
+            }),
         }
     }
 
@@ -596,6 +607,41 @@ impl Core {
             self.set_auto(true);
         }
         self.save_settings();
+        self.emit_player();
+    }
+
+    /// Hot cue pad: set (if empty), jump (if set), or clear.
+    pub fn hotcue(&self, deck: usize, n: usize, action: &str) {
+        if n >= HOTCUES {
+            return;
+        }
+        let mut p = self.player.lock();
+        let Some(id) = p.deck_song[deck].as_ref().map(|s| s.id.clone()) else { return };
+        let mut cues = p.hotcues.get(&id).cloned().unwrap_or_else(|| vec![None; HOTCUES]);
+        cues.resize(HOTCUES, None);
+        let mut e = self.engine.lock();
+        match (action, cues[n]) {
+            ("clear", _) => cues[n] = None,
+            (_, Some(t)) => e.jump(deck, t),
+            (_, None) => {
+                // Snap new cues to the beat grid when there is one.
+                let d = &e.decks[deck];
+                let mut t = d.pos_secs();
+                if let (Some(a), Some(bpm)) = (&d.analysis, d.bpm()) {
+                    let period = 60.0 / bpm;
+                    let k = ((t - a.beat_offset) / period).round();
+                    let snapped = a.beat_offset + k * period;
+                    if (snapped - t).abs() < period * 0.25 {
+                        t = snapped.max(0.0);
+                    }
+                }
+                cues[n] = Some(t);
+            }
+        }
+        drop(e);
+        p.hotcues.insert(id, cues);
+        let _ = config::save(&config::hotcues_path(), &p.hotcues);
+        drop(p);
         self.emit_player();
     }
 
