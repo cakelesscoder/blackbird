@@ -122,6 +122,15 @@ export function Settings() {
             <input type="checkbox" checked={player.dj_mode} onChange={(e) => cmd.setDjMode(e.target.checked)} />
             <span>DJ mode <span className="dim small">(analyses each track for BPM, beat grid and waveform; off = lean listening)</span></span>
           </label>
+          <div className="set-row">
+            <span>Volume levelling</span>
+            <div className="seg">
+              {([["off", "Off"], ["track", "Per track"], ["album", "Per album"]] as const).map(([k, l]) => (
+                <button key={k} className={player.normalize === k ? "on" : ""} onClick={() => cmd.setNormalize(k)}>{l}</button>
+              ))}
+            </div>
+            <span className="dim small">to −14 LUFS</span>
+          </div>
           {slider("Crossfade", player.crossfade, 0, 16, 1, (v) => cmd.setCrossfade(v, player.sync_mix), (v) => (v ? `${v}s` : "Gapless"))}
           <label className="set-row check">
             <input type="checkbox" checked={player.sync_mix} onChange={(e) => cmd.setCrossfade(player.crossfade, e.target.checked)} />

@@ -83,6 +83,7 @@ export interface PlayerView {
   volume: number;
   dj_mode: boolean;
   other_media: "pause" | "duck" | "ignore";
+  normalize: "off" | "track" | "album";
   pause_others: boolean;
   inhibit_idle: boolean;
   eq: EqSettings;
@@ -182,6 +183,7 @@ export const cmd = {
   setAuto: (on: boolean) => invoke("set_auto", { on }),
   setEq: (eq: EqSettings) => invoke("set_eq", { eq }),
   setDjMode: (on: boolean) => invoke("set_dj_mode", { on }),
+  setNormalize: (mode: string) => invoke("set_normalize", { mode }),
   setMediaBehaviour: (otherMedia: string, pauseOthers: boolean, inhibitIdle: boolean) =>
     invoke("set_media_behaviour", { otherMedia, pauseOthers, inhibitIdle }),
 
