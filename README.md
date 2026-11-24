@@ -39,3 +39,10 @@ scripts/build-windows.sh   # -> src-tauri/target/x86_64-pc-windows-msvc/release/
 ```
 It needs `rustup target add x86_64-pc-windows-msvc`, `cargo install cargo-xwin`, clang/lld, and `makensis` 3.x on PATH.
 The installer is per-user (no admin prompt), adds Start-menu and uninstall entries, and bundles the WebView2 bootstrapper.
+
+## Linux install
+
+```sh
+npm run tauri build -- --no-bundle
+scripts/install-linux.sh   # -> ~/Programs/Deckify + ~/.local/share/applications/deckify.desktop
+```
