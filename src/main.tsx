@@ -9,13 +9,16 @@ initTheme();
 if (import.meta.env.DEV) {
   // Test hook driven by DECKIFY_CTL (debug builds only).
   Promise.all([import("@tauri-apps/api/event"), import("./lib/api"), import("./lib/store"), import("./lib/theme"), import("./lib/layout")]).then(
-    ([ev, api, store, theme, layout]) => {
-      (window as any).__dd = { ...api, ...store, ...theme, ...layout };
+    async ([ev, api, store, theme, layout]) => {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const log = (...a: unknown[]) => invoke("dev_log", { msg: a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" ") });
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      (window as any).__dd = { ...api, ...store, ...theme, ...layout, log, sleep };
       ev.listen<string>("dev-eval", async (e) => {
         try {
           await new Function("dd", `return (async () => { ${e.payload} })()`)((window as any).__dd);
         } catch (err) {
-          console.error("dev-eval", err);
+          (window as any).__dd.log("dev-eval error:", String(err));
         }
       });
     },

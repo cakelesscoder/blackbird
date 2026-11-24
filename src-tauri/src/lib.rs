@@ -93,6 +93,7 @@ pub fn run() {
             commands::downloads_dir,
             commands::read_pywal,
             commands::pywal_wallpaper,
+            commands::dev_log,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

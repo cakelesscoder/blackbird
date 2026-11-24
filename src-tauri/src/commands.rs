@@ -302,3 +302,12 @@ pub fn pywal_wallpaper() -> R<tauri::ipc::Response> {
     let bytes = std::fs::read(path).map_err(|e| format!("couldn't read wallpaper: {e}"))?;
     Ok(tauri::ipc::Response::new(bytes))
 }
+
+/// Debug builds only: lets the dev control hook report back into the dev log.
+#[tauri::command]
+pub fn dev_log(msg: String) {
+    #[cfg(debug_assertions)]
+    eprintln!("[ui] {msg}");
+    #[cfg(not(debug_assertions))]
+    let _ = msg;
+}
