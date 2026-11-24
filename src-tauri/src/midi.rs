@@ -258,6 +258,8 @@ fn scan(core: &Arc<Core>, state: &Shared, conns: &mut HashMap<String, midir::Mid
 }
 
 fn handle(core: &Arc<Core>, state: &Shared, preset: &HashMap<String, Binding>, msg: &[u8]) {
+    #[cfg(debug_assertions)]
+    eprintln!("[midi] in {:02x?}", msg);
     if msg.len() < 3 {
         return;
     }
@@ -348,7 +350,12 @@ fn dispatch(core: &Arc<Core>, state: &Shared, b: &Binding, value: u8) {
             let on = !e.decks[d].pfl;
             e.decks[d].pfl = on;
         }
-        "tempo" => core.engine.lock().set_param(d, "tempo", 1.0 + (v * 2.0 - 1.0) * 0.08),
+        "tempo" => {
+            // Centre detent: 7-bit faders can't land exactly on 0.5.
+            let c = v * 2.0 - 1.0;
+            let c = if c.abs() < 0.012 { 0.0 } else { c };
+            core.engine.lock().set_param(d, "tempo", 1.0 + c * 0.08)
+        }
         "volume" => core.engine.lock().set_param(d, "volume", v),
         "gain" => core.engine.lock().set_param(d, "gain", knob_gain(v)),
         "eq_high" => core.engine.lock().set_param(d, "high", knob_gain(v)),

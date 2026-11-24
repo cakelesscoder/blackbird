@@ -351,7 +351,8 @@ impl Core {
                     buf.cancelled.store(true, Ordering::Relaxed);
                     return;
                 }
-                let known = me.norm_gain(&song_for_ready);
+                let mode = p.settings.normalize.clone();
+                let known = me.norm_gain(&song_for_ready, &mode);
                 p.deck_song[deck] = Some(song_for_ready);
                 let mut e = me.engine.lock();
                 let old = e.load(deck, buf, load_id);
@@ -364,7 +365,8 @@ impl Core {
                 me.emit_player();
             })?;
             // Measure loudness once per song if there were no tags / cached value.
-            if !cancel.load(Ordering::Relaxed) && self.player.lock().settings.normalize != "off" && self.norm_gain(&song).is_none() {
+            let mode = self.player.lock().settings.normalize.clone();
+            if !cancel.load(Ordering::Relaxed) && mode != "off" && self.norm_gain(&song, &mode).is_none() {
                 if let Some(l) = crate::audio::loudness::measure(&buf) {
                     {
                         let mut cache = self.loudness.lock();
@@ -517,9 +519,9 @@ impl Core {
     }
 
     /// Normalisation gain for a song from tags or the loudness cache (None = unknown yet).
-    fn norm_gain(&self, song: &Song) -> Option<f32> {
+    /// Takes the mode as an argument: callers often hold the player lock already.
+    fn norm_gain(&self, song: &Song, mode: &str) -> Option<f32> {
         use crate::audio::loudness::{gain_for, lufs_from_replaygain};
-        let mode = self.player.lock().settings.normalize.clone();
         if mode == "off" {
             return Some(1.0);
         }
@@ -539,7 +541,7 @@ impl Core {
         self.save_settings();
         let songs = self.player.lock().deck_song.clone();
         for (d, s) in songs.iter().enumerate() {
-            let g = s.as_ref().and_then(|s| self.norm_gain(s)).unwrap_or(1.0);
+            let g = s.as_ref().and_then(|s| self.norm_gain(s, mode)).unwrap_or(1.0);
             let mut e = self.engine.lock();
             let lid = e.decks[d].load_id;
             e.set_norm(d, lid, g, false);
