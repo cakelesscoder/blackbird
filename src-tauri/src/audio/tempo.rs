@@ -1,0 +1,272 @@
+//! Tempo + beat-phase estimation.
+//!
+//! 1. Onset strength: log-magnitude spectral flux (STFT, 1024-pt Hann, 200 fps).
+//! 2. Coarse tempo (after Percival & Tzanetakis 2014): for overlapping ~8 s windows,
+//!    a generalised autocorrelation (|X|^0.5) with harmonic enhancement proposes
+//!    candidate periods, each scored by cross-correlating pulse trains against the
+//!    onset signal. Window winners vote into a tempo histogram.
+//! 3. Fine tempo + phase: fold the whole track's onsets onto candidate periods
+//!    near the coarse estimate and keep the one whose beats line up best.
+
+use realfft::RealFftPlanner;
+
+use super::track::TrackBuffer;
+
+pub const ONSET_FPS: usize = 200;
+const FFT_N: usize = 1024;
+const MIN_BPM: f64 = 70.0;
+const MAX_BPM: f64 = 210.0;
+/// Final answers are folded into this octave (DJ-friendly range).
+const FOLD_LO: f64 = 78.0;
+const FOLD_HI: f64 = 180.0;
+
+/// Spectral-flux onset strength at exactly ONSET_FPS frames per second.
+pub fn onset_strength(track: &TrackBuffer) -> Vec<f32> {
+    let sr = track.sample_rate as usize;
+    let frames = track.decoded_frames();
+    let n_out = (frames as u64 * ONSET_FPS as u64 / sr as u64) as usize;
+    if n_out < 2 {
+        return Vec::new();
+    }
+    let mut planner = RealFftPlanner::<f32>::new();
+    let fft = planner.plan_fft_forward(FFT_N);
+    let mut input = fft.make_input_vec();
+    let mut spec = fft.make_output_vec();
+    let mut scratch = fft.make_scratch_vec();
+    let window: Vec<f32> = (0..FFT_N)
+        .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / FFT_N as f32).cos())
+        .collect();
+    // Ignore the very top of the spectrum (noise, encoder lowpass shelf).
+    let max_bin = ((11000.0 / (sr as f32 / 2.0)) * (FFT_N / 2) as f32).min((FFT_N / 2) as f32) as usize;
+    let mut prev = vec![0f32; max_bin];
+    let mut out = vec![0f32; n_out];
+    let norm = 2.0 / FFT_N as f32;
+    for k in 0..n_out {
+        let centre = (k as u64 * sr as u64 / ONSET_FPS as u64) as isize;
+        let start = centre - (FFT_N / 2) as isize;
+        for i in 0..FFT_N {
+            let j = start + i as isize;
+            input[i] = if j >= 0 && (j as usize) < frames { track.mono(j as usize) * window[i] } else { 0.0 };
+        }
+        if fft.process_with_scratch(&mut input, &mut spec, &mut scratch).is_err() {
+            continue;
+        }
+        let mut flux = 0f32;
+        for b in 1..max_bin {
+            let m = spec[b].norm() * norm;
+            let c = (1.0 + 1000.0 * m).ln();
+            let d = c - prev[b];
+            if d > 0.0 {
+                flux += d;
+            }
+            prev[b] = c;
+        }
+        out[k] = flux;
+    }
+    out[0] = 0.0;
+    // Light smoothing, then remove the slowly varying baseline.
+    let mut sm = vec![0f32; n_out];
+    for i in 0..n_out {
+        let a = out[i.saturating_sub(1)];
+        let c = out[(i + 1).min(n_out - 1)];
+        sm[i] = 0.25 * a + 0.5 * out[i] + 0.25 * c;
+    }
+    let win = ONSET_FPS / 2;
+    let mut acc = 0f64;
+    let mut res = vec![0f32; n_out];
+    for i in 0..n_out {
+        acc += sm[i] as f64;
+        if i >= win {
+            acc -= sm[i - win] as f64;
+        }
+        let mean = acc / win.min(i + 1) as f64;
+        res[i] = (sm[i] as f64 - mean).max(0.0) as f32;
+    }
+    res
+}
+
+/// Returns (bpm, phase in onset frames of the first beat).
+pub fn estimate(onset: &[f32]) -> Option<(f64, f64)> {
+    let fps = ONSET_FPS as f64;
+    if onset.len() < ONSET_FPS * 6 {
+        return None;
+    }
+    let coarse = fold(coarse_tempo(onset, fps)?);
+
+    // Fine search over the whole track around the coarse estimate.
+    let mut best = (coarse, 0f64, 0f64);
+    let mut try_bpm = |bpm: f64, best: &mut (f64, f64, f64)| {
+        let (score, phase) = phase_score(onset, 60.0 * fps / bpm);
+        if score > best.1 {
+            *best = (bpm, score, phase);
+        }
+    };
+    let mut b = coarse * 0.985;
+    while b <= coarse * 1.015 {
+        try_bpm(b, &mut best);
+        b += 0.02;
+    }
+    let centre = best.0;
+    let mut b = centre - 0.03;
+    while b <= centre + 0.03 {
+        try_bpm(b, &mut best);
+        b += 0.002;
+    }
+    // Most produced music sits on a whole BPM; snap when that grid fits about as well.
+    let rounded = best.0.round();
+    let (rs, rp) = phase_score(onset, 60.0 * fps / rounded);
+    if rs >= best.1 * 0.97 {
+        best = (rounded, rs, rp);
+    }
+    Some((best.0, best.2))
+}
+
+fn fold(mut bpm: f64) -> f64 {
+    while bpm < FOLD_LO {
+        bpm *= 2.0;
+    }
+    while bpm >= FOLD_HI {
+        bpm /= 2.0;
+    }
+    bpm
+}
+
+fn coarse_tempo(onset: &[f32], fps: f64) -> Option<f64> {
+    let win = (8.0 * fps) as usize;
+    let hop = (2.0 * fps) as usize;
+    let n = onset.len();
+    let win = win.min(n);
+    let fft_n = (2 * win).next_power_of_two();
+    let mut planner = RealFftPlanner::<f32>::new();
+    let fwd = planner.plan_fft_forward(fft_n);
+    let inv = planner.plan_fft_inverse(fft_n);
+    let mut buf = fwd.make_input_vec();
+    let mut spec = fwd.make_output_vec();
+    let mut acf = inv.make_output_vec();
+
+    let lag_min = (60.0 * fps / MAX_BPM).floor() as usize;
+    let lag_max = (60.0 * fps / MIN_BPM).ceil() as usize;
+    // Tempo histogram, 0.5 BPM bins.
+    let bins = ((MAX_BPM * 2.0) as usize) + 2;
+    let mut hist = vec![0f64; bins];
+
+    let mut start = 0;
+    loop {
+        let seg = &onset[start..start + win];
+        let mean = seg.iter().map(|&v| v as f64).sum::<f64>() / win as f64;
+        let energy: f64 = seg.iter().map(|&v| (v as f64 - mean).powi(2)).sum();
+        if energy > 1e-9 {
+            for (i, v) in buf.iter_mut().enumerate() {
+                *v = if i < win { (seg[i] as f64 - mean) as f32 } else { 0.0 };
+            }
+            if fwd.process(&mut buf, &mut spec).is_ok() {
+                for c in spec.iter_mut() {
+                    let m = c.norm().sqrt();
+                    *c = realfft::num_complex::Complex::new(m, 0.0);
+                }
+                if inv.process(&mut spec, &mut acf).is_ok() {
+                    if let Some((bpm, weight)) = best_in_window(seg, &acf, lag_min, lag_max, fps) {
+                        let centre = bpm * 2.0;
+                        // Gaussian vote, sigma = 1 BPM.
+                        for (bi, h) in hist.iter_mut().enumerate() {
+                            let d = (bi as f64 - centre) / 2.0;
+                            if d.abs() < 4.0 {
+                                *h += weight * (-0.5 * d * d).exp();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if start + win >= n {
+            break;
+        }
+        start = (start + hop).min(n - win);
+    }
+    let (bi, &v) = hist.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap())?;
+    if v <= 0.0 {
+        return None;
+    }
+    Some(bi as f64 / 2.0)
+}
+
+/// Pick this window's most convincing beat period. Returns (bpm, confidence).
+fn best_in_window(seg: &[f32], acf: &[f32], lag_min: usize, lag_max: usize, fps: f64) -> Option<(f64, f64)> {
+    let at = |l: usize| -> f64 { acf.get(l).copied().unwrap_or(0.0) as f64 };
+    // Harmonically enhanced ACF: a true beat period also correlates at 2x and 4x.
+    let enh: Vec<f64> = (0..=lag_max + 1).map(|l| at(l) + at(2 * l) + at(4 * l)).collect();
+    let mut peaks: Vec<(usize, f64)> = (lag_min.max(1)..=lag_max)
+        .filter(|&l| enh[l] > enh[l - 1] && enh[l] >= enh[l + 1] && enh[l] > 0.0)
+        .map(|l| (l, enh[l]))
+        .collect();
+    peaks.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    peaks.truncate(10);
+    if peaks.is_empty() {
+        return None;
+    }
+    // Score each candidate by how strongly a pulse train at that period lines up with onsets.
+    let mut scored: Vec<(f64, f64, f64)> = Vec::new(); // (lag, max, var)
+    for &(l, _) in &peaks {
+        // sub-sample peak position
+        let (y0, y1, y2) = (enh[l - 1], enh[l], enh[l + 1]);
+        let denom = y0 - 2.0 * y1 + y2;
+        let lag = if denom.abs() > 1e-12 { l as f64 + 0.5 * (y0 - y2) / denom } else { l as f64 };
+        let phases = lag.round() as usize;
+        let mut vals = Vec::with_capacity(phases);
+        for ph in 0..phases {
+            let mut s = 0f64;
+            let mut k = 0usize;
+            loop {
+                let pos = ph as f64 + k as f64 * lag;
+                let i = pos.round() as usize;
+                if i >= seg.len() {
+                    break;
+                }
+                // Beat pulses plus weaker pulses at 2x and 4x the period (bars).
+                s += seg[i] as f64;
+                k += 1;
+            }
+            // Sum, not mean: a long period gets fewer pulses and must not look sharper for it.
+            vals.push(s);
+            let _ = k;
+        }
+        let mx = vals.iter().cloned().fold(0.0, f64::max);
+        let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+        let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / vals.len() as f64;
+        scored.push((lag, mx, var));
+    }
+    let smax: f64 = scored.iter().map(|s| s.1).sum::<f64>().max(1e-12);
+    let svar: f64 = scored.iter().map(|s| s.2).sum::<f64>().max(1e-12);
+    let best = scored
+        .iter()
+        .map(|&(lag, m, v)| (lag, m / smax + v / svar))
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap())?;
+    Some((60.0 * fps / best.0, best.1))
+}
+
+/// Fold onsets onto one beat period. Returns (peakiness, peak phase in frames).
+pub fn phase_score(onset: &[f32], period: f64) -> (f64, f64) {
+    const BINS: usize = 48;
+    let mut hist = [0f64; BINS];
+    let mut total = 0f64;
+    for (i, &v) in onset.iter().enumerate() {
+        if v <= 0.0 {
+            continue;
+        }
+        let ph = (i as f64 / period).fract();
+        hist[(ph * BINS as f64) as usize % BINS] += v as f64;
+        total += v as f64;
+    }
+    if total <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let mut best = (0usize, 0f64);
+    for b in 0..BINS {
+        let s = hist[(b + BINS - 1) % BINS] * 0.5 + hist[b] + hist[(b + 1) % BINS] * 0.5;
+        if s > best.1 {
+            best = (b, s);
+        }
+    }
+    let phase = (best.0 as f64 + 0.5) / BINS as f64 * period;
+    (best.1 / total, phase)
+}

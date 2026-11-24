@@ -1,12 +1,11 @@
 //! Offline track analysis: colour waveform, BPM + beat grid, and silence trimming.
 
 use super::dsp::{Biquad, Coeffs};
+use super::tempo::{self, ONSET_FPS};
 use super::track::TrackBuffer;
 
 /// Waveform resolution sent to the UI.
 pub const WAVE_BINS_PER_SEC: usize = 100;
-/// Onset envelope resolution used for tempo detection.
-const ONSET_FPS: usize = 200;
 
 #[derive(Debug, Clone)]
 pub struct Analysis {
@@ -26,12 +25,9 @@ pub fn analyze(track: &TrackBuffer) -> Analysis {
     let sr = track.sample_rate as u64;
     // Exact rational bin mapping so the bin rates hold at any sample rate (44100/200 isn't an integer).
     let wave_of = |i: usize| (i as u64 * WAVE_BINS_PER_SEC as u64 / sr) as usize;
-    let onset_of = |i: usize| (i as u64 * ONSET_FPS as u64 / sr) as usize;
 
     let mut lp = Biquad::new(Coeffs::lowpass(fs, 180.0, 0.707));
     let mut hp = Biquad::new(Coeffs::highpass(fs, 3500.0, 0.707));
-    // Separate kick-emphasis filter for the onset detector.
-    let mut kick = Biquad::new(Coeffs::lowpass(fs, 130.0, 0.707));
 
     let n_wave = if frames == 0 { 0 } else { wave_of(frames - 1) + 1 };
     let wave_bin = sr as f32 / WAVE_BINS_PER_SEC as f32;
@@ -40,26 +36,17 @@ pub fn analyze(track: &TrackBuffer) -> Analysis {
     let mut e_mid = vec![0f32; n_wave];
     let mut e_high = vec![0f32; n_wave];
 
-    let n_onset = onset_of(frames);
-    let mut o_low = vec![0f32; n_onset];
-    let mut o_full = vec![0f32; n_onset];
 
     for i in 0..frames {
         let x = track.mono(i);
         let l = lp.process(0, x);
         let h = hp.process(0, x);
         let m = x - l - h;
-        let k = kick.process(0, x);
         let w = wave_of(i);
         peak[w] = peak[w].max(x.abs());
         e_low[w] += l * l;
         e_mid[w] += m * m;
         e_high[w] += h * h;
-        let o = onset_of(i);
-        if o < n_onset {
-            o_low[o] += k * k;
-            o_full[o] += h * h + m * m * 0.5;
-        }
     }
 
     // --- waveform bytes ---
@@ -90,8 +77,8 @@ pub fn analyze(track: &TrackBuffer) -> Analysis {
     let outro_end = (last as f64 / WAVE_BINS_PER_SEC as f64).min(frames as f64 / fs as f64);
 
     // --- tempo ---
-    let onset = onset_envelope(&o_low, &o_full);
-    let (bpm, beat_offset) = match detect_tempo(&onset, ONSET_FPS as f64) {
+    let onset = tempo::onset_strength(track);
+    let (bpm, beat_offset) = match tempo::estimate(&onset) {
         Some((bpm, phase_frames)) => (Some(bpm), phase_frames / ONSET_FPS as f64),
         None => (None, 0.0),
     };
@@ -107,129 +94,6 @@ fn percentile(v: &[f32], p: f32) -> f32 {
     let k = ((s.len() - 1) as f32 * p) as usize;
     s.select_nth_unstable_by(k, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     s[k]
-}
-
-/// Half-wave rectified log-energy flux, weighted towards the kick band.
-fn onset_envelope(low: &[f32], full: &[f32]) -> Vec<f32> {
-    let n = low.len();
-    let mut out = vec![0f32; n];
-    let lg = |e: f32| (1.0 + 1000.0 * e).ln();
-    for i in 1..n {
-        let dl = (lg(low[i]) - lg(low[i - 1])).max(0.0);
-        let df = (lg(full[i]) - lg(full[i - 1])).max(0.0);
-        out[i] = dl + 0.5 * df;
-    }
-    // Remove slow trend so autocorrelation isn't dominated by loudness changes.
-    let win = 50;
-    let mut acc = 0f32;
-    let mut smooth = vec![0f32; n];
-    for i in 0..n {
-        acc += out[i];
-        if i >= win {
-            acc -= out[i - win];
-        }
-        smooth[i] = acc / win.min(i + 1) as f32;
-    }
-    for i in 0..n {
-        out[i] = (out[i] - smooth[i]).max(0.0);
-    }
-    out
-}
-
-/// Returns (bpm, first beat position in onset frames).
-fn detect_tempo(onset: &[f32], fps: f64) -> Option<(f64, f64)> {
-    // Need a reasonable chunk of audio to say anything.
-    if onset.len() < (fps as usize) * 8 {
-        return None;
-    }
-    // Use the middle of the track (up to 4 min) for the coarse estimate: intros/outros are often beatless.
-    let n = onset.len();
-    let span = n.min((fps as usize) * 240);
-    let start = (n - span) / 2;
-    let seg = &onset[start..start + span];
-
-    let (min_bpm, max_bpm) = (60.0, 200.0);
-    let min_lag = (60.0 * fps / max_bpm).floor() as usize;
-    let max_lag = (60.0 * fps / min_bpm).ceil() as usize;
-    let mut ac = vec![0f64; max_lag + 2];
-    for lag in min_lag..=max_lag + 1 {
-        let mut s = 0f64;
-        for i in lag..seg.len() {
-            s += (seg[i] * seg[i - lag]) as f64;
-        }
-        ac[lag] = s / (seg.len() - lag) as f64;
-    }
-    // Perceptual prior centred around 125 BPM; also reward lags whose double has energy (metrical support).
-    let mut best = (0usize, f64::MIN);
-    for lag in min_lag..=max_lag {
-        let bpm = 60.0 * fps / lag as f64;
-        let prior = (-0.5 * ((bpm / 125.0).log2() / 0.7).powi(2)).exp();
-        let support = if lag * 2 < ac.len() { 0.5 * ac[lag * 2] } else { 0.0 };
-        let score = (ac[lag] + support) * prior;
-        if score > best.1 {
-            best = (lag, score);
-        }
-    }
-    if best.1 <= 0.0 {
-        return None;
-    }
-    let coarse = 60.0 * fps / best.0 as f64;
-
-    // Fine search over the whole track: the BPM whose beat grid best concentrates onsets in phase.
-    let mut best_fine = (coarse, 0f64, 0f64); // bpm, score, phase
-    let eval = |bpm: f64| -> (f64, f64) { phase_score(onset, 60.0 * fps / bpm) };
-    let mut b = coarse * 0.97;
-    while b <= coarse * 1.03 {
-        let (score, phase) = eval(b);
-        if score > best_fine.1 {
-            best_fine = (b, score, phase);
-        }
-        b += 0.02;
-    }
-    // Polish around the winner.
-    let centre = best_fine.0;
-    let mut b = centre - 0.03;
-    while b <= centre + 0.03 {
-        let (score, phase) = eval(b);
-        if score > best_fine.1 {
-            best_fine = (b, score, phase);
-        }
-        b += 0.002;
-    }
-    // Most produced music sits on a whole BPM; snap if that grid fits about as well.
-    let rounded = best_fine.0.round();
-    let (rs, rp) = eval(rounded);
-    if rs >= best_fine.1 * 0.97 {
-        best_fine = (rounded, rs, rp);
-    }
-    Some((best_fine.0, best_fine.2))
-}
-
-/// Fold the onset envelope onto one beat period. Returns (peakiness, peak phase in frames).
-fn phase_score(onset: &[f32], period: f64) -> (f64, f64) {
-    const BINS: usize = 48;
-    let mut hist = [0f64; BINS];
-    let mut total = 0f64;
-    for (i, &v) in onset.iter().enumerate() {
-        if v <= 0.0 {
-            continue;
-        }
-        let ph = (i as f64 / period).fract();
-        hist[(ph * BINS as f64) as usize % BINS] += v as f64;
-        total += v as f64;
-    }
-    if total <= 0.0 {
-        return (0.0, 0.0);
-    }
-    let mut best = (0usize, 0f64);
-    for b in 0..BINS {
-        let s = hist[(b + BINS - 1) % BINS] * 0.5 + hist[b] + hist[(b + 1) % BINS] * 0.5;
-        if s > best.1 {
-            best = (b, s);
-        }
-    }
-    let phase = (best.0 as f64 + 0.5) / BINS as f64 * period;
-    (best.1 / total, phase)
 }
 
 #[cfg(test)]

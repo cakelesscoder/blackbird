@@ -24,6 +24,7 @@ md5 = "0.7"
 rand = "0.8"
 dirs = "5"
 anyhow = "1"
+realfft = "3"
 
 # Decoding/DSP is painfully slow unoptimised; keep deps fast in dev builds.
 [profile.dev.package."*"]
