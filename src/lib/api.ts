@@ -138,6 +138,7 @@ export interface EngineSnapshot {
   mix_progress: { to: number; progress: number } | null;
   /** Seconds recorded, while recording. */
   recording: number | null;
+  pads: { loaded: boolean; name: string; playing: boolean; looped: boolean; beats: number; gain: number; progress: number }[];
 }
 
 export interface DownloadEntry {
@@ -199,6 +200,17 @@ export const cmd = {
   deckLoop: (deck: number, action: "beats" | "halve" | "double" | "mark" | "exit", beats?: number) => invoke("deck_loop", { deck, action, beats }),
   mixTo: (to: number, bars: number, style: "fade" | "bass" | "filter") => invoke<number>("mix_to", { to, bars, style }),
   mixCancel: () => invoke("mix_cancel"),
+  padTrigger: (pad: number) => invoke("pad_trigger", { pad }),
+  padCapture: (deck: number, pad: number, beats?: number) => invoke<string>("pad_capture", { deck, pad, beats }),
+  padLoad: (pad: number, song: Song) => invoke("pad_load", { pad, song }),
+  padClear: (pad: number) => invoke("pad_clear", { pad }),
+  padGain: (pad: number, gain: number) => invoke("pad_gain", { pad, gain }),
+  padsStop: () => invoke("pads_stop"),
+  padsReset: () => invoke("pads_reset"),
+  midiStatus: () => invoke<MidiStatus>("midi_status"),
+  midiLearn: (action: string | null, deck: number) => invoke("midi_learn", { action, deck }),
+  midiClear: (action: string, deck: number) => invoke("midi_clear", { action, deck }),
+  midiInvert: (key: string, invert: boolean) => invoke("midi_invert", { key, invert }),
   deckGrid: (deck: number, action: "shift" | "downbeat" | "bpm" | "reset", value?: number) => invoke<[number, number]>("deck_grid", { deck, action, value }),
   recordStart: () => invoke<string>("record_start"),
   recordStop: () => invoke<[string, number]>("record_stop"),
@@ -216,3 +228,17 @@ export const cmd = {
 };
 
 export const WAVE_BINS_PER_SEC = 100;
+
+export interface MidiBinding {
+  action: string;
+  deck: number;
+  mode: "abs" | "rel64" | "rel2c" | "button";
+  invert: boolean;
+}
+
+export interface MidiStatus {
+  devices: [string, string | null][];
+  bindings: Record<string, MidiBinding>;
+  learning: [string, number] | null;
+  actions: [string, string, boolean][];
+}

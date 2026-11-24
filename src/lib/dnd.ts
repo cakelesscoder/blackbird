@@ -89,6 +89,7 @@ async function drop(target: string, p: Payload) {
   const songs = p.songs;
   if (!songs.length) return;
   if (target.startsWith("deck-")) await cmd.deckLoad(Number(target.slice(5)), songs[0]);
+  else if (target.startsWith("pad-")) await cmd.padLoad(Number(target.slice(4)), songs[0]);
   else if (target === "play") await cmd.playQueue(songs, 0);
   else if (target === "queue") await cmd.queueAdd(songs, false);
   else if (target.startsWith("queue:")) {

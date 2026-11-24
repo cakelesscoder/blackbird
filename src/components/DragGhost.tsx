@@ -15,7 +15,7 @@ export function DragGhost() {
   const songs = drag.payload.kind === "songs" ? drag.payload.songs : [drag.payload.song];
   const first = songs[0];
   const over = drag.over;
-  const action = over ? LABELS[over] ?? (over.startsWith("queue:") ? (drag.payload.kind === "queue" ? "Move here" : "Insert here") : null) : null;
+  const action = over ? LABELS[over] ?? (over.startsWith("pad-") ? `Load onto pad ${Number(over.slice(4)) + 1}` : over.startsWith("queue:") ? (drag.payload.kind === "queue" ? "Move here" : "Insert here") : null) : null;
   return (
     <div className={`drag-ghost ${over ? "has-target" : ""}`} style={{ left: drag.x + 14, top: drag.y + 10 }}>
       {first?.coverArt ? <img src={coverUrl(first.coverArt, 64)} alt="" /> : <div className="ph" />}

@@ -3,6 +3,7 @@ import { PANEL_TITLES, PanelId, useLayout } from "../lib/layout";
 import { useApp } from "../lib/store";
 import { palette, PRESETS, useTheme } from "../lib/theme";
 import { LocalFolders } from "./Local";
+import { MidiSettings } from "./Midi";
 
 export function Settings() {
   const t = useTheme();
@@ -161,6 +162,8 @@ export function Settings() {
           </label>
         </section>
       )}
+
+      <MidiSettings />
 
       <section className="set-card">
         <h2>Local music</h2>
