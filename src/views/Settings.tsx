@@ -58,7 +58,10 @@ export function Settings() {
                 </div>
                 <div className="set-row">
                   <span>Deck B accent</span>
-                  <WalPicker value={t.walAccent2} onPick={(i) => t.set({ walAccent2: i, accent2: null })} colors={t.wal.colors} />
+                  <div className="row">
+                    <button className={`btn small ${t.walAccent2 < 0 ? "accent" : ""}`} onClick={() => t.set({ walAccent2: -1, accent2: null })} title="Pick the palette colour most different from the main accent">Auto</button>
+                    <WalPicker value={t.walAccent2} onPick={(i) => t.set({ walAccent2: i, accent2: null })} colors={t.wal.colors} />
+                  </div>
                 </div>
                 <label className="set-row check">
                   <input type="checkbox" checked={t.wallpaper} onChange={(e) => t.set({ wallpaper: e.target.checked })} />

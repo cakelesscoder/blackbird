@@ -25,7 +25,7 @@ export interface ThemeSettings {
   /** Optional accent overrides (hex). */
   accent: string | null;
   accent2: string | null;
-  /** Which pywal colours to use as accents. */
+  /** Which pywal colours to use as accents (-1 = pick automatically). */
   walAccent: number;
   walAccent2: number;
   wallpaper: boolean;
@@ -43,7 +43,7 @@ const DEFAULTS: ThemeSettings = {
   accent: null,
   accent2: null,
   walAccent: 4,
-  walAccent2: 12,
+  walAccent2: -1,
   wallpaper: false,
   wallBlur: 24,
   wallDim: 0.45,
@@ -117,6 +117,64 @@ const rgba = (hex: string, a: number) => {
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 };
 
+function hsl(hex: string): [number, number, number] {
+  const [r, g, b] = parse(hex).map((v) => v / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  const l = (mx + mn) / 2;
+  if (mx === mn) return [0, 0, l];
+  const d = mx - mn;
+  const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+  const h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, s, l];
+}
+
+function fromHsl(h: number, s: number, l: number): string {
+  const f = (n: number) => {
+    const k = (n + h / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return toHex([f(0), f(8), f(4)]);
+}
+
+/** Raise lightness (keeping hue, boosting saturation) until readable on `panel`. */
+function liftHsl(c: string, panel: string): string {
+  const [h, s0, l0] = hsl(c);
+  const s = Math.max(s0, 0.55);
+  let l = l0;
+  let out = fromHsl(h, s, l);
+  for (let i = 0; i < 20 && contrast(out, panel) < 3.2; i++) {
+    l = Math.min(0.85, l + 0.04);
+    out = fromHsl(h, s, l);
+  }
+  return out;
+}
+
+/** Second accent for Pywal: the palette colour most distinct in hue from the first. */
+function autoSecond(accent: string, colors: Record<string, string>, bg: string, fg: string): string {
+  const [ha] = hsl(accent);
+  let best = { c: mix(accent, fg, 0.6), score: -1 };
+  for (const c of Object.values(colors)) {
+    const [h, s] = hsl(c);
+    if (s < 0.2) continue; // greys make poor deck colours
+    const dh = Math.min(Math.abs(h - ha), 360 - Math.abs(h - ha));
+    const score = dh * (0.4 + s);
+    if (score > best.score) best = { c: liftHsl(c, mix(bg, fg, 0.06)), score };
+  }
+  // Nothing colourful enough: rotate the accent's hue instead.
+  if (best.score < 40) {
+    const [h, s, l] = hsl(accent);
+    const h2 = (h + 150) % 360;
+    const f = (n: number) => {
+      const k = (n + h2 / 30) % 12;
+      const a = Math.max(0.35, s) * Math.min(l, 1 - l);
+      return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+    };
+    return toHex([f(0), f(8), f(4)]);
+  }
+  return best.c;
+}
+
 /** Make sure an accent is readable against the panel colour. */
 function legibleAccent(accent: string, panel: string, text: string): string {
   let a = accent;
@@ -135,7 +193,7 @@ export function palette(s: ThemeState): Palette {
       panel: mix(bg, fg, 0.06),
       text: fg,
       accent: c[`color${s.walAccent}`] ?? c.color4,
-      accent2: c[`color${s.walAccent2}`] ?? c.color12 ?? c.color6,
+      accent2: s.walAccent2 >= 0 ? c[`color${s.walAccent2}`] ?? c.color12 : autoSecond(c[`color${s.walAccent}`] ?? c.color4, c, bg, fg),
     };
   } else {
     base = PRESETS[s.preset] ?? PRESETS.Midnight;

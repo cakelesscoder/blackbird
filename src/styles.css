@@ -521,3 +521,5 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .loops button { flex: 1 1 0; min-width: 0; padding: 0 2px; }
 .loops .loop-label { flex: none; }
 .loops button.exit { flex: none; padding: 0 5px; }
+
+.set-row > .seg { justify-self: start; }
