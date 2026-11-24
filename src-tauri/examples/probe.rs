@@ -20,7 +20,7 @@ fn main() -> anyhow::Result<()> {
     let mut first = None;
     let buf = decode::decode_progressive(src, ext.as_deref(), None, cancel, |_| first = Some(t0.elapsed()))?;
     let t_dec = t0.elapsed();
-    let a = analysis::analyze(&buf);
+    let a = analysis::analyze(&buf, None);
     let t_an = t0.elapsed() - t_dec;
     println!(
         "ready {:?} | decoded {:.1}s @{}Hz in {:?} | analysis {:?} | bpm {:?} offset {:.3} intro {:.2} outro {:.2}",

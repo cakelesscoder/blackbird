@@ -24,7 +24,8 @@ pub struct Analysis {
     pub outro_end: f64,
 }
 
-pub fn analyze(track: &TrackBuffer) -> Analysis {
+/// `genre` (from tags) only nudges the octave choice where convention is clear.
+pub fn analyze(track: &TrackBuffer, genre: Option<&str>) -> Analysis {
     let fs = track.sample_rate as f32;
     let frames = track.decoded_frames();
     let sr = track.sample_rate as u64;
@@ -83,7 +84,7 @@ pub fn analyze(track: &TrackBuffer) -> Analysis {
 
     // --- tempo ---
     let onset = tempo::onset_strength(track);
-    let (bpm, beat_offset) = match tempo::estimate(&onset) {
+    let (bpm, beat_offset) = match tempo::estimate(&onset).map(|(b, p)| tempo::genre_octave(&onset, b, p, genre)) {
         Some((bpm, phase_frames)) => (Some(bpm), phase_frames / ONSET_FPS as f64),
         None => (None, 0.0),
     };
@@ -135,7 +136,7 @@ mod tests {
     fn detects_common_tempos() {
         for &bpm in &[90.0, 120.0, 128.0, 140.0, 174.0] {
             let tb = synth_track(bpm, 60.0, 0.3);
-            let a = analyze(&tb);
+            let a = analyze(&tb, None);
             let got = a.bpm.expect("no bpm");
             assert!((got - bpm).abs() < 0.2, "expected {bpm}, got {got}");
             // beat offset should land on a kick (mod period)

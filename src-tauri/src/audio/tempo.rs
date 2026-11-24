@@ -275,3 +275,32 @@ pub fn phase_score(onset: &[f32], period: f64) -> (f64, f64) {
     let phase = (best.0 as f64 + 0.5) / BINS as f64 * period;
     (best.1 / total, phase)
 }
+
+/// Genre conventions for counting tempo. The detector can't know whether a hip-hop
+/// beat "is" 82 or 164, but the convention is to count it at 82; drum & bass is
+/// counted around 170. Only applied when the detected tempo is in the ambiguous octave.
+pub fn genre_octave(onset: &[f32], bpm: f64, phase: f64, genre: Option<&str>) -> (f64, f64) {
+    let Some(g) = genre.map(|g| g.to_lowercase()) else { return (bpm, phase) };
+    let has = |words: &[&str]| words.iter().any(|w| g.contains(w));
+    let fps = ONSET_FPS as f64;
+    if has(&["hip hop", "hip-hop", "hiphop", "rap", "trap", "r&b", "rnb", "boom bap"]) && bpm >= 135.0 {
+        // Half time: keep whichever alternate beat carries more onsets (kick/snare).
+        let period = 60.0 * fps / bpm;
+        let strength = |start: f64| {
+            let mut s = 0.0;
+            let mut pos = start;
+            while (pos as usize) < onset.len() {
+                let c = pos.round() as isize;
+                s += (c - 3..=c + 3).filter(|&i| i >= 0 && (i as usize) < onset.len()).map(|i| onset[i as usize] as f64).fold(0.0, f64::max);
+                pos += 2.0 * period;
+            }
+            s
+        };
+        let p = if strength(phase) >= strength(phase + period) { phase } else { phase + period };
+        return (bpm / 2.0, p);
+    }
+    if has(&["drum and bass", "drum & bass", "drum n bass", "dnb", "jungle", "neurofunk", "dubstep"]) && bpm < 100.0 {
+        return (bpm * 2.0, phase);
+    }
+    (bpm, phase)
+}

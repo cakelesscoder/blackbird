@@ -1024,10 +1024,11 @@ impl Core {
                         p.analyzing[d] = deck.load_id;
                         let (me, load_id) = (self.clone(), deck.load_id);
                         let fixed = p.deck_song[d].as_ref().and_then(|s| self.bpm_overrides.lock().get(&s.id).copied());
+                        let genre = p.deck_song[d].as_ref().and_then(|s| s.extra.get("genre").and_then(|g| g.as_str()).map(str::to_string));
                         std::thread::Builder::new()
                             .name(format!("analyze-{d}"))
                             .spawn(move || {
-                                let mut a = analyze(&t);
+                                let mut a = analyze(&t, genre.as_deref());
                                 if let Some(bpm) = fixed {
                                     a.bpm = Some(bpm);
                                     a.beat_offset = crate::audio::tempo::phase_for(&a.onset, bpm);
