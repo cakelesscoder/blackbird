@@ -31,3 +31,11 @@ Dev-only tooling:
 - `DECKIFY_CTL=<file>`: each line appended to the file is evaluated in the webview (debug builds only).
 - `examples/probe.rs`: decode and analyse a single file or URL.
 - `examples/bench.rs`: run BPM analysis over a directory.
+
+## Windows installer (cross-compiled from Linux)
+
+```sh
+scripts/build-windows.sh   # -> src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/Deckify_*_x64-setup.exe
+```
+It needs `rustup target add x86_64-pc-windows-msvc`, `cargo install cargo-xwin`, clang/lld, and `makensis` 3.x on PATH.
+The installer is per-user (no admin prompt), adds Start-menu and uninstall entries, and bundles the WebView2 bootstrapper.

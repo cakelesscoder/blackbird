@@ -34,6 +34,24 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "cakelesscoder",
+    "copyright": "\u00a9 2026 cakelesscoder",
+    "category": "Music",
+    "shortDescription": "Navidrome player with a built-in DJ mode",
+    "longDescription": "Deckify plays your Navidrome library and local music with gapless playback, a 10-band EQ and offline downloads, and has a two-deck DJ mode with BPM and key detection, sync, loops, hot cues, FX and a mixing coach.",
+    "homepage": "https://github.com/cakelesscoder/deckify",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "startMenuFolder": "Deckify",
+        "installerIcon": "icons/icon.ico",
+        "compression": "lzma"
+      }
+    }
   }
 }
