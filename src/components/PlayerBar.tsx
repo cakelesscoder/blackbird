@@ -4,7 +4,7 @@ import { useLayout } from "../lib/layout";
 import { livePos, useApp, useEngine } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
 import {
-  IDeck, IMix, IMute, INext, IPause, IPlay, IPrev, IQueue, IRepeat, IShuffle, ISliders, IVolume,
+  IMix, IMute, INext, IPause, IPlay, IPrev, IQueue, IRepeat, IShuffle, ISliders, IVolume,
 } from "./Icons";
 
 export function PlayerBar() {
@@ -70,14 +70,6 @@ export function PlayerBar() {
       </div>
 
       <div className="pb-right">
-        <div className="seg mode-switch" title="Listening mode is lean; DJ mode analyses tracks for BPM and waveforms">
-          <button className={!player?.dj_mode ? "on" : ""} onClick={() => { cmd.setDjMode(false); useApp.getState().route.name === "dj" && go({ name: "home" }); }}>
-            Listen
-          </button>
-          <button className={player?.dj_mode ? "on" : ""} onClick={() => { cmd.setDjMode(true); go({ name: "dj" }); }}>
-            <IDeck size={13} /> DJ
-          </button>
-        </div>
         <div className="pop-anchor">
           <button className={`icon-btn ${player?.crossfade ? "on" : ""}`} title="Crossfade / automix" onClick={() => setXfOpen(!xfOpen)}>
             <IMix size={16} />

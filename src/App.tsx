@@ -8,7 +8,7 @@ import { Sidebar } from "./components/Sidebar";
 import { EqPanel, NowPlayingPanel, QueuePanel } from "./components/Panels";
 import { ContextMenu, Toasts } from "./components/ContextMenu";
 import { DragGhost } from "./components/DragGhost";
-import { IBack, IForward, ISearch } from "./components/Icons";
+import { IBack, IDeck, IForward, ISearch } from "./components/Icons";
 import { Login } from "./views/Login";
 import { Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search } from "./views/Library";
 import { DjView } from "./views/Dj";
@@ -89,6 +89,20 @@ function TopBar() {
         <ISearch size={14} />
         <input id="global-search" placeholder="Search artists, albums, tracks  (Ctrl+F)" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
+      <span className="spacer" />
+      <ModeSwitch />
+    </div>
+  );
+}
+
+/** Listening vs DJ mode. Lives in the top bar so it never crowds the transport. */
+function ModeSwitch() {
+  const dj = useApp((s) => s.player?.dj_mode ?? false);
+  const go = useApp((s) => s.go);
+  return (
+    <div className="seg mode-switch" title="Listen is lean; DJ analyses tracks for BPM, key and waveforms">
+      <button className={!dj ? "on" : ""} onClick={() => { cmd.setDjMode(false); if (useApp.getState().route.name === "dj") go({ name: "home" }); }}>Listen</button>
+      <button className={dj ? "on" : ""} onClick={() => { cmd.setDjMode(true); go({ name: "dj" }); }}><IDeck size={13} /> DJ</button>
     </div>
   );
 }

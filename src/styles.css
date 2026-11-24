@@ -232,7 +232,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .seek-thumb { position: absolute; width: 12px; height: 12px; border-radius: 50%; background: var(--text); transform: translateX(-50%); opacity: 0; transition: opacity .12s; }
 .seek-bar:hover .seek-thumb { opacity: 1; }
 .pb-right { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
-.mode-switch { margin-right: 6px; }
+.mode-switch { flex: none; }
 .volume { display: flex; align-items: center; gap: 4px; }
 .volume .slider { width: 90px; }
 .pop-anchor { position: relative; }
@@ -523,3 +523,6 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .loops button.exit { flex: none; padding: 0 5px; }
 
 .set-row > .seg { justify-self: start; }
+
+.playerbar { grid-template-columns: minmax(150px, 1fr) minmax(260px, 1.7fr) minmax(170px, auto); }
+.pb-right { min-width: 0; }

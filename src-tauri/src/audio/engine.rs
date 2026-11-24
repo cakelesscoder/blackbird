@@ -641,6 +641,13 @@ impl Engine {
     fn step_transition(&mut self) {
         let Some(mut tr) = self.transition.take() else { return };
         let (from, to) = (tr.from, tr.to);
+        // Globally paused mid-mix: hold the crossfade where it is.
+        if let TransitionKind::Fade { started: true, .. } = tr.kind {
+            if !self.decks[from].playing && !self.decks[to].playing {
+                self.transition = Some(tr);
+                return;
+            }
+        }
         let mut done = false;
         match &mut tr.kind {
             TransitionKind::Handoff => {

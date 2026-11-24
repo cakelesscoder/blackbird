@@ -96,6 +96,8 @@ pub struct Player {
     bad: HashSet<String>,
     scrobble: [ScrobbleState; 2],
     analyzing: [u64; 2],
+    /// Decks that were running when the global pause was pressed.
+    paused_decks: [bool; 2],
     hotcues: std::collections::HashMap<String, Vec<Option<f64>>>,
     pub settings: Settings,
 }
@@ -146,6 +148,7 @@ impl Player {
             bad: HashSet::new(),
             scrobble: [ScrobbleState::default(); 2],
             analyzing: [0; 2],
+            paused_decks: [false; 2],
             hotcues: config::load(&config::hotcues_path()).unwrap_or_default(),
             settings,
         }
@@ -419,17 +422,40 @@ impl Core {
         let mut p = self.player.lock();
         let active = p.active;
         let has_track = self.engine.lock().decks[active].track.is_some();
-        if has_track {
-            let mut e = self.engine.lock();
+        let mut e = self.engine.lock();
+        let any_playing = e.decks.iter().any(|d| d.playing);
+        if any_playing {
+            // Global pause: stop everything that's running, remember it for resume.
+            p.paused_decks = [e.decks[0].playing, e.decks[1].playing];
+            for d in 0..2 {
+                if e.decks[d].playing {
+                    e.pause(d);
+                }
+            }
+        } else if p.paused_decks.iter().any(|&b| b) {
+            for d in 0..2 {
+                if p.paused_decks[d] && e.decks[d].track.is_some() && !e.decks[d].ended {
+                    e.play(d);
+                }
+            }
+            p.paused_decks = [false; 2];
+            if !e.decks.iter().any(|d| d.playing) {
+                drop(e);
+                if let Some(i) = p.index {
+                    self.start_index_locked(&mut p, i);
+                }
+            }
+        } else if has_track {
             if e.decks[active].ended {
                 drop(e);
                 if let Some(i) = p.index {
                     self.start_index_locked(&mut p, i);
                 }
             } else {
-                e.toggle(active);
+                e.play(active);
             }
         } else if !p.queue.is_empty() {
+            drop(e);
             let i = p.index.unwrap_or(0);
             self.start_index_locked(&mut p, i);
         }
