@@ -459,3 +459,13 @@ body[data-drop-over="deck-1"] [data-drop="deck-1"] { outline-color: var(--accent
 /* EQ panel faders */
 .eq-band { min-height: 0; }
 .eq-band .fader { flex: 1; min-height: 60px; }
+
+button.deck-bpm { text-align: right; padding: 2px 4px; border-radius: 6px; }
+button.deck-bpm:hover:not(:disabled) { background: var(--panel-3); }
+button.deck-bpm.corrected span { color: var(--accent); }
+.bpm-pop { right: 0; left: auto; top: 44px; bottom: auto; width: 300px; }
+.deck-1 .bpm-pop { right: 0; }
+.bpm-ratios { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.bpm-ratios .btn { justify-content: center; padding: 0 6px; }
+.btn.tap { font-weight: 800; letter-spacing: .08em; min-width: 64px; justify-content: center; }
+.btn.tap:active { background: var(--accent); color: var(--accent-text); }

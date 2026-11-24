@@ -209,6 +209,7 @@ pub struct Core {
     pub player: Mutex<Player>,
     pub api: RwLock<Option<Subsonic>>,
     pub downloads: Arc<Downloads>,
+    bpm_overrides: Mutex<std::collections::HashMap<String, f64>>,
 }
 
 const TAKEOVER_BUFFER_SECS: f64 = 1.0;
@@ -229,6 +230,7 @@ impl Core {
             player: Mutex::new(Player::new(settings)),
             api: RwLock::new(None),
             downloads: Downloads::new(),
+            bpm_overrides: Mutex::new(config::load(&config::bpm_overrides_path()).unwrap_or_default()),
         })
     }
 
@@ -597,6 +599,28 @@ impl Core {
         self.emit_player();
     }
 
+    /// User BPM correction for whatever is on `deck`; remembered for that song.
+    pub fn set_deck_bpm(&self, deck: usize, bpm: Option<f64>) {
+        let p = self.player.lock();
+        let song_id = p.deck_song[deck].as_ref().map(|s| s.id.clone());
+        let mut e = self.engine.lock();
+        let detected = e.decks[deck].analysis.as_ref().and_then(|a| a.detected_bpm);
+        let Some(target) = bpm.or(detected) else { return };
+        let old = e.set_bpm(deck, target);
+        drop(e);
+        drop(p);
+        drop(old);
+        if let Some(id) = song_id {
+            let mut o = self.bpm_overrides.lock();
+            if bpm.is_some() {
+                o.insert(id, target);
+            } else {
+                o.remove(&id);
+            }
+            let _ = config::save(&config::bpm_overrides_path(), &*o);
+        }
+    }
+
     pub fn set_volume(&self, v: f32) {
         let v = v.clamp(0.0, 1.0);
         self.engine.lock().master = v;
@@ -797,10 +821,16 @@ impl Core {
                     if deck.analysis.is_none() && t.is_done() && p.analyzing[d] != deck.load_id {
                         p.analyzing[d] = deck.load_id;
                         let (me, load_id) = (self.clone(), deck.load_id);
+                        let fixed = p.deck_song[d].as_ref().and_then(|s| self.bpm_overrides.lock().get(&s.id).copied());
                         std::thread::Builder::new()
                             .name(format!("analyze-{d}"))
                             .spawn(move || {
-                                let a = Arc::new(analyze(&t));
+                                let mut a = analyze(&t);
+                                if let Some(bpm) = fixed {
+                                    a.bpm = Some(bpm);
+                                    a.beat_offset = crate::audio::tempo::phase_for(&a.onset, bpm);
+                                }
+                                let a = Arc::new(a);
                                 drop(t);
                                 let old = me.engine.lock().set_analysis(d, load_id, a);
                                 drop(old);

@@ -83,6 +83,7 @@ pub fn run() {
             commands::deck_seek,
             commands::deck_set,
             commands::deck_sync,
+            commands::deck_set_bpm,
             commands::set_crossfader,
             commands::get_waveform,
             commands::waveform_rate,

@@ -38,6 +38,11 @@ pub fn session_path() -> PathBuf {
     config_dir().join("session.json")
 }
 
+/// Per-song BPM corrections: { song id: bpm }.
+pub fn bpm_overrides_path() -> PathBuf {
+    config_dir().join("bpm.json")
+}
+
 pub fn settings_path() -> PathBuf {
     config_dir().join("settings.json")
 }

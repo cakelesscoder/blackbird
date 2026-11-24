@@ -331,6 +331,17 @@ impl Engine {
         d.analysis.replace(a)
     }
 
+    /// Override a deck's BPM (user correction) and re-fit the beat grid to it.
+    pub fn set_bpm(&mut self, deck: usize, bpm: f64) -> Option<Arc<Analysis>> {
+        let d = &mut self.decks[deck];
+        let a = d.analysis.as_ref()?;
+        let mut na = (**a).clone();
+        na.bpm = Some(bpm.clamp(40.0, 250.0));
+        na.beat_offset = super::tempo::phase_for(&na.onset, bpm);
+        d.synced = false;
+        d.analysis.replace(Arc::new(na))
+    }
+
     pub fn play(&mut self, deck: usize) {
         if self.decks[deck].ended {
             self.decks[deck].pos = 0.0;
@@ -709,6 +720,7 @@ impl Engine {
             filter: d.filter,
             cue: d.cue / d.src_rate(),
             bpm: d.bpm(),
+            bpm_detected: d.analysis.as_ref().and_then(|a| a.detected_bpm),
             beat_offset: d.analysis.as_ref().map_or(0.0, |a| a.beat_offset),
             analyzed: d.analysis.is_some(),
             level: d.level,
@@ -735,6 +747,7 @@ pub struct DeckSnapshot {
     pub filter: f32,
     pub cue: f64,
     pub bpm: Option<f64>,
+    pub bpm_detected: Option<f64>,
     pub beat_offset: f64,
     pub analyzed: bool,
     pub level: f32,
@@ -820,7 +833,7 @@ mod tests {
         let mut e = Engine::new(48000);
         e.load(0, tone_track(20.0, 48000), 1);
         e.load(1, tone_track(20.0, 48000), 2);
-        let an = |bpm: f64, off: f64| Arc::new(Analysis { bpm: Some(bpm), beat_offset: off, waveform: vec![], intro_start: 0.0, outro_end: 20.0 });
+        let an = |bpm: f64, off: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), onset: vec![], beat_offset: off, waveform: vec![], intro_start: 0.0, outro_end: 20.0 });
         e.set_analysis(0, 1, an(128.0, 0.10));
         e.set_analysis(1, 2, an(123.0, 0.37));
         e.play(0);

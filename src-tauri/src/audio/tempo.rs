@@ -244,6 +244,11 @@ fn best_in_window(seg: &[f32], acf: &[f32], lag_min: usize, lag_max: usize, fps:
     Some((60.0 * fps / best.0, best.1))
 }
 
+/// Beat offset (seconds) that best fits a given BPM.
+pub fn phase_for(onset: &[f32], bpm: f64) -> f64 {
+    phase_score(onset, 60.0 * ONSET_FPS as f64 / bpm).1 / ONSET_FPS as f64
+}
+
 /// Fold onsets onto one beat period. Returns (peakiness, peak phase in frames).
 pub fn phase_score(onset: &[f32], period: f64) -> (f64, f64) {
     const BINS: usize = 48;

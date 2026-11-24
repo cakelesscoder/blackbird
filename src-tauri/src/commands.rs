@@ -224,6 +224,13 @@ pub fn deck_sync(core: S<'_>, deck: usize) -> R<bool> {
     Ok(core.engine.lock().sync(check_deck(deck)?))
 }
 
+/// Correct a deck's BPM (None = back to the detected value).
+#[tauri::command]
+pub fn deck_set_bpm(core: S<'_>, deck: usize, bpm: Option<f64>) -> R<()> {
+    core.set_deck_bpm(check_deck(deck)?, bpm);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_crossfader(core: S<'_>, x: f32) {
     core.engine.lock().set_crossfader(x)

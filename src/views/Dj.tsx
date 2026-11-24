@@ -240,10 +240,7 @@ function DeckPanel({ deck }: { deck: number }) {
           <div className="deck-title">{song?.title ?? "Empty deck"}</div>
           <div className="deck-artist">{song?.artist ?? "Drag a track here"}</div>
         </div>
-        <div className="deck-bpm" title={d.bpm ? `Track BPM ${d.bpm.toFixed(2)}` : "Analysing…"}>
-          <b>{d.bpm ? (d.bpm * d.rate).toFixed(1) : d.loaded ? "…" : "-"}</b>
-          <span>BPM</span>
-        </div>
+        <BpmReadout deck={deck} />
       </div>
       <Overview deck={deck} />
       <div className="deck-times">
@@ -282,6 +279,54 @@ function DeckPanel({ deck }: { deck: number }) {
           <button className="range-btn" onClick={() => setRange(RANGES[(RANGES.indexOf(range) + 1) % RANGES.length])}>±{Math.round(range * 100)}</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** BPM display; click to correct (½×, 2×, ⅔×, 1.5×, tap). Corrections stick per song. */
+function BpmReadout({ deck }: { deck: number }) {
+  const d = useEngine((s) => s.snap?.decks[deck]);
+  const [open, setOpen] = useState(false);
+  const taps = useRef<number[]>([]);
+  const [tapBpm, setTapBpm] = useState<number | null>(null);
+  if (!d) return null;
+  const set = (bpm: number | null) => cmd.deckSetBpm(deck, bpm);
+  const tap = () => {
+    const now = performance.now();
+    const t = taps.current;
+    if (t.length && now - t[t.length - 1] > 2000) t.length = 0;
+    t.push(now);
+    if (t.length > 9) t.shift();
+    if (t.length >= 4) {
+      const bpm = (60000 * (t.length - 1)) / (t[t.length - 1] - t[0]);
+      setTapBpm(bpm);
+    }
+  };
+  const corrected = d.bpm != null && d.bpm_detected != null && Math.abs(d.bpm - d.bpm_detected) > 0.01;
+  return (
+    <div className="pop-anchor">
+      <button className={`deck-bpm ${corrected ? "corrected" : ""}`} disabled={!d.analyzed} onClick={() => setOpen(!open)}
+        title={d.bpm ? `Track BPM ${d.bpm.toFixed(2)}${corrected ? " (corrected)" : ""}. Click to fix a wrong tempo.` : "Analysing…"}>
+        <b>{d.bpm ? (d.bpm * d.rate).toFixed(1) : d.loaded ? "…" : "-"}</b>
+        <span>BPM{corrected ? " ✎" : ""}</span>
+      </button>
+      {open && d.bpm && (
+        <div className="popover bpm-pop" onPointerLeave={() => setOpen(false)}>
+          <div className="pop-title">Track tempo {d.bpm.toFixed(2)}</div>
+          <div className="dim small">Detected {d.bpm_detected?.toFixed(2)}. If the beat grid looks off, the tempo is often a simple ratio away:</div>
+          <div className="bpm-ratios">
+            {([["½×", 0.5], ["⅔×", 2 / 3], ["¾×", 0.75], ["4⁄3×", 4 / 3], ["1.5×", 1.5], ["2×", 2]] as const).map(([l, f]) => (
+              <button key={l} className="btn small" onClick={() => set(Math.round(d.bpm! * f * 100) / 100)}>{l}<span className="dim"> {(d.bpm! * f).toFixed(1)}</span></button>
+            ))}
+          </div>
+          <div className="row">
+            <button className="btn small tap" onPointerDown={tap}>TAP</button>
+            <span className="dim small">{tapBpm ? `${tapBpm.toFixed(1)} BPM` : "tap along to the beat"}</span>
+            {tapBpm && <button className="btn small accent" onClick={() => set(Math.round(tapBpm * 10) / 10)}>Use</button>}
+          </div>
+          {corrected && <button className="text-btn" onClick={() => set(null)}>Reset to detected</button>}
+        </div>
+      )}
     </div>
   );
 }

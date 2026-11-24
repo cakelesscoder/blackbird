@@ -103,6 +103,7 @@ export interface DeckSnapshot {
   filter: number;
   cue: number;
   bpm: number | null;
+  bpm_detected: number | null;
   beat_offset: number;
   analyzed: boolean;
   level: number;
@@ -169,6 +170,7 @@ export const cmd = {
   deckSeek: (deck: number, secs: number) => invoke("deck_seek", { deck, secs }),
   deckSet: (deck: number, param: string, value: number) => invoke("deck_set", { deck, param, value }),
   deckSync: (deck: number) => invoke<boolean>("deck_sync", { deck }),
+  deckSetBpm: (deck: number, bpm: number | null) => invoke("deck_set_bpm", { deck, bpm }),
   setCrossfader: (x: number) => invoke("set_crossfader", { x }),
   getWaveform: (deck: number) => invoke<ArrayBuffer>("get_waveform", { deck }),
 

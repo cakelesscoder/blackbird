@@ -10,6 +10,10 @@ pub const WAVE_BINS_PER_SEC: usize = 100;
 #[derive(Debug, Clone)]
 pub struct Analysis {
     pub bpm: Option<f64>,
+    /// What the detector found (bpm may be a user correction).
+    pub detected_bpm: Option<f64>,
+    /// Onset envelope (tempo::ONSET_FPS), kept so a corrected BPM can be re-phased.
+    pub onset: Vec<f32>,
     /// Time of the first beat (seconds). The grid is `beat_offset + n * 60/bpm`.
     pub beat_offset: f64,
     /// 4 bytes per bin: [peak, low, mid, high], WAVE_BINS_PER_SEC bins per second.
@@ -83,7 +87,7 @@ pub fn analyze(track: &TrackBuffer) -> Analysis {
         None => (None, 0.0),
     };
 
-    Analysis { bpm, beat_offset, waveform, intro_start, outro_end }
+    Analysis { bpm, detected_bpm: bpm, onset, beat_offset, waveform, intro_start, outro_end }
 }
 
 fn percentile(v: &[f32], p: f32) -> f32 {
