@@ -227,7 +227,7 @@ pub struct Core {
     pub local: Arc<Library>,
     pub media: Mutex<Option<std::sync::mpsc::Sender<crate::media::Msg>>>,
     /// (song id, playing, last position push) last sent to the OS media controls.
-    media_last: Mutex<(Option<String>, bool, Instant)>,
+    media_last: Mutex<(Option<String>, bool, Instant, f64)>,
     bpm_overrides: Mutex<std::collections::HashMap<String, f64>>,
 }
 
@@ -251,7 +251,7 @@ impl Core {
             downloads: Downloads::new(),
             local: Library::new(),
             media: Mutex::new(None),
-            media_last: Mutex::new((None, false, Instant::now())),
+            media_last: Mutex::new((None, false, Instant::now(), 0.0)),
             bpm_overrides: Mutex::new(config::load(&config::bpm_overrides_path()).unwrap_or_default()),
         })
     }
@@ -494,10 +494,13 @@ impl Core {
         let changed = last.0 != id;
         let state_changed = last.1 != playing;
         let periodic = playing && last.2.elapsed() > Duration::from_secs(3);
-        if !changed && !state_changed && !periodic {
+        // A seek/hot cue/loop moves the playhead: tell the desktop straight away.
+        let expected = last.3 + if playing { last.2.elapsed().as_secs_f64() } else { 0.0 };
+        let jumped = (pos - expected).abs() > 1.5;
+        if !changed && !state_changed && !periodic && !jumped {
             return;
         }
-        *last = (id, playing, Instant::now());
+        *last = (id, playing, Instant::now(), pos);
         drop(last);
         let tx = self.media.lock().clone();
         if changed {
