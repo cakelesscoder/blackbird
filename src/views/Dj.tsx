@@ -524,6 +524,7 @@ function Mixer({ auto }: { auto: boolean }) {
         <Fader className="xfader-fader" length="100%" min={-1} max={1} center value={x} onChange={(v) => cmd.setCrossfader(v)} onReset={() => cmd.setCrossfader(0)} title="Crossfader (double-click to centre)" />
         <span>B</span>
       </div>
+      <MixButton />
       <div className="autodj">
         <button className={`btn small ${auto ? "accent" : ""}`} onClick={() => cmd.setAuto(!auto)}
           title="Auto DJ: the queue mixes itself using the crossfade settings. Loading a deck manually turns it off.">
@@ -531,6 +532,51 @@ function Mixer({ auto }: { auto: boolean }) {
         </button>
         {auto && <span className="dim small">{transitioning ? "mixing…" : p?.crossfade ? `${p.crossfade}s ${p.sync_mix ? "beat-matched" : "fades"}` : "gapless (set a crossfade)"}</span>}
       </div>
+    </div>
+  );
+}
+
+type MixStyleUi = "fade" | "bass" | "filter";
+const MIX_STYLES: [MixStyleUi, string, string][] = [
+  ["bass", "Bass swap", "Incoming bass stays cut until halfway, then the basslines swap on the beat"],
+  ["fade", "Fade", "Plain crossfade"],
+  ["filter", "Filter", "The outgoing track is filtered away as it fades"],
+];
+
+/** One-button transition: tempo-match, start on the beat, mix across in N bars. */
+function MixButton() {
+  const s = useEngine((st) => st.snap);
+  const [bars, setBars] = useState(() => Number(localStorage.getItem("deckify-mix-bars") ?? 16));
+  const [style, setStyle] = useState<MixStyleUi>(() => (localStorage.getItem("deckify-mix-style") as MixStyleUi) ?? "bass");
+  useEffect(() => { localStorage.setItem("deckify-mix-bars", String(bars)); localStorage.setItem("deckify-mix-style", style); }, [bars, style]);
+  if (!s) return null;
+  const [a, b] = s.decks;
+  const live = a.playing && !(b.playing && s.crossfader > 0) ? 0 : b.playing ? 1 : null;
+  const to = live == null ? null : 1 - live;
+  const ready = to != null && s.decks[to].loaded;
+  const mixing = s.mix_progress;
+  if (mixing) {
+    return (
+      <div className="mixbtn mixing">
+        <div className="mix-progress"><i style={{ width: `${mixing.progress * 100}%` }} /></div>
+        <span className="small">Mixing into {DECK_NAMES[mixing.to]}… {Math.round(mixing.progress * 100)}%</span>
+        <button className="text-btn" onClick={() => cmd.mixCancel()} title="Stop the automatic mix where it is">Cancel</button>
+      </div>
+    );
+  }
+  return (
+    <div className="mixbtn">
+      <button className="btn small accent" disabled={!ready}
+        title={ready ? `Tempo-match deck ${DECK_NAMES[to!]}, drop it on the beat and mix across over ${bars} bars` : "Play one deck and load the other to mix"}
+        onClick={async () => { try { await cmd.mixTo(to!, bars, style); } catch (e) { useApp.getState().toast(String(e)); } }}>
+        Mix ▸ {to != null ? DECK_NAMES[to] : ""}
+      </button>
+      <div className="seg mini">
+        {[4, 8, 16, 32].map((n) => <button key={n} className={bars === n ? "on" : ""} onClick={() => setBars(n)} title={`${n} bars`}>{n}</button>)}
+      </div>
+      <select value={style} onChange={(e) => setStyle(e.target.value as MixStyleUi)} title={MIX_STYLES.find((m) => m[0] === style)?.[2]}>
+        {MIX_STYLES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+      </select>
     </div>
   );
 }
@@ -672,7 +718,7 @@ function coachTips(): Tip[] {
   else if (Math.abs(ms) > 12) tips.unshift({ text: `Beats are ${Math.abs(ms).toFixed(0)} ms apart (${N} ${ms > 0 ? "ahead" : "behind"}). Hold ${ms > 0 ? "‹‹" : "››"} on ${N} briefly to nudge it into line.`, tone: "warn" });
   else {
     const x = s.crossfader, towardNext = nextIdx === 1 ? x : -x;
-    if (towardNext < 0.9) tips.unshift({ text: `Locked in. Bring ${N} in: slide the crossfader towards ${N} over 8–16 beats, then swap bass on a downbeat (LOW down on ${L}, up on ${N}).`, tone: "good" });
+    if (towardNext < 0.9) tips.unshift({ text: `Locked in. Bring ${N} in: slide the crossfader towards ${N} over 8–16 beats, then swap bass on a downbeat (LOW down on ${L}, up on ${N}). Or press Mix ▸ and watch how it's done.`, tone: "good" });
     else if (live.volume > 0.05 && s.decks[playing].playing) tips.unshift({ text: `Mix done! ${N} is now live. Stop ${L} and load the next track onto it.`, tone: "good" });
   }
   return tips;

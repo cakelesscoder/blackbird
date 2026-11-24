@@ -134,6 +134,7 @@ export interface EngineSnapshot {
   cue_volume: number;
   /** 64 log-spaced bands, 0..255 (empty when nothing is playing). */
   spectrum: number[];
+  mix_progress: { to: number; progress: number } | null;
 }
 
 export interface DownloadEntry {
@@ -192,6 +193,8 @@ export const cmd = {
   deckSync: (deck: number) => invoke<boolean>("deck_sync", { deck }),
   deckSetBpm: (deck: number, bpm: number | null) => invoke("deck_set_bpm", { deck, bpm }),
   deckLoop: (deck: number, action: "beats" | "halve" | "double" | "mark" | "exit", beats?: number) => invoke("deck_loop", { deck, action, beats }),
+  mixTo: (to: number, bars: number, style: "fade" | "bass" | "filter") => invoke<number>("mix_to", { to, bars, style }),
+  mixCancel: () => invoke("mix_cancel"),
   deckScratch: (deck: number, action: "start" | "move" | "end", delta?: number) => invoke("deck_scratch", { deck, action, delta }),
   deckHotcue: (deck: number, n: number, action?: "press" | "clear") => invoke("deck_hotcue", { deck, n, action }),
   setCueMode: (split: boolean, volume: number) => invoke("set_cue_mode", { split, volume }),

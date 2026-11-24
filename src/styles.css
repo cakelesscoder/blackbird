@@ -609,3 +609,11 @@ kbd { font: inherit; font-size: .85em; font-weight: 700; background: var(--panel
 .tempo-nudge:hover { color: var(--text); }
 .fader-marker { position: absolute; left: 3px; right: 3px; height: 2px; background: var(--text-faint); transform: translateY(50%); pointer-events: none; }
 .fader.h .fader-marker { top: 3px; bottom: 3px; left: auto; right: auto; width: 2px; height: auto; transform: translateX(-50%); }
+
+/* one-button mix */
+.mixbtn { display: flex; align-items: center; gap: 6px; width: 100%; justify-content: center; flex-wrap: wrap; }
+.mixbtn select { height: 24px; font-size: .85em; padding: 0 6px; }
+.seg.mini button { height: 20px; padding: 0 7px; font-size: .8em; }
+.mixbtn.mixing { flex-direction: column; gap: 3px; }
+.mix-progress { width: 100%; height: 6px; border-radius: 3px; background: var(--panel-3); overflow: hidden; }
+.mix-progress i { display: block; height: 100%; background: linear-gradient(to right, var(--accent), var(--accent2)); transition: width .1s linear; }
