@@ -3,6 +3,9 @@ import { listen } from "@tauri-apps/api/event";
 import { cmd, MidiStatus } from "../lib/api";
 import { useApp } from "../lib/store";
 
+/** "client:Device Name 128:0" (ALSA) -> "Device Name". */
+const prettyPort = (n: string) => n.replace(/^[^:]*:/, "").replace(/\s+\d+:\d+$/, "").trim() || n;
+
 /** Controllers section for Settings: devices, presets and MIDI Learn. */
 export function MidiSettings() {
   const [st, setSt] = useState<MidiStatus | null>(null);
@@ -50,7 +53,7 @@ export function MidiSettings() {
       ) : (
         <div className="midi-devices">
           {st.devices.map(([name, preset]) => (
-            <div key={name} className="midi-dev"><span className="dot" /> {name} <span className="dim small">{preset ? `· ${preset} preset` : "· no preset (use Learn)"}</span></div>
+            <div key={name} className="midi-dev" title={name}><span className="dot" /> {prettyPort(name)} <span className="dim small">{preset ? `· ${preset} preset` : "· no preset (use Learn)"}</span></div>
           ))}
         </div>
       )}

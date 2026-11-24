@@ -725,3 +725,5 @@ body.dnd-active .padgrid [data-drop^="pad-"] { outline: 2px dashed color-mix(in 
   .beatmatch { min-width: 0; }
   .mixbtn select { max-width: 92px; }
 }
+
+.set-row > .btn, .set-row > .text-btn { justify-self: start; }
