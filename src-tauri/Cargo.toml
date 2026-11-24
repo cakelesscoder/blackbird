@@ -28,6 +28,7 @@ anyhow = "1"
 realfft = "3"
 rtrb = "0.4"
 midir = "0.10"
+signalsmith-stretch = "0.1"
 hound = "3.5"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 souvlaki = "0.9"

@@ -122,6 +122,7 @@ export interface DeckSnapshot {
   echo_beats: number;
   pfl: boolean;
   scratching: boolean;
+  keylock: boolean;
 }
 
 export interface EngineSnapshot {
@@ -200,6 +201,7 @@ export const cmd = {
   deckLoop: (deck: number, action: "beats" | "halve" | "double" | "mark" | "exit", beats?: number) => invoke("deck_loop", { deck, action, beats }),
   mixTo: (to: number, bars: number, style: "fade" | "bass" | "filter") => invoke<number>("mix_to", { to, bars, style }),
   mixCancel: () => invoke("mix_cancel"),
+  deckKeylock: (deck: number, on: boolean) => invoke("deck_keylock", { deck, on }),
   padTrigger: (pad: number) => invoke("pad_trigger", { pad }),
   padCapture: (deck: number, pad: number, beats?: number) => invoke<string>("pad_capture", { deck, pad, beats }),
   padLoad: (pad: number, song: Song) => invoke("pad_load", { pad, song }),

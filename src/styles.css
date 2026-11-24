@@ -659,3 +659,7 @@ body.dnd-active [data-drop^="pad-"] { outline: 2px dashed color-mix(in srgb, var
 .midi-row:hover { background: var(--panel-3); }
 .midi-row.learning { background: var(--accent-soft); }
 .midi-key { font-family: ui-monospace, monospace; }
+
+.keylock { font-size: .62em; font-weight: 800; letter-spacing: .06em; padding: 2px 5px; border-radius: 4px; background: var(--panel-3); color: var(--text-faint); }
+.keylock.on { background: var(--accent); color: var(--accent-text); }
+.deck-1 .keylock.on { background: var(--accent2); color: #111; }

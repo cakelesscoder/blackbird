@@ -371,6 +371,17 @@ pub fn midi_invert(core: S<'_>, key: String, invert: bool) {
     crate::midi::save_user(&st.user);
 }
 
+/// Key lock on/off. The stretcher is built here, off the audio thread.
+#[tauri::command]
+pub fn deck_keylock(core: S<'_>, deck: usize, on: bool) -> R<()> {
+    let deck = check_deck(deck)?;
+    let rate = core.engine.lock().out_rate;
+    let st = on.then(|| Box::new(signalsmith_stretch::Stretch::preset_default(2, rate)));
+    let old = core.engine.lock().set_keylock(deck, st);
+    drop(old);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn deck_hotcue(core: S<'_>, deck: usize, n: usize, action: Option<String>) -> R<()> {
     core.hotcue(check_deck(deck)?, n, action.as_deref().unwrap_or("press"));

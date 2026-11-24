@@ -261,6 +261,14 @@ function Overview({ deck }: { deck: number }) {
 
 const RANGES = [0.08, 0.16, 0.5];
 
+function KeyLockButton({ deck }: { deck: number }) {
+  const on = useEngine((s) => s.snap?.decks[deck].keylock ?? false);
+  return (
+    <button className={`keylock ${on ? "on" : ""}`} onClick={() => cmd.deckKeylock(deck, !on)}
+      title={on ? "Key lock on: tempo changes keep the original pitch" : "Key lock off: tempo changes shift pitch like vinyl"}>KEY</button>
+  );
+}
+
 /** Tempo fader: relative drag, auto-widening range, fine nudges, eased reset. */
 function TempoControl({ deck }: { deck: number }) {
   const tempo = useEngine((s) => s.snap?.decks[deck].tempo ?? 1);
@@ -303,6 +311,7 @@ function TempoControl({ deck }: { deck: number }) {
       <button className="tempo-nudge" onClick={() => step(-0.0005)} title="−0.05%">▼</button>
       <button className="range-btn" onClick={() => setRange(RANGES[(RANGES.indexOf(range) + 1) % RANGES.length])}
         title="Fader range (widens automatically if the tempo goes past it)">±{Math.round(range * 100)}</button>
+      <KeyLockButton deck={deck} />
     </div>
   );
 }
@@ -363,9 +372,9 @@ function KeyReadout({ deck }: { deck: number }) {
   const d = useEngine((s) => s.snap?.decks[deck]);
   const other = useEngine((s) => s.snap?.decks[1 - deck]);
   if (!d?.key) return d?.loaded && !d.analyzed ? <div className="deck-key dim">…</div> : null;
-  const { key, semis } = shiftedKey(d.key, d.rate);
+  const { key, semis } = shiftedKey(d.key, d.keylock ? 1 : d.rate);
   let compat: string | null = null;
-  if (other?.key && other.loaded) compat = compatibility(key, shiftedKey(other.key, other.rate).key);
+  if (other?.key && other.loaded) compat = compatibility(key, shiftedKey(other.key, other.keylock ? 1 : other.rate).key);
   return (
     <div className={`deck-key ${compat ?? ""}`}
       title={`Key ${keyName(d.key)} (${camelot(d.key)})${semis ? `, heard as ${keyName(key)} at this tempo (${semis > 0 ? "+" : ""}${semis} semitone)` : ""}.
@@ -793,8 +802,8 @@ function coachTips(): Tip[] {
   const liveBar = barPos(live, livePos(playing));
 
   if (next.key && live.key) {
-    const c = compatibility(shiftedKey(next.key, next.rate).key, shiftedKey(live.key, live.rate).key);
-    if (c === "clash") tips.push({ text: `Keys may clash (${camelot(shiftedKey(live.key, live.rate).key)} vs ${camelot(shiftedKey(next.key, next.rate).key)}). Mix quickly, or pick a track in ${compatibleKeys(shiftedKey(live.key, live.rate).key).join(" / ")}.`, tone: "warn" });
+    const c = compatibility(shiftedKey(next.key, next.keylock ? 1 : next.rate).key, shiftedKey(live.key, live.keylock ? 1 : live.rate).key);
+    if (c === "clash") tips.push({ text: `Keys may clash (${camelot(shiftedKey(live.key, live.keylock ? 1 : live.rate).key)} vs ${camelot(shiftedKey(next.key, next.keylock ? 1 : next.rate).key)}). Mix quickly, or pick a track in ${compatibleKeys(shiftedKey(live.key, live.keylock ? 1 : live.rate).key).join(" / ")}.`, tone: "warn" });
   }
   if (!next.playing) {
     if (Math.abs(dBpm) > 0.05) {

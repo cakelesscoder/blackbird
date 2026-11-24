@@ -18,6 +18,8 @@ use super::sampler::{Pad, Sample, PADS};
 use super::track::TrackBuffer;
 
 pub const DECKS: usize = 2;
+/// Key-lock processing block (output frames).
+const KS_BLOCK: usize = 256;
 /// Visualiser window (samples of master output kept for the spectrum).
 pub const VIZ_N: usize = 2048;
 /// Per-sample declick ramp length (~5 ms at 48 kHz).
@@ -62,6 +64,17 @@ pub struct Deck {
     pub echo_beats: f64,
     /// Pre-fader listen: send this deck to the headphone (cue) side.
     pub pfl: bool,
+    /// Key lock: change tempo without changing pitch (time-stretching).
+    pub keylock: bool,
+    out_rate_hint: f64,
+    stretch: Option<Box<signalsmith_stretch::Stretch>>,
+    ks_in: Vec<f32>,
+    ks_out: Vec<f32>,
+    ks_pos: usize,
+    ks_len: usize,
+    ks_frac: f64,
+    /// Stretcher latency in output frames (for position compensation).
+    ks_latency: usize,
     /// Loudness normalisation gain (target) and its slowly smoothed value.
     pub norm: f32,
     norm_s: f32,
@@ -121,6 +134,15 @@ impl Deck {
             spin_up: None,
             norm: 1.0,
             norm_s: 1.0,
+            keylock: false,
+            out_rate_hint: out_rate as f64,
+            stretch: None,
+            ks_in: vec![0.0; KS_BLOCK * 2 * 2 + 8],
+            ks_out: vec![0.0; KS_BLOCK * 2],
+            ks_pos: 0,
+            ks_len: 0,
+            ks_frac: 0.0,
+            ks_latency: 0,
         }
     }
 
@@ -129,7 +151,58 @@ impl Deck {
     }
 
     pub fn pos_secs(&self) -> f64 {
-        self.pos / self.src_rate()
+        (self.pos - self.ks_lag_frames()) / self.src_rate()
+    }
+
+    /// How far (in source frames) the audible output lags the read position while key-locked.
+    fn ks_lag_frames(&self) -> f64 {
+        if self.keylock_active() {
+            // latency is in output frames; it covers rate x as much source material
+            self.ks_latency as f64 * self.rate() * self.src_rate() / self.out_rate_hint
+        } else {
+            0.0
+        }
+    }
+
+    #[inline(always)]
+    fn keylock_active(&self) -> bool {
+        self.keylock && self.stretch.is_some() && self.scratch.is_none() && self.spin_up.is_none()
+    }
+
+    fn ks_reset(&mut self) {
+        if let Some(s) = self.stretch.as_mut() {
+            s.reset();
+        }
+        self.ks_pos = 0;
+        self.ks_len = 0;
+        self.ks_frac = 0.0;
+    }
+
+    /// One key-locked output frame: read source at native pitch, stretch to tempo.
+    #[inline(always)]
+    fn keylock_frame(&mut self, out_rate: f64) -> (f32, f32) {
+        if self.ks_pos >= self.ks_len {
+            let rate = self.rate();
+            let native = self.src_rate() / out_rate;
+            let want = KS_BLOCK as f64 * rate + self.ks_frac;
+            let n_in = (want.floor() as usize).min(self.ks_in.len() / 2 - 1).max(1);
+            self.ks_frac = want - n_in as f64;
+            for k in 0..n_in {
+                let (l, r) = self.next_frame(native);
+                self.ks_in[k * 2] = l;
+                self.ks_in[k * 2 + 1] = r;
+            }
+            let mut st = self.stretch.take();
+            if let Some(s) = st.as_mut() {
+                s.process(&self.ks_in[..n_in * 2], &mut self.ks_out[..KS_BLOCK * 2]);
+            }
+            self.stretch = st;
+            self.ks_len = KS_BLOCK;
+            self.ks_pos = 0;
+        }
+        let i = self.ks_pos;
+        self.ks_pos += 1;
+        (self.ks_out[i * 2], self.ks_out[i * 2 + 1])
     }
 
     pub fn length_secs(&self) -> f64 {
@@ -203,6 +276,7 @@ impl Deck {
         } else {
             self.pos = frames.max(0.0);
             self.ended = false;
+            self.ks_reset();
         }
     }
 
@@ -358,6 +432,9 @@ impl Engine {
         self.meter_decay = (-1.0 / (0.25 * fs)).exp();
         self.master_eq.set_rate(fs);
         for d in &mut self.decks {
+            d.out_rate_hint = rate as f64;
+            d.stretch = None;
+            d.keylock = false;
             d.echo = Echo::new(rate);
             d.reverb = Reverb::new(rate);
             d.eq_dsp = DeckEq::new(fs);
@@ -394,6 +471,7 @@ impl Engine {
         d.loop_in = None;
         d.norm = 1.0;
         d.norm_s = 1.0;
+        d.ks_reset();
         d.eq_dsp.reset();
         old
     }
@@ -532,6 +610,20 @@ impl Engine {
         }
     }
 
+    /// Turn key lock on (with a stretcher built off the audio thread) or off.
+    /// Returns the old stretcher so it is freed outside the lock.
+    pub fn set_keylock(&mut self, deck: usize, stretch: Option<Box<signalsmith_stretch::Stretch>>) -> Option<Box<signalsmith_stretch::Stretch>> {
+        let d = &mut self.decks[deck];
+        let latency = stretch.as_ref().map_or(0, |s| s.input_latency() + s.output_latency());
+        let old = std::mem::replace(&mut d.stretch, stretch);
+        d.keylock = d.stretch.is_some();
+        d.ks_latency = latency;
+        d.ks_pos = 0;
+        d.ks_len = 0;
+        d.ks_frac = 0.0;
+        old
+    }
+
     /// Hand down on the platter. Playing decks stop under the hand.
     pub fn scratch_start(&mut self, deck: usize) {
         let d = &mut self.decks[deck];
@@ -564,6 +656,7 @@ impl Engine {
     pub fn scratch_end(&mut self, deck: usize) {
         let d = &mut self.decks[deck];
         if let Some(sc) = d.scratch.take() {
+            d.ks_reset();
             if sc.resume {
                 d.spin_up = Some((sc.vel, 0.0));
             } else {
@@ -1016,6 +1109,7 @@ impl Engine {
                     if let Some(p) = d.pending_seek.take() {
                         d.pos = p;
                         d.ended = false;
+                        d.ks_reset();
                         if !d.pause_when_silent {
                             d.env_target = 1.0;
                         }
@@ -1055,7 +1149,7 @@ impl Engine {
                 } else {
                     normal
                 };
-                let (l, r) = d.next_frame(step);
+                let (l, r) = if d.keylock_active() { d.keylock_frame(out_rate) } else { d.next_frame(step) };
                 // Isolator EQ costs nothing until a knob leaves unity.
                 let flat = d.eq == [1.0; 3] && d.smooth_eq.iter().all(|g| (g - 1.0).abs() < 1e-4);
                 let (l, r) = if flat {
@@ -1220,6 +1314,7 @@ impl Engine {
             pfl: d.pfl,
             scratching: d.scratch.is_some(),
             norm_db: 20.0 * d.norm.max(1e-6).log10(),
+            keylock: d.keylock,
         }
     }
 }
@@ -1266,6 +1361,7 @@ pub struct DeckSnapshot {
     pub pfl: bool,
     pub scratching: bool,
     pub norm_db: f32,
+    pub keylock: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -1495,6 +1591,35 @@ mod tests {
         run(&mut e, 1.0);
         assert!(e.transition.is_none() && !e.decks[0].playing && (e.crossfader - 1.0).abs() < 1e-6);
         assert_eq!(e.decks[0].eq[0], 1.0, "outgoing EQ reset for next time");
+    }
+
+    #[test]
+    fn keylock_keeps_pitch_and_tempo() {
+        // 440 Hz tone played 10% fast with key lock: still ~440 Hz, but 10% faster through the track.
+        let sr = 48000u32;
+        let n = 20 * sr as usize;
+        let tb = TrackBuffer::new(sr, n, n, Arc::new(AtomicBool::new(false)));
+        let v: Vec<i16> = (0..n).flat_map(|i| { let s = ((i as f64 * std::f64::consts::TAU * 440.0 / sr as f64).sin() * 12000.0) as i16; [s, s] }).collect();
+        tb.push(&v);
+        tb.finish();
+        let mut e = Engine::new(sr);
+        e.load(0, Arc::new(tb), 1);
+        e.set_tempo(0, 1.1);
+        let st = Box::new(signalsmith_stretch::Stretch::preset_default(2, sr));
+        e.set_keylock(0, Some(st));
+        e.play(0);
+        let out = run(&mut e, 3.0);
+        // Count zero crossings over the last second (left channel) -> frequency.
+        let tail: Vec<f32> = out.chunks(2).skip(2 * sr as usize).map(|f| f[0]).collect();
+        let crossings = tail.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
+        assert!((crossings as f64 - 440.0).abs() < 8.0, "pitch moved: {crossings} Hz");
+        // Source is consumed 10 % faster...
+        let read = e.decks[0].pos / sr as f64;
+        assert!((read - 3.3).abs() < 0.03, "tempo: read {read}s after 3 s");
+        // ...and the reported (audible) position allows for the stretcher's latency.
+        let lag = e.decks[0].ks_latency as f64 * 1.1 / sr as f64;
+        let p = e.decks[0].pos_secs();
+        assert!((p - (read - lag)).abs() < 1e-9 && lag > 0.0 && lag < 0.25, "audible {p}, lag {lag}");
     }
 
     #[test]

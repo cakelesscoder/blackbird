@@ -137,6 +137,7 @@ pub fn run() {
             commands::deck_loop,
             commands::deck_hotcue,
             commands::deck_scratch,
+            commands::deck_keylock,
             commands::mix_to,
             commands::deck_grid,
             commands::record_start,
