@@ -1,0 +1,895 @@
+//! Queue + deck orchestration ("the conductor").
+//!
+//! The engine only knows about two decks. This module decides what goes on them:
+//! in normal/Auto DJ mode it keeps the next queued song preloaded on the idle deck
+//! and schedules either a gapless handoff or a (beat-synced) crossfade; in manual
+//! DJ mode it just loads what you ask for.
+//!
+//! Lock order is always player -> engine.
+
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use parking_lot::{Mutex, RwLock};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use symphonia::core::io::MediaSource;
+use tauri::{AppHandle, Emitter};
+
+use crate::audio::analysis::analyze;
+use crate::audio::decode::decode_progressive;
+use crate::audio::engine::{Engine, EngineSnapshot};
+use crate::audio::net;
+use crate::config::{self, Settings};
+use crate::downloads::Downloads;
+use crate::subsonic::Subsonic;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Song {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suffix: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Repeat {
+    Off,
+    All,
+    One,
+}
+
+impl Repeat {
+    fn parse(s: &str) -> Self {
+        match s {
+            "all" => Repeat::All,
+            "one" => Repeat::One,
+            _ => Repeat::Off,
+        }
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct ScrobbleState {
+    load_id: u64,
+    played: f64,
+    now_playing_sent: bool,
+    submitted: bool,
+}
+
+struct Pending {
+    deck: usize,
+    load_id: u64,
+    index: usize,
+    song_id: String,
+}
+
+pub struct Player {
+    pub queue: Vec<Song>,
+    pub index: Option<usize>,
+    pub repeat: Repeat,
+    pub shuffle: bool,
+    unshuffled: Option<Vec<Song>>,
+    /// Queue drives the decks (normal player + Auto DJ). Off = manual DJ.
+    pub auto: bool,
+    pub active: usize,
+    pub deck_song: [Option<Song>; 2],
+    deck_load: [u64; 2],
+    deck_cancel: [Option<Arc<AtomicBool>>; 2],
+    next_load_id: u64,
+    preload: Option<Pending>,
+    takeover: Option<Pending>,
+    advancing: Option<Pending>,
+    seen_seq: u64,
+    bad: HashSet<String>,
+    scrobble: [ScrobbleState; 2],
+    analyzing: [u64; 2],
+    pub settings: Settings,
+}
+
+#[derive(Serialize, Clone)]
+pub struct PlayerView {
+    pub queue: Vec<Song>,
+    pub index: Option<usize>,
+    pub repeat: Repeat,
+    pub shuffle: bool,
+    pub auto: bool,
+    pub active: usize,
+    pub deck_songs: [Option<Song>; 2],
+    pub crossfade: f32,
+    pub sync_mix: bool,
+    pub volume: f32,
+    pub dj_mode: bool,
+    pub eq: crate::config::EqSettings,
+}
+
+impl Player {
+    /// Analysis (BPM, beat grid, waveform, silence trim) is only worth its CPU
+    /// when DJing or auto-mixing. Plain listening skips it entirely.
+    fn wants_analysis(&self) -> bool {
+        self.settings.dj_mode || self.settings.crossfade > 0.0
+    }
+
+    fn new(settings: Settings) -> Self {
+        Self {
+            queue: Vec::new(),
+            index: None,
+            repeat: Repeat::parse(&settings.repeat),
+            shuffle: false,
+            unshuffled: None,
+            auto: true,
+            active: 0,
+            deck_song: [None, None],
+            deck_load: [0; 2],
+            deck_cancel: [None, None],
+            next_load_id: 1,
+            preload: None,
+            takeover: None,
+            advancing: None,
+            seen_seq: 0,
+            bad: HashSet::new(),
+            scrobble: [ScrobbleState::default(); 2],
+            analyzing: [0; 2],
+            settings,
+        }
+    }
+
+    pub fn view(&self) -> PlayerView {
+        PlayerView {
+            queue: self.queue.clone(),
+            index: self.index,
+            repeat: self.repeat,
+            shuffle: self.shuffle,
+            auto: self.auto,
+            active: self.active,
+            deck_songs: self.deck_song.clone(),
+            crossfade: self.settings.crossfade,
+            sync_mix: self.settings.sync_mix,
+            volume: self.settings.volume,
+            dj_mode: self.settings.dj_mode,
+            eq: self.settings.eq.clone(),
+        }
+    }
+
+    /// Next queue position. `natural` = automatic advance (honours repeat-one).
+    fn next_index(&self, natural: bool) -> Option<usize> {
+        let i = self.index?;
+        let n = self.queue.len();
+        if n == 0 {
+            return None;
+        }
+        if natural && self.repeat == Repeat::One {
+            return Some(i.min(n - 1));
+        }
+        let mut j = i + 1;
+        for _ in 0..n {
+            if j >= n {
+                if self.repeat == Repeat::Off {
+                    return None;
+                }
+                j = 0;
+            }
+            if !self.bad.contains(&self.queue[j].id) {
+                return Some(j);
+            }
+            j += 1;
+        }
+        None
+    }
+
+    fn resolve_index(&self, p: &Pending) -> Option<usize> {
+        if self.queue.get(p.index).is_some_and(|s| s.id == p.song_id) {
+            return Some(p.index);
+        }
+        self.queue.iter().position(|s| s.id == p.song_id)
+    }
+}
+
+enum LoadKind {
+    Manual,
+    Preload,
+    Takeover,
+}
+
+pub struct Core {
+    pub app: AppHandle,
+    pub engine: Arc<Mutex<Engine>>,
+    pub player: Mutex<Player>,
+    pub api: RwLock<Option<Subsonic>>,
+    pub downloads: Arc<Downloads>,
+}
+
+const TAKEOVER_BUFFER_SECS: f64 = 1.0;
+const PRELOAD_READY_SECS: f64 = 3.0;
+
+impl Core {
+    pub fn new(app: AppHandle, engine: Arc<Mutex<Engine>>) -> Arc<Self> {
+        let settings: Settings = config::load(&config::settings_path()).unwrap_or_default();
+        {
+            let mut e = engine.lock();
+            e.master = settings.volume;
+            let q = &settings.eq;
+            e.master_eq.set(q.enabled, &q.gains, q.preamp, q.auto_headroom);
+        }
+        Arc::new(Self {
+            app,
+            engine,
+            player: Mutex::new(Player::new(settings)),
+            api: RwLock::new(None),
+            downloads: Downloads::new(),
+        })
+    }
+
+    pub fn emit_player(&self) {
+        let v = self.player.lock().view();
+        let _ = self.app.emit("player", v);
+    }
+
+    pub fn toast(&self, msg: impl Into<String>) {
+        let _ = self.app.emit("toast", msg.into());
+    }
+
+    pub fn save_settings(&self) {
+        let s = self.player.lock().settings.clone();
+        let _ = config::save(&config::settings_path(), &s);
+    }
+
+    pub fn snapshot(&self) -> EngineSnapshot {
+        self.engine.lock().snapshot()
+    }
+
+    // ---------------- loading ----------------
+
+    /// Begin loading `song` onto `deck`. Must be called with the player lock held (passed in).
+    fn start_load(self: &Arc<Self>, p: &mut Player, deck: usize, song: Song, kind: LoadKind, index: Option<usize>) -> u64 {
+        let load_id = p.next_load_id;
+        p.next_load_id += 1;
+        if let Some(c) = p.deck_cancel[deck].take() {
+            c.store(true, Ordering::Relaxed);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        p.deck_cancel[deck] = Some(cancel.clone());
+        p.deck_load[deck] = load_id;
+        let pending = |idx: usize| Pending { deck, load_id, index: idx, song_id: song.id.clone() };
+        match kind {
+            LoadKind::Preload => p.preload = index.map(pending),
+            LoadKind::Takeover => p.takeover = index.map(pending),
+            LoadKind::Manual => {}
+        }
+        let me = self.clone();
+        std::thread::Builder::new()
+            .name(format!("load-deck-{deck}"))
+            .spawn(move || me.load_thread(deck, song, load_id, cancel))
+            .expect("spawn loader");
+        load_id
+    }
+
+    fn load_thread(self: Arc<Self>, deck: usize, song: Song, load_id: u64, cancel: Arc<AtomicBool>) {
+        let result = (|| -> anyhow::Result<()> {
+            let local = self.downloads.local_path(&song.id);
+            let (source, ext): (Box<dyn MediaSource>, Option<String>) = match &local {
+                Some(path) => (
+                    Box::new(std::fs::File::open(path)?),
+                    path.extension().and_then(|e| e.to_str()).map(str::to_string),
+                ),
+                None => {
+                    let url = self
+                        .api
+                        .read()
+                        .as_ref()
+                        .map(|a| a.stream_url(&song.id))
+                        .ok_or_else(|| anyhow::anyhow!("not connected to a server"))?;
+                    (Box::new(net::open(&url, cancel.clone())?), song.suffix.clone())
+                }
+            };
+            let me = self.clone();
+            let song_for_ready = song.clone();
+            let buf = decode_progressive(source, ext.as_deref(), song.duration, cancel.clone(), move |buf| {
+                let mut p = me.player.lock();
+                if p.deck_load[deck] != load_id {
+                    buf.cancelled.store(true, Ordering::Relaxed);
+                    return;
+                }
+                p.deck_song[deck] = Some(song_for_ready);
+                let old = me.engine.lock().load(deck, buf, load_id);
+                drop(p);
+                drop(old); // free the previous track's memory outside the locks
+                me.emit_player();
+            })?;
+            drop(buf);
+            Ok(())
+        })();
+        if let Err(e) = result {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            eprintln!("load failed for {}: {e:#}", song.title);
+            {
+                let mut p = self.player.lock();
+                p.bad.insert(song.id.clone());
+                if p.takeover.as_ref().is_some_and(|t| t.load_id == load_id) {
+                    p.takeover = None;
+                }
+                if p.preload.as_ref().is_some_and(|t| t.load_id == load_id) {
+                    p.preload = None;
+                }
+            }
+            self.toast(format!("Couldn't play \"{}\": {e}", song.title));
+        }
+    }
+
+    // ---------------- queue / transport ----------------
+
+    pub fn play_queue(self: &Arc<Self>, songs: Vec<Song>, index: usize) {
+        let mut p = self.player.lock();
+        p.queue = songs;
+        p.shuffle = false;
+        p.unshuffled = None;
+        p.bad.clear();
+        let i = index.min(p.queue.len().saturating_sub(1));
+        self.start_index_locked(&mut p, i);
+        drop(p);
+        self.emit_player();
+    }
+
+    pub fn play_index(self: &Arc<Self>, index: usize) {
+        let mut p = self.player.lock();
+        if index < p.queue.len() {
+            self.start_index_locked(&mut p, index);
+        }
+        drop(p);
+        self.emit_player();
+    }
+
+    fn start_index_locked(self: &Arc<Self>, p: &mut Player, i: usize) {
+        let Some(song) = p.queue.get(i).cloned() else { return };
+        p.auto = true;
+        p.advancing = None;
+        let mut e = self.engine.lock();
+        e.cancel_transition();
+        // Already preloaded? Then it's an instant switch.
+        if let Some(pre) = p.preload.take() {
+            if pre.song_id == song.id && e.decks[pre.deck].load_id == pre.load_id && e.decks[pre.deck].track.is_some() {
+                e.decks[pre.deck].pos = 0.0;
+                p.takeover = Some(Pending { index: i, ..pre });
+                return;
+            }
+        }
+        let active = p.active;
+        let deck = if e.decks[active].playing { 1 - active } else { active };
+        drop(e);
+        self.start_load(p, deck, song, LoadKind::Takeover, Some(i));
+    }
+
+    pub fn next(self: &Arc<Self>) {
+        let mut p = self.player.lock();
+        if let Some(i) = p.next_index(false) {
+            self.start_index_locked(&mut p, i);
+        }
+        drop(p);
+        self.emit_player();
+    }
+
+    pub fn prev(self: &Arc<Self>) {
+        let mut p = self.player.lock();
+        let active = p.active;
+        let pos = self.engine.lock().decks[active].pos_secs();
+        match p.index {
+            Some(i) if pos < 3.0 && i > 0 => self.start_index_locked(&mut p, i - 1),
+            Some(i) if pos < 3.0 && p.repeat == Repeat::All && !p.queue.is_empty() => {
+                let last = p.queue.len() - 1;
+                if last != i {
+                    self.start_index_locked(&mut p, last)
+                } else {
+                    self.engine.lock().seek(active, 0.0)
+                }
+            }
+            _ => self.engine.lock().seek(active, 0.0),
+        }
+        drop(p);
+        self.emit_player();
+    }
+
+    pub fn toggle_play(self: &Arc<Self>) {
+        let mut p = self.player.lock();
+        let active = p.active;
+        let has_track = self.engine.lock().decks[active].track.is_some();
+        if has_track {
+            let mut e = self.engine.lock();
+            if e.decks[active].ended {
+                drop(e);
+                if let Some(i) = p.index {
+                    self.start_index_locked(&mut p, i);
+                }
+            } else {
+                e.toggle(active);
+            }
+        } else if !p.queue.is_empty() {
+            let i = p.index.unwrap_or(0);
+            self.start_index_locked(&mut p, i);
+        }
+        drop(p);
+        self.emit_player();
+    }
+
+    pub fn seek(&self, secs: f64) {
+        let p = self.player.lock();
+        self.engine.lock().seek(p.active, secs);
+    }
+
+    /// Queue content changed: drop any preload/handoff that no longer matches the next song.
+    fn revalidate_next(&self, p: &mut Player) {
+        let next_id = p.next_index(true).map(|i| p.queue[i].id.clone());
+        if p.preload.as_ref().is_some_and(|pre| Some(&pre.song_id) != next_id.as_ref()) {
+            p.preload = None;
+        }
+        if let Some(adv) = &p.advancing {
+            if Some(&adv.song_id) != next_id.as_ref() {
+                let mut e = self.engine.lock();
+                let started = matches!(
+                    &e.transition,
+                    Some(t) if matches!(t.kind, crate::audio::engine::TransitionKind::Fade { started: true, .. })
+                );
+                if !started {
+                    e.cancel_transition();
+                    p.advancing = None;
+                }
+            }
+        }
+        // Keep the index pointing at what's actually playing.
+        let active = p.active;
+        if let Some(cur) = &p.deck_song[active] {
+            if p.index.and_then(|i| p.queue.get(i)).map(|s| &s.id) != Some(&cur.id) {
+                p.index = p.queue.iter().position(|s| s.id == cur.id).or(p.index.filter(|&i| i < p.queue.len()));
+            }
+        }
+    }
+
+    pub fn queue_add(self: &Arc<Self>, songs: Vec<Song>, next: bool) {
+        let mut p = self.player.lock();
+        if let Some(orig) = &mut p.unshuffled {
+            orig.extend(songs.iter().cloned());
+        }
+        let at = match (next, p.index) {
+            (true, Some(i)) => (i + 1).min(p.queue.len()),
+            _ => p.queue.len(),
+        };
+        p.queue.splice(at..at, songs);
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+    }
+
+    pub fn queue_remove(self: &Arc<Self>, index: usize) {
+        let mut p = self.player.lock();
+        if index >= p.queue.len() || Some(index) == p.index {
+            return;
+        }
+        p.queue.remove(index);
+        if let Some(i) = p.index {
+            if index < i {
+                p.index = Some(i - 1);
+            }
+        }
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+    }
+
+    pub fn queue_move(self: &Arc<Self>, from: usize, to: usize) {
+        let mut p = self.player.lock();
+        let n = p.queue.len();
+        if from >= n || to >= n || from == to {
+            return;
+        }
+        let s = p.queue.remove(from);
+        p.queue.insert(to, s);
+        if let Some(i) = p.index {
+            p.index = Some(if i == from {
+                to
+            } else if from < i && to >= i {
+                i - 1
+            } else if from > i && to <= i {
+                i + 1
+            } else {
+                i
+            });
+        }
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+    }
+
+    pub fn queue_clear(self: &Arc<Self>) {
+        let mut p = self.player.lock();
+        let keep = p.index.and_then(|i| p.queue.get(i).cloned());
+        p.queue = keep.into_iter().collect();
+        p.index = if p.queue.is_empty() { None } else { Some(0) };
+        p.unshuffled = None;
+        p.shuffle = false;
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+    }
+
+    pub fn set_shuffle(self: &Arc<Self>, on: bool) {
+        let mut p = self.player.lock();
+        if on == p.shuffle {
+            return;
+        }
+        let current = p.index.and_then(|i| p.queue.get(i).cloned());
+        if on {
+            use rand::seq::SliceRandom;
+            p.unshuffled = Some(p.queue.clone());
+            let mut rest: Vec<Song> = p.queue.clone();
+            if let Some(i) = p.index {
+                rest.remove(i);
+            }
+            rest.shuffle(&mut rand::thread_rng());
+            p.queue = current.iter().cloned().chain(rest).collect();
+            p.index = current.map(|_| 0);
+        } else if let Some(orig) = p.unshuffled.take() {
+            p.index = current.and_then(|c| orig.iter().position(|s| s.id == c.id));
+            p.queue = orig;
+        }
+        p.shuffle = on;
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+    }
+
+    pub fn set_repeat(self: &Arc<Self>, mode: &str) {
+        {
+            let mut p = self.player.lock();
+            p.repeat = Repeat::parse(mode);
+            p.settings.repeat = mode.to_string();
+            self.revalidate_next(&mut p);
+        }
+        self.save_settings();
+        self.emit_player();
+    }
+
+    pub fn set_crossfade(self: &Arc<Self>, secs: f32, sync: bool) {
+        {
+            let mut p = self.player.lock();
+            p.settings.crossfade = secs.clamp(0.0, 30.0);
+            p.settings.sync_mix = sync;
+            // An armed gapless handoff / pending fade should be re-planned with the new setting.
+            if p.advancing.is_some() {
+                let mut e = self.engine.lock();
+                let started = matches!(&e.transition, Some(t) if matches!(t.kind, crate::audio::engine::TransitionKind::Fade { started: true, .. }));
+                if !started {
+                    e.cancel_transition();
+                    p.advancing = None;
+                }
+            }
+        }
+        self.save_settings();
+        self.emit_player();
+    }
+
+    pub fn set_eq(&self, eq: crate::config::EqSettings) {
+        self.engine.lock().master_eq.set(eq.enabled, &eq.gains, eq.preamp, eq.auto_headroom);
+        self.player.lock().settings.eq = eq;
+        self.save_settings();
+        self.emit_player();
+    }
+
+    pub fn set_dj_mode(self: &Arc<Self>, on: bool) {
+        self.player.lock().settings.dj_mode = on;
+        if !on {
+            // Back to plain listening: the queue drives the decks again.
+            self.set_auto(true);
+        }
+        self.save_settings();
+        self.emit_player();
+    }
+
+    pub fn set_volume(&self, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        self.engine.lock().master = v;
+        self.player.lock().settings.volume = v;
+        self.save_settings();
+    }
+
+    // ---------------- DJ ----------------
+
+    pub fn deck_load(self: &Arc<Self>, deck: usize, song: Song) {
+        let mut p = self.player.lock();
+        self.leave_auto(&mut p);
+        self.start_load(&mut p, deck, song, LoadKind::Manual, None);
+        drop(p);
+        self.emit_player();
+    }
+
+    fn leave_auto(&self, p: &mut Player) {
+        if p.auto {
+            p.auto = false;
+            p.advancing = None;
+            p.takeover = None;
+            p.preload = None;
+            self.engine.lock().cancel_transition();
+        }
+    }
+
+    pub fn set_auto(self: &Arc<Self>, on: bool) {
+        let mut p = self.player.lock();
+        if on == p.auto {
+            return;
+        }
+        if !on {
+            self.leave_auto(&mut p);
+        } else {
+            // Continue from whichever deck is audible.
+            let e = self.engine.lock();
+            let audible = |d: usize| e.decks[d].playing && e.decks[d].volume > 0.0;
+            let x = e.crossfader;
+            let active = match (audible(0), audible(1)) {
+                (true, true) => if x > 0.0 { 1 } else { 0 },
+                (false, true) => 1,
+                (true, false) => 0,
+                _ => p.active,
+            };
+            drop(e);
+            p.active = active;
+            if let Some(song) = p.deck_song[active].clone() {
+                match p.queue.iter().position(|s| s.id == song.id) {
+                    Some(i) => p.index = Some(i),
+                    None => {
+                        let at = p.index.map(|i| i + 1).unwrap_or(0).min(p.queue.len());
+                        p.queue.insert(at, song);
+                        p.index = Some(at);
+                    }
+                }
+            }
+            p.auto = true;
+            p.preload = None;
+        }
+        drop(p);
+        self.emit_player();
+    }
+
+    // ---------------- conductor ----------------
+
+    pub fn spawn_conductor(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::Builder::new()
+            .name("conductor".into())
+            .spawn(move || {
+                let mut last = Instant::now();
+                let mut last_emit = Instant::now() - Duration::from_secs(1);
+                loop {
+                    std::thread::sleep(Duration::from_millis(33));
+                    let now = Instant::now();
+                    let dt = (now - last).as_secs_f64();
+                    last = now;
+                    let busy = me.tick(dt);
+                    let interval = if busy { 33 } else { 250 };
+                    if last_emit.elapsed() >= Duration::from_millis(interval) {
+                        last_emit = Instant::now();
+                        let _ = me.app.emit("engine", me.snapshot());
+                    }
+                }
+            })
+            .expect("spawn conductor");
+    }
+
+    /// One conductor step. Returns true if anything is playing (so the UI wants fast updates).
+    fn tick(self: &Arc<Self>, dt: f64) -> bool {
+        let mut p = self.player.lock();
+        let mut changed = false;
+        let mut load: Option<(usize, Song, LoadKind, usize)> = None;
+        let mut scrobbles: Vec<(String, bool)> = Vec::new();
+        let busy;
+        {
+            let mut e = self.engine.lock();
+
+            // 1. A requested song finished buffering: switch to it.
+            if let Some(t) = &p.takeover {
+                let d = &e.decks[t.deck];
+                let ready = d.load_id == t.load_id
+                    && d.track.as_ref().is_some_and(|tr| tr.is_done() || tr.decoded_frames() as f64 >= TAKEOVER_BUFFER_SECS * tr.sample_rate as f64);
+                if ready {
+                    let t = p.takeover.take().unwrap();
+                    e.reset_mixer_channel(t.deck);
+                    e.takeover(t.deck);
+                    p.active = t.deck;
+                    p.index = p.resolve_index(&t).or(Some(t.index));
+                    p.preload = None;
+                    changed = true;
+                }
+            }
+
+            // 2. The engine finished a handoff/crossfade we scheduled.
+            if e.transition_seq != p.seen_seq {
+                p.seen_seq = e.transition_seq;
+                if let Some(adv) = p.advancing.take() {
+                    if e.last_transition_to == adv.deck {
+                        p.active = adv.deck;
+                        p.index = p.resolve_index(&adv).or(Some(adv.index));
+                        p.preload = None;
+                        if (e.decks[adv.deck].tempo - 1.0).abs() > 1e-6 {
+                            // Ease a beat-matched track back to its natural tempo.
+                            e.glide_tempo(adv.deck, 1.0, 24.0);
+                        }
+                        changed = true;
+                    }
+                }
+            }
+
+            // 3. Auto-advance planning.
+            if p.auto && p.takeover.is_none() && p.advancing.is_none() && p.index.is_some() {
+                let a = p.active;
+                let b = 1 - a;
+                if e.decks[a].track.is_some() {
+                    if let Some(ni) = p.next_index(true) {
+                        let next_song = p.queue[ni].clone();
+                        let pre = p.preload.as_ref().filter(|pr| pr.deck == b && pr.song_id == next_song.id);
+                        match pre {
+                            None => {
+                                let cur = &e.decks[a];
+                                let cur_done = cur.track.as_ref().is_some_and(|t| t.is_done());
+                                if (cur_done || cur.remaining_secs(false) < 30.0) && !e.decks[b].playing && e.transition.is_none() {
+                                    load = Some((b, next_song, LoadKind::Preload, ni));
+                                }
+                            }
+                            Some(pre) => {
+                                let lid = pre.load_id;
+                                let (ready, next_len) = {
+                                    let nb = &e.decks[b];
+                                    let r = nb.load_id == lid
+                                        && nb.track.as_ref().is_some_and(|t| t.is_done() || t.decoded_frames() as f64 >= PRELOAD_READY_SECS * t.sample_rate as f64);
+                                    (r, nb.length_secs())
+                                };
+                                if ready && e.transition.is_none() {
+                                    let xf = p.settings.crossfade as f64;
+                                    let cur_len = e.decks[a].length_secs();
+                                    if xf >= 0.5 && cur_len > xf * 2.5 && next_len > xf * 2.5 {
+                                        let rem = e.decks[a].remaining_secs(true);
+                                        if rem <= xf && e.decks[a].playing {
+                                            let on_beat = self.prepare_incoming(&mut e, a, b, p.settings.sync_mix);
+                                            e.start_fade(a, b, xf.min(rem.max(1.0)), on_beat);
+                                            p.advancing = Some(Pending { deck: b, load_id: lid, index: ni, song_id: next_song.id.clone() });
+                                        }
+                                    } else {
+                                        e.reset_mixer_channel(b);
+                                        e.decks[b].pos = 0.0;
+                                        e.arm_handoff(a, b);
+                                        p.advancing = Some(Pending { deck: b, load_id: lid, index: ni, song_id: next_song.id.clone() });
+                                    }
+                                }
+                            }
+                        }
+                        // Fallback: current track ran out before the next one was ready.
+                        if e.decks[a].ended && p.advancing.is_none() && load.is_none() {
+                            match p.preload.take() {
+                                Some(pre) if pre.deck == b && pre.song_id == p.queue[ni].id => {
+                                    p.takeover = Some(Pending { index: ni, ..pre });
+                                }
+                                _ => {
+                                    if !e.decks[b].playing {
+                                        load = Some((b, p.queue[ni].clone(), LoadKind::Takeover, ni));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. On-demand analysis of fully decoded decks.
+            if p.wants_analysis() {
+                for d in 0..2 {
+                    let deck = &e.decks[d];
+                    let Some(t) = deck.track.clone() else { continue };
+                    if deck.analysis.is_none() && t.is_done() && p.analyzing[d] != deck.load_id {
+                        p.analyzing[d] = deck.load_id;
+                        let (me, load_id) = (self.clone(), deck.load_id);
+                        std::thread::Builder::new()
+                            .name(format!("analyze-{d}"))
+                            .spawn(move || {
+                                let a = Arc::new(analyze(&t));
+                                drop(t);
+                                let old = me.engine.lock().set_analysis(d, load_id, a);
+                                drop(old);
+                                let _ = me.app.emit("deck-analysis", serde_json::json!({ "deck": d, "loadId": load_id }));
+                            })
+                            .ok();
+                    }
+                }
+            }
+
+            // 5. Scrobbling.
+            for d in 0..2 {
+                let deck = &e.decks[d];
+                let st = &mut p.scrobble[d];
+                if st.load_id != deck.load_id {
+                    *st = ScrobbleState { load_id: deck.load_id, ..Default::default() };
+                }
+                if deck.playing && !deck.buffering {
+                    st.played += dt * deck.rate();
+                }
+            }
+            for d in 0..2 {
+                let Some(song) = p.deck_song[d].clone() else { continue };
+                let (playing, len) = (e.decks[d].playing, e.decks[d].length_secs());
+                let st = &mut p.scrobble[d];
+                if playing && !st.now_playing_sent && st.played > 2.0 {
+                    st.now_playing_sent = true;
+                    scrobbles.push((song.id.clone(), false));
+                }
+                if !st.submitted && len > 30.0 && st.played >= (len / 2.0).min(240.0) {
+                    st.submitted = true;
+                    scrobbles.push((song.id.clone(), true));
+                }
+            }
+
+            busy = e.decks.iter().any(|d| d.playing) || e.transition.is_some();
+        }
+
+        if let Some((deck, song, kind, idx)) = load {
+            self.start_load(&mut p, deck, song, kind, Some(idx));
+        }
+        drop(p);
+        if changed {
+            self.emit_player();
+        }
+        if !scrobbles.is_empty() {
+            if let Some(api) = self.api.read().clone() {
+                tauri::async_runtime::spawn(async move {
+                    for (id, submission) in scrobbles {
+                        let _ = api
+                            .get("scrobble", &[("id".into(), id), ("submission".into(), submission.to_string())])
+                            .await;
+                    }
+                });
+            }
+        }
+        busy
+    }
+
+    /// Set up the incoming deck for an auto-mix. Returns whether to start on the beat.
+    fn prepare_incoming(&self, e: &mut Engine, a: usize, b: usize, sync: bool) -> bool {
+        e.reset_mixer_channel(b);
+        let out_bpm = e.decks[a].live_bpm();
+        let nb = &mut e.decks[b];
+        let mut on_beat = false;
+        let mut start_secs = 0.0;
+        if let Some(an) = nb.analysis.clone() {
+            start_secs = an.intro_start.max(0.0);
+            if sync {
+                if let (Some(ob), Some(ib)) = (out_bpm, an.bpm) {
+                    let mut ratio = ob / ib;
+                    for m in [0.5, 2.0] {
+                        if ((ob * m) / ib - 1.0).abs() < (ratio - 1.0).abs() {
+                            ratio = ob * m / ib;
+                        }
+                    }
+                    if (0.92..=1.08).contains(&ratio) {
+                        nb.tempo = ratio;
+                        on_beat = true;
+                        // First beat at/after the audible intro.
+                        let period = 60.0 / ib;
+                        let k = ((start_secs - an.beat_offset) / period).ceil().max(0.0);
+                        start_secs = an.beat_offset + k * period;
+                    }
+                }
+            }
+        }
+        let rate = nb.track.as_ref().map_or(44100.0, |t| t.sample_rate as f64);
+        nb.pos = start_secs * rate;
+        on_beat
+    }
+}

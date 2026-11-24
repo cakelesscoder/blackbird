@@ -1,0 +1,129 @@
+import { create } from "zustand";
+import { listen } from "@tauri-apps/api/event";
+import {
+  cmd,
+  DownloadEntry,
+  DownloadProgress,
+  EngineSnapshot,
+  PlayerView,
+  SessionInfo,
+  Song,
+} from "./api";
+
+export type Route =
+  | { name: "home" }
+  | { name: "albums" }
+  | { name: "artists" }
+  | { name: "artist"; id: string }
+  | { name: "album"; id: string }
+  | { name: "playlists" }
+  | { name: "playlist"; id: string }
+  | { name: "favorites" }
+  | { name: "search"; q: string }
+  | { name: "downloads" }
+  | { name: "dj" };
+
+interface AppState {
+  session: SessionInfo | null;
+  ready: boolean;
+  route: Route;
+  history: Route[];
+  future: Route[];
+  player: PlayerView | null;
+  queueOpen: boolean;
+  eqOpen: boolean;
+  downloads: Map<string, DownloadEntry>;
+  progress: DownloadProgress[];
+  toasts: { id: number; text: string }[];
+  menu: { x: number; y: number; songs: Song[]; queueIndex?: number } | null;
+
+  go: (r: Route) => void;
+  back: () => void;
+  forward: () => void;
+  toast: (text: string) => void;
+  refreshDownloads: () => Promise<void>;
+}
+
+export const useApp = create<AppState>((set, get) => ({
+  session: null,
+  ready: false,
+  route: { name: "home" },
+  history: [],
+  future: [],
+  player: null,
+  queueOpen: false,
+  eqOpen: false,
+  downloads: new Map(),
+  progress: [],
+  toasts: [],
+  menu: null,
+
+  go: (r) => {
+    const cur = get().route;
+    if (JSON.stringify(cur) === JSON.stringify(r)) return;
+    set({ route: r, history: [...get().history.slice(-50), cur], future: [] });
+  },
+  back: () => {
+    const h = get().history;
+    if (!h.length) return;
+    set({ route: h[h.length - 1], history: h.slice(0, -1), future: [get().route, ...get().future] });
+  },
+  forward: () => {
+    const f = get().future;
+    if (!f.length) return;
+    set({ route: f[0], future: f.slice(1), history: [...get().history, get().route] });
+  },
+  toast: (text) => {
+    const id = Date.now() + Math.random();
+    set({ toasts: [...get().toasts, { id, text }] });
+    setTimeout(() => set({ toasts: get().toasts.filter((t) => t.id !== id) }), 5000);
+  },
+  refreshDownloads: async () => {
+    const list = await cmd.listDownloads();
+    set({ downloads: new Map(list.map((e) => [e.song.id, e])) });
+  },
+}));
+
+/** High-frequency engine state lives in its own store so it doesn't re-render the app. */
+export const useEngine = create<{ snap: EngineSnapshot | null; at: number }>(() => ({ snap: null, at: 0 }));
+
+/** Waveforms per deck, keyed by load id. */
+export const useWaves = create<{ waves: [WaveData | null, WaveData | null] }>(() => ({ waves: [null, null] }));
+export interface WaveData {
+  loadId: number;
+  bytes: Uint8Array;
+}
+
+async function fetchWave(deck: number, loadId: number) {
+  const buf = await cmd.getWaveform(deck);
+  const bytes = new Uint8Array(buf);
+  const waves = [...useWaves.getState().waves] as [WaveData | null, WaveData | null];
+  waves[deck] = { loadId, bytes };
+  useWaves.setState({ waves });
+}
+
+export async function initStore() {
+  const [session, player, snap] = await Promise.all([cmd.getSession(), cmd.playerState(), cmd.engineState()]);
+  useApp.setState({ session, player, ready: true });
+  useEngine.setState({ snap, at: performance.now() });
+  useApp.getState().refreshDownloads();
+  cmd.downloadProgress().then((progress) => useApp.setState({ progress }));
+  snap.decks.forEach((d, i) => d.analyzed && fetchWave(i, d.load_id));
+
+  await listen<PlayerView>("player", (e) => useApp.setState({ player: e.payload }));
+  await listen<EngineSnapshot>("engine", (e) => useEngine.setState({ snap: e.payload, at: performance.now() }));
+  await listen<string>("toast", (e) => useApp.getState().toast(e.payload));
+  await listen<DownloadProgress[]>("downloads", (e) => useApp.setState({ progress: e.payload }));
+  await listen("downloads-changed", () => useApp.getState().refreshDownloads());
+  await listen<{ deck: number; loadId: number }>("deck-analysis", (e) => fetchWave(e.payload.deck, e.payload.loadId));
+}
+
+/** Interpolated playback position for smooth animation between 30 Hz engine events. */
+export function livePos(deck: number): number {
+  const { snap, at } = useEngine.getState();
+  if (!snap) return 0;
+  const d = snap.decks[deck];
+  if (!d.playing || d.buffering) return d.pos;
+  const dt = (performance.now() - at) / 1000;
+  return Math.min(d.pos + Math.min(dt, 0.25) * d.rate, d.duration || Infinity);
+}

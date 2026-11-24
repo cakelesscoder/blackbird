@@ -1,0 +1,811 @@
+//! The realtime mixer: two decks -> per-deck EQ/filter/fader -> crossfader -> master.
+//!
+//! All state lives in one `Engine` behind a mutex that the audio callback holds
+//! for the duration of one buffer. Control code only takes it briefly.
+//!
+//! Transitions between decks (gapless handoff, timed crossfades, beat-aligned
+//! crossfades) are executed here, per sample, so they're exact regardless of
+//! how busy the UI or conductor thread is.
+
+use std::sync::Arc;
+
+use serde::Serialize;
+
+use super::analysis::Analysis;
+use super::dsp::{soft_clip, DeckEq, GraphicEq, SweepFilter};
+use super::track::TrackBuffer;
+
+pub const DECKS: usize = 2;
+/// Per-sample declick ramp length (~5 ms at 48 kHz).
+const RAMP_FRAMES: f32 = 240.0;
+
+pub struct Deck {
+    pub track: Option<Arc<TrackBuffer>>,
+    pub analysis: Option<Arc<Analysis>>,
+    pub load_id: u64,
+    /// Position in source frames.
+    pub pos: f64,
+    pub playing: bool,
+    pub ended: bool,
+    pub buffering: bool,
+    pub tempo: f64,
+    pub nudge: f64,
+    tempo_glide: Option<(f64, f64)>,
+    pub gain: f32,
+    pub volume: f32,
+    pub eq: [f32; 3],
+    pub filter: f32,
+    pub cue: f64,
+    // runtime
+    eq_dsp: DeckEq,
+    filt: SweepFilter,
+    env: f32,
+    env_target: f32,
+    pending_seek: Option<f64>,
+    pause_when_silent: bool,
+    smooth_gain: f32,
+    smooth_eq: [f32; 3],
+    eq_bypassed: bool,
+    pub level: f32,
+}
+
+impl Deck {
+    fn new(out_rate: f32) -> Self {
+        Self {
+            track: None,
+            analysis: None,
+            load_id: 0,
+            pos: 0.0,
+            playing: false,
+            ended: false,
+            buffering: false,
+            tempo: 1.0,
+            nudge: 0.0,
+            tempo_glide: None,
+            gain: 1.0,
+            volume: 1.0,
+            eq: [1.0; 3],
+            filter: 0.0,
+            cue: 0.0,
+            eq_dsp: DeckEq::new(out_rate),
+            filt: SweepFilter::new(out_rate),
+            env: 0.0,
+            env_target: 0.0,
+            pending_seek: None,
+            pause_when_silent: false,
+            smooth_gain: 0.0,
+            smooth_eq: [1.0; 3],
+            eq_bypassed: true,
+            level: 0.0,
+        }
+    }
+
+    fn src_rate(&self) -> f64 {
+        self.track.as_ref().map_or(44100.0, |t| t.sample_rate as f64)
+    }
+
+    pub fn pos_secs(&self) -> f64 {
+        self.pos / self.src_rate()
+    }
+
+    pub fn length_secs(&self) -> f64 {
+        self.track.as_ref().map_or(0.0, |t| t.length_secs())
+    }
+
+    pub fn rate(&self) -> f64 {
+        (self.tempo + self.nudge).max(0.01)
+    }
+
+    /// Wall-clock seconds until the end of the track (or the audible end, if trimmed).
+    pub fn remaining_secs(&self, trim_outro: bool) -> f64 {
+        let mut end = self.length_secs();
+        if trim_outro {
+            if let (Some(a), Some(t)) = (&self.analysis, &self.track) {
+                if t.is_done() && a.outro_end > 1.0 {
+                    end = end.min(a.outro_end);
+                }
+            }
+        }
+        ((end - self.pos_secs()) / self.rate()).max(0.0)
+    }
+
+    pub fn bpm(&self) -> Option<f64> {
+        self.analysis.as_ref().and_then(|a| a.bpm)
+    }
+
+    /// Effective BPM after tempo.
+    pub fn live_bpm(&self) -> Option<f64> {
+        self.bpm().map(|b| b * self.rate())
+    }
+
+    /// Beat phase in [0, 1) at the current position.
+    pub fn beat_phase(&self) -> Option<f64> {
+        let a = self.analysis.as_ref()?;
+        let bpm = a.bpm?;
+        let beats = (self.pos_secs() - a.beat_offset) * bpm / 60.0;
+        Some(beats.rem_euclid(1.0))
+    }
+
+    fn beat_index(&self) -> Option<i64> {
+        let a = self.analysis.as_ref()?;
+        let bpm = a.bpm?;
+        Some(((self.pos_secs() - a.beat_offset) * bpm / 60.0).floor() as i64)
+    }
+
+    fn start(&mut self, ramp: bool) {
+        if self.track.is_none() {
+            return;
+        }
+        self.playing = true;
+        self.ended = false;
+        self.pause_when_silent = false;
+        self.env_target = 1.0;
+        if !ramp {
+            self.env = 1.0;
+        }
+    }
+
+    fn stop(&mut self) {
+        if self.playing {
+            self.env_target = 0.0;
+            self.pause_when_silent = true;
+        }
+    }
+
+    fn seek_frames(&mut self, frames: f64) {
+        if self.playing && self.env > 0.0 {
+            self.pending_seek = Some(frames);
+            self.env_target = 0.0;
+        } else {
+            self.pos = frames.max(0.0);
+            self.ended = false;
+        }
+    }
+
+    /// Hermite-interpolated stereo read at the current position; advances by `step`.
+    #[inline(always)]
+    fn next_frame(&mut self, step: f64) -> (f32, f32) {
+        let Some(t) = self.track.as_ref() else {
+            return (0.0, 0.0);
+        };
+        let avail = t.decoded_frames();
+        let i = self.pos.floor() as isize;
+        if i + 2 >= avail as isize {
+            if t.is_done() {
+                if self.pos >= avail as f64 {
+                    self.ended = true;
+                    self.playing = false;
+                    self.env = 0.0;
+                    self.env_target = 0.0;
+                    return (0.0, 0.0);
+                }
+            } else {
+                self.buffering = true;
+                return (0.0, 0.0);
+            }
+        }
+        self.buffering = false;
+        let frac = (self.pos - i as f64) as f32;
+        let get = |k: isize| -> (f32, f32) {
+            if k < 0 || k as usize >= avail {
+                (0.0, 0.0)
+            } else {
+                t.frame(k as usize)
+            }
+        };
+        let (xm1, x0, x1, x2) = (get(i - 1), get(i), get(i + 1), get(i + 2));
+        let herm = |a: f32, b: f32, c: f32, d: f32| -> f32 {
+            let c0 = b;
+            let c1 = 0.5 * (c - a);
+            let c2 = a - 2.5 * b + 2.0 * c - 0.5 * d;
+            let c3 = 0.5 * (d - a) + 1.5 * (b - c);
+            ((c3 * frac + c2) * frac + c1) * frac + c0
+        };
+        let l = herm(xm1.0, x0.0, x1.0, x2.0);
+        let r = herm(xm1.1, x0.1, x1.1, x2.1);
+        self.pos += step;
+        (l, r)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum TransitionKind {
+    /// Gapless: start `to` the instant `from` runs out.
+    Handoff,
+    /// Ramp the crossfader over `frames`. If `on_beat`, wait for `from` to cross a beat first.
+    Fade { frames: f64, elapsed: f64, start_x: f32, started: bool, on_beat: bool, waited: f64, last_beat: Option<i64> },
+}
+
+#[derive(Debug, Clone)]
+pub struct Transition {
+    pub from: usize,
+    pub to: usize,
+    pub kind: TransitionKind,
+}
+
+pub struct Engine {
+    pub decks: [Deck; DECKS],
+    pub crossfader: f32,
+    smooth_x: f32,
+    pub master: f32,
+    pub transition: Option<Transition>,
+    /// Bumped each time a transition completes; `last_transition_to` says where we ended up.
+    pub transition_seq: u64,
+    pub last_transition_to: usize,
+    pub out_rate: u32,
+    pub master_level: f32,
+    pub master_eq: GraphicEq,
+    smooth_k: f32,
+    meter_decay: f32,
+    pub output_error: Option<String>,
+}
+
+fn side(deck: usize) -> f32 {
+    if deck == 0 { -1.0 } else { 1.0 }
+}
+
+impl Engine {
+    pub fn new(out_rate: u32) -> Self {
+        let fs = out_rate as f32;
+        Self {
+            decks: [Deck::new(fs), Deck::new(fs)],
+            crossfader: -1.0,
+            smooth_x: -1.0,
+            master: 0.9,
+            transition: None,
+            transition_seq: 0,
+            last_transition_to: 0,
+            out_rate,
+            master_level: 0.0,
+            master_eq: GraphicEq::new(fs),
+            smooth_k: 1.0 - (-1.0 / (0.008 * fs)).exp(),
+            meter_decay: (-1.0 / (0.25 * fs)).exp(),
+            output_error: None,
+        }
+    }
+
+    pub fn set_out_rate(&mut self, rate: u32) {
+        if rate == self.out_rate {
+            return;
+        }
+        let fs = rate as f32;
+        self.out_rate = rate;
+        self.smooth_k = 1.0 - (-1.0 / (0.008 * fs)).exp();
+        self.meter_decay = (-1.0 / (0.25 * fs)).exp();
+        self.master_eq.set_rate(fs);
+        for d in &mut self.decks {
+            d.eq_dsp = DeckEq::new(fs);
+            let v = d.filter;
+            d.filt = SweepFilter::new(fs);
+            d.filt.set(v);
+        }
+    }
+
+    // ---------- control API (called with the lock held, briefly) ----------
+
+    /// Swap in a new track. Returns the old buffer so the caller can drop it outside the lock.
+    pub fn load(&mut self, deck: usize, track: Arc<TrackBuffer>, load_id: u64) -> Option<Arc<TrackBuffer>> {
+        self.cancel_transition_involving(deck);
+        let d = &mut self.decks[deck];
+        let old = d.track.replace(track);
+        if let Some(o) = &old {
+            o.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        d.analysis = None;
+        d.load_id = load_id;
+        d.pos = 0.0;
+        d.cue = 0.0;
+        d.playing = false;
+        d.ended = false;
+        d.buffering = false;
+        d.env = 0.0;
+        d.env_target = 0.0;
+        d.pending_seek = None;
+        d.tempo_glide = None;
+        d.nudge = 0.0;
+        d.eq_dsp.reset();
+        old
+    }
+
+    pub fn eject(&mut self, deck: usize) -> Option<Arc<TrackBuffer>> {
+        self.cancel_transition_involving(deck);
+        let d = &mut self.decks[deck];
+        d.playing = false;
+        d.analysis = None;
+        let old = d.track.take();
+        if let Some(o) = &old {
+            o.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        old
+    }
+
+    pub fn set_analysis(&mut self, deck: usize, load_id: u64, a: Arc<Analysis>) -> Option<Arc<Analysis>> {
+        let d = &mut self.decks[deck];
+        if d.load_id != load_id {
+            return Some(a);
+        }
+        d.analysis.replace(a)
+    }
+
+    pub fn play(&mut self, deck: usize) {
+        let d = &mut self.decks[deck];
+        if d.ended {
+            d.pos = 0.0;
+        }
+        d.start(true);
+    }
+
+    pub fn pause(&mut self, deck: usize) {
+        self.decks[deck].stop();
+    }
+
+    pub fn toggle(&mut self, deck: usize) {
+        if self.decks[deck].playing && !self.decks[deck].pause_when_silent {
+            self.pause(deck)
+        } else {
+            self.play(deck)
+        }
+    }
+
+    pub fn seek(&mut self, deck: usize, secs: f64) {
+        let d = &mut self.decks[deck];
+        let max = d.track.as_ref().map_or(0, |t| t.decoded_frames()) as f64;
+        let f = (secs * d.src_rate()).clamp(0.0, (max - 1.0).max(0.0));
+        d.seek_frames(f);
+    }
+
+    /// CDJ-style cue: while playing jump back to the cue point and pause;
+    /// while paused set the cue point here.
+    pub fn cue(&mut self, deck: usize) {
+        let d = &mut self.decks[deck];
+        if d.playing && !d.pause_when_silent {
+            let c = d.cue;
+            d.stop();
+            d.pending_seek = Some(c);
+        } else {
+            d.cue = d.pos;
+        }
+    }
+
+    pub fn set_tempo(&mut self, deck: usize, tempo: f64) {
+        let d = &mut self.decks[deck];
+        d.tempo = tempo.clamp(0.5, 1.5);
+        d.tempo_glide = None;
+    }
+
+    pub fn glide_tempo(&mut self, deck: usize, target: f64, secs: f64) {
+        let d = &mut self.decks[deck];
+        let per_frame = (target - d.tempo).abs() / (secs * self.out_rate as f64).max(1.0);
+        d.tempo_glide = Some((target, per_frame));
+    }
+
+    /// Match `deck`'s tempo to the other deck and snap its beat phase into line.
+    pub fn sync(&mut self, deck: usize) -> bool {
+        let other = 1 - deck;
+        let (Some(target_bpm), Some(target_phase)) = (self.decks[other].live_bpm(), self.decks[other].beat_phase()) else {
+            return false;
+        };
+        let d = &mut self.decks[deck];
+        let Some(bpm) = d.bpm() else { return false };
+        // Pick the tempo multiple (half/double time) closest to 1.0.
+        let mut ratio = target_bpm / bpm;
+        for m in [0.5, 2.0] {
+            if ((target_bpm * m) / bpm - 1.0).abs() < (ratio - 1.0).abs() {
+                ratio = target_bpm * m / bpm;
+            }
+        }
+        if !(0.5..=1.5).contains(&ratio) {
+            return false;
+        }
+        d.tempo = ratio;
+        d.tempo_glide = None;
+        if let Some(phase) = d.beat_phase() {
+            let mut diff = target_phase - phase;
+            if diff > 0.5 {
+                diff -= 1.0;
+            }
+            if diff < -0.5 {
+                diff += 1.0;
+            }
+            let beat_frames = 60.0 / bpm * d.src_rate();
+            let p = (d.pos + diff * beat_frames).max(0.0);
+            if d.playing {
+                d.seek_frames(p);
+            } else {
+                d.pos = p;
+            }
+        }
+        true
+    }
+
+    pub fn set_param(&mut self, deck: usize, name: &str, v: f64) {
+        let d = &mut self.decks[deck];
+        match name {
+            "gain" => d.gain = v.clamp(0.0, 4.0) as f32,
+            "volume" => d.volume = v.clamp(0.0, 1.0) as f32,
+            "low" => d.eq[0] = v.clamp(0.0, 4.0) as f32,
+            "mid" => d.eq[1] = v.clamp(0.0, 4.0) as f32,
+            "high" => d.eq[2] = v.clamp(0.0, 4.0) as f32,
+            "filter" => {
+                d.filter = v.clamp(-1.0, 1.0) as f32;
+                let f = d.filter;
+                d.filt.set(f);
+            }
+            "tempo" => self.set_tempo(deck, v),
+            "nudge" => d.nudge = v.clamp(-0.2, 0.2),
+            _ => {}
+        }
+    }
+
+    pub fn reset_mixer_channel(&mut self, deck: usize) {
+        let d = &mut self.decks[deck];
+        d.eq = [1.0; 3];
+        d.filter = 0.0;
+        d.filt.set(0.0);
+        d.volume = 1.0;
+        d.gain = 1.0;
+        d.tempo = 1.0;
+        d.tempo_glide = None;
+    }
+
+    pub fn set_crossfader(&mut self, x: f32) {
+        self.crossfader = x.clamp(-1.0, 1.0);
+    }
+
+    pub fn cancel_transition_involving(&mut self, deck: usize) {
+        if let Some(t) = &self.transition {
+            if t.from == deck || t.to == deck {
+                self.transition = None;
+            }
+        }
+    }
+
+    pub fn cancel_transition(&mut self) {
+        self.transition = None;
+    }
+
+    /// Gapless: start `to` exactly when `from` ends.
+    pub fn arm_handoff(&mut self, from: usize, to: usize) {
+        self.transition = Some(Transition { from, to, kind: TransitionKind::Handoff });
+    }
+
+    /// Crossfade from `from` to `to` over `secs`. With `on_beat`, the incoming
+    /// deck starts on the outgoing deck's next beat.
+    pub fn start_fade(&mut self, from: usize, to: usize, secs: f64, on_beat: bool) {
+        let frames = (secs * self.out_rate as f64).max(1.0);
+        self.transition = Some(Transition {
+            from,
+            to,
+            kind: TransitionKind::Fade {
+                frames,
+                elapsed: 0.0,
+                start_x: self.crossfader,
+                started: false,
+                on_beat,
+                waited: 0.0,
+                last_beat: None,
+            },
+        });
+    }
+
+    /// Instant switch to `to` (with a few ms of crossfade so it doesn't click).
+    pub fn takeover(&mut self, to: usize) {
+        let from = 1 - to;
+        if !self.decks[from].playing {
+            self.transition = None;
+            self.crossfader = side(to);
+            self.smooth_x = self.crossfader;
+            self.decks[to].start(true);
+            self.transition_seq += 1;
+            self.last_transition_to = to;
+            return;
+        }
+        self.start_fade(from, to, 0.03, false);
+    }
+
+    fn complete_transition(&mut self, to: usize) {
+        self.transition = None;
+        self.transition_seq += 1;
+        self.last_transition_to = to;
+    }
+
+    // ---------- realtime ----------
+
+    fn step_transition(&mut self) {
+        let Some(mut tr) = self.transition.take() else { return };
+        let (from, to) = (tr.from, tr.to);
+        let mut done = false;
+        match &mut tr.kind {
+            TransitionKind::Handoff => {
+                if self.decks[from].ended {
+                    self.decks[to].start(false);
+                    self.crossfader = side(to);
+                    self.smooth_x = self.crossfader;
+                    done = true;
+                }
+            }
+            TransitionKind::Fade { frames, elapsed, start_x, started, on_beat, waited, last_beat } => {
+                if !*started {
+                    let go = if *on_beat {
+                        let b = self.decks[from].beat_index();
+                        let crossed = matches!((b, *last_beat), (Some(now), Some(prev)) if now != prev);
+                        *last_beat = b;
+                        *waited += 1.0;
+                        crossed || b.is_none() || !self.decks[from].playing || *waited > 4.0 * self.out_rate as f64
+                    } else {
+                        true
+                    };
+                    if go {
+                        self.decks[to].start(*frames > RAMP_FRAMES as f64 * 4.0 && !*on_beat);
+                        if *on_beat {
+                            self.decks[to].env = 1.0;
+                        }
+                        *started = true;
+                    }
+                }
+                if *started {
+                    *elapsed += 1.0;
+                    let t = (*elapsed / *frames).min(1.0) as f32;
+                    self.crossfader = *start_x + (side(to) - *start_x) * t;
+                    if t >= 1.0 {
+                        self.decks[from].stop();
+                        done = true;
+                    }
+                }
+            }
+        }
+        if done {
+            self.complete_transition(to);
+        } else {
+            self.transition = Some(tr);
+        }
+    }
+
+    /// Fill an interleaved output buffer.
+    pub fn render(&mut self, out: &mut [f32], channels: usize) {
+        let channels = channels.max(1);
+        let out_rate = self.out_rate as f64;
+        let k = self.smooth_k;
+        for frame in out.chunks_mut(channels) {
+            if self.transition.is_some() {
+                self.step_transition();
+            }
+            self.smooth_x += (self.crossfader - self.smooth_x) * k;
+            let t = (self.smooth_x + 1.0) * 0.5 * std::f32::consts::FRAC_PI_2;
+            let xg = [t.cos(), t.sin()];
+
+            let mut mix = (0.0f32, 0.0f32);
+            for (di, d) in self.decks.iter_mut().enumerate() {
+                if let Some((target, per)) = d.tempo_glide {
+                    let delta = target - d.tempo;
+                    if delta.abs() <= per {
+                        d.tempo = target;
+                        d.tempo_glide = None;
+                    } else {
+                        d.tempo += per * delta.signum();
+                    }
+                }
+                // declick envelope
+                if d.env != d.env_target {
+                    let step = 1.0 / RAMP_FRAMES;
+                    if d.env < d.env_target {
+                        d.env = (d.env + step).min(d.env_target);
+                    } else {
+                        d.env = (d.env - step).max(d.env_target);
+                    }
+                }
+                if d.env <= 0.0 && d.env_target <= 0.0 {
+                    if let Some(p) = d.pending_seek.take() {
+                        d.pos = p;
+                        d.ended = false;
+                        if !d.pause_when_silent {
+                            d.env_target = 1.0;
+                        }
+                    }
+                    if d.pause_when_silent {
+                        d.playing = false;
+                        d.pause_when_silent = false;
+                    }
+                }
+                let target_gain = d.gain * d.volume * xg[di];
+                d.smooth_gain += (target_gain - d.smooth_gain) * k;
+                for b in 0..3 {
+                    d.smooth_eq[b] += (d.eq[b] - d.smooth_eq[b]) * k;
+                }
+                if !d.playing || d.track.is_none() {
+                    d.level *= self.meter_decay;
+                    continue;
+                }
+                let step = d.rate() * d.src_rate() / out_rate;
+                let (l, r) = d.next_frame(step);
+                // Isolator EQ costs nothing until a knob leaves unity.
+                let flat = d.eq == [1.0; 3] && d.smooth_eq.iter().all(|g| (g - 1.0).abs() < 1e-4);
+                let (l, r) = if flat {
+                    d.eq_bypassed = true;
+                    (l, r)
+                } else {
+                    if d.eq_bypassed {
+                        d.eq_dsp.reset();
+                        d.eq_bypassed = false;
+                    }
+                    let g = d.smooth_eq;
+                    (d.eq_dsp.process(0, l, &g), d.eq_dsp.process(1, r, &g))
+                };
+                let l = d.filt.process(0, l);
+                let r = d.filt.process(1, r);
+                let l = l * d.env;
+                let r = r * d.env;
+                // pre-fader (post-trim) meter, which is what a DJ wants to see
+                let peak = l.abs().max(r.abs()) * d.gain;
+                d.level = if peak > d.level { peak } else { d.level * self.meter_decay };
+                mix.0 += l * d.smooth_gain;
+                mix.1 += r * d.smooth_gain;
+            }
+            let mix = if self.master_eq.active() { self.master_eq.process(mix.0, mix.1) } else { mix };
+            let l = soft_clip(mix.0 * self.master);
+            let r = soft_clip(mix.1 * self.master);
+            let peak = l.abs().max(r.abs());
+            self.master_level = if peak > self.master_level { peak } else { self.master_level * self.meter_decay };
+            if channels == 1 {
+                frame[0] = (l + r) * 0.5;
+            } else {
+                frame[0] = l;
+                frame[1] = r;
+                for s in frame.iter_mut().skip(2) {
+                    *s = 0.0;
+                }
+            }
+        }
+    }
+
+    pub fn snapshot(&self) -> EngineSnapshot {
+        EngineSnapshot {
+            decks: [self.deck_snapshot(0), self.deck_snapshot(1)],
+            crossfader: self.crossfader,
+            master: self.master,
+            master_level: self.master_level,
+            transitioning: matches!(
+                &self.transition,
+                Some(Transition { kind: TransitionKind::Fade { started: true, frames, .. }, .. }) if *frames > 4800.0
+            ),
+            output_error: self.output_error.clone(),
+        }
+    }
+
+    fn deck_snapshot(&self, i: usize) -> DeckSnapshot {
+        let d = &self.decks[i];
+        let t = d.track.as_ref();
+        DeckSnapshot {
+            load_id: d.load_id,
+            loaded: t.is_some(),
+            playing: d.playing && !d.pause_when_silent,
+            pos: d.pos_secs(),
+            duration: d.length_secs(),
+            decoded: t.map_or(0.0, |t| t.decoded_frames() as f64 / t.sample_rate as f64),
+            done: t.is_some_and(|t| t.is_done()),
+            buffering: d.buffering && d.playing,
+            ended: d.ended,
+            tempo: d.tempo,
+            rate: d.rate(),
+            gain: d.gain,
+            volume: d.volume,
+            eq: d.eq,
+            filter: d.filter,
+            cue: d.cue / d.src_rate(),
+            bpm: d.bpm(),
+            beat_offset: d.analysis.as_ref().map_or(0.0, |a| a.beat_offset),
+            analyzed: d.analysis.is_some(),
+            level: d.level,
+        }
+    }
+}
+
+#[derive(Serialize, Clone)]
+pub struct DeckSnapshot {
+    pub load_id: u64,
+    pub loaded: bool,
+    pub playing: bool,
+    pub pos: f64,
+    pub duration: f64,
+    pub decoded: f64,
+    pub done: bool,
+    pub buffering: bool,
+    pub ended: bool,
+    pub tempo: f64,
+    pub rate: f64,
+    pub gain: f32,
+    pub volume: f32,
+    pub eq: [f32; 3],
+    pub filter: f32,
+    pub cue: f64,
+    pub bpm: Option<f64>,
+    pub beat_offset: f64,
+    pub analyzed: bool,
+    pub level: f32,
+}
+
+#[derive(Serialize, Clone)]
+pub struct EngineSnapshot {
+    pub decks: [DeckSnapshot; DECKS],
+    pub crossfader: f32,
+    pub master: f32,
+    pub master_level: f32,
+    pub transitioning: bool,
+    pub output_error: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    fn tone_track(secs: f64, rate: u32) -> Arc<TrackBuffer> {
+        let n = (secs * rate as f64) as usize;
+        let t = TrackBuffer::new(rate, n, n, Arc::new(AtomicBool::new(false)));
+        let mut v = Vec::with_capacity(n * 2);
+        for i in 0..n {
+            let s = ((i as f64 * 0.05).sin() * 16000.0) as i16;
+            v.push(s);
+            v.push(s);
+        }
+        t.push(&v);
+        t.finish();
+        Arc::new(t)
+    }
+
+    fn run(e: &mut Engine, secs: f64) -> Vec<f32> {
+        let mut out = vec![0f32; (secs * e.out_rate as f64) as usize * 2];
+        for c in out.chunks_mut(1024) {
+            e.render(c, 2);
+        }
+        out
+    }
+
+    #[test]
+    fn gapless_handoff_has_no_gap() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(0.5, 48000), 1);
+        e.load(1, tone_track(0.5, 48000), 2);
+        e.play(0);
+        e.arm_handoff(0, 1);
+        let out = run(&mut e, 0.9);
+        assert_eq!(e.transition_seq, 1);
+        assert!(e.decks[1].playing);
+        // Look for a run of silence across the boundary (after the start ramp).
+        let mut longest_silence = 0;
+        let mut cur = 0;
+        for f in out.chunks(2).skip(2000).take(40000) {
+            if f[0].abs() < 1e-6 { cur += 1 } else { cur = 0 }
+            longest_silence = longest_silence.max(cur);
+        }
+        // a sine crosses zero briefly; anything longer than a few samples would be a gap
+        assert!(longest_silence < 4, "gap of {longest_silence} samples");
+    }
+
+    #[test]
+    fn crossfade_completes_and_stops_outgoing() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(4.0, 48000), 1);
+        e.load(1, tone_track(4.0, 48000), 2);
+        e.play(0);
+        run(&mut e, 0.2);
+        e.start_fade(0, 1, 1.0, false);
+        run(&mut e, 1.3);
+        assert!(e.transition.is_none());
+        assert_eq!(e.last_transition_to, 1);
+        assert!(!e.decks[0].playing);
+        assert!(e.decks[1].playing);
+        assert!((e.crossfader - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tempo_changes_playback_speed() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(10.0, 44100), 1);
+        e.set_tempo(0, 1.08);
+        e.play(0);
+        run(&mut e, 1.0);
+        let p = e.decks[0].pos_secs();
+        assert!((p - 1.08).abs() < 0.01, "pos {p}");
+    }
+}

@@ -1,0 +1,183 @@
+import { invoke } from "@tauri-apps/api/core";
+
+// ---------- Subsonic types (only the fields we use) ----------
+export interface Song {
+  id: string;
+  title: string;
+  artist?: string;
+  artistId?: string;
+  album?: string;
+  albumId?: string;
+  albumArtist?: string;
+  coverArt?: string;
+  duration?: number;
+  track?: number;
+  discNumber?: number;
+  year?: number;
+  suffix?: string;
+  bitRate?: number;
+  starred?: string;
+  genre?: string;
+  [k: string]: unknown;
+}
+
+export interface Album {
+  id: string;
+  name: string;
+  artist?: string;
+  artistId?: string;
+  coverArt?: string;
+  songCount?: number;
+  duration?: number;
+  year?: number;
+  genre?: string;
+  starred?: string;
+  song?: Song[];
+}
+
+export interface Artist {
+  id: string;
+  name: string;
+  albumCount?: number;
+  coverArt?: string;
+  artistImageUrl?: string;
+  album?: Album[];
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  songCount?: number;
+  duration?: number;
+  coverArt?: string;
+  entry?: Song[];
+}
+
+export interface SessionInfo {
+  url: string;
+  user: string;
+  name?: string;
+  auth: string;
+}
+
+export type Repeat = "off" | "all" | "one";
+
+export interface EqSettings {
+  enabled: boolean;
+  gains: number[];
+  preamp: number;
+  auto_headroom: boolean;
+  preset: string;
+}
+
+export interface PlayerView {
+  queue: Song[];
+  index: number | null;
+  repeat: Repeat;
+  shuffle: boolean;
+  auto: boolean;
+  active: number;
+  deck_songs: [Song | null, Song | null];
+  crossfade: number;
+  sync_mix: boolean;
+  volume: number;
+  dj_mode: boolean;
+  eq: EqSettings;
+}
+
+export interface DeckSnapshot {
+  load_id: number;
+  loaded: boolean;
+  playing: boolean;
+  pos: number;
+  duration: number;
+  decoded: number;
+  done: boolean;
+  buffering: boolean;
+  ended: boolean;
+  tempo: number;
+  rate: number;
+  gain: number;
+  volume: number;
+  eq: [number, number, number];
+  filter: number;
+  cue: number;
+  bpm: number | null;
+  beat_offset: number;
+  analyzed: boolean;
+  level: number;
+}
+
+export interface EngineSnapshot {
+  decks: [DeckSnapshot, DeckSnapshot];
+  crossfader: number;
+  master: number;
+  master_level: number;
+  transitioning: boolean;
+  output_error: string | null;
+}
+
+export interface DownloadEntry {
+  path: string;
+  size: number;
+  song: Song;
+}
+
+export interface DownloadProgress {
+  id: string;
+  title: string;
+  state: "queued" | "downloading" | "done" | "error";
+  received: number;
+  total: number;
+  error?: string;
+}
+
+// ---------- commands ----------
+type Params = Record<string, string | number | boolean | string[] | undefined>;
+
+export const sub = <T = any>(endpoint: string, params?: Params) =>
+  invoke<T>("api", { endpoint, params: params ?? {} });
+
+export const cmd = {
+  getSession: () => invoke<SessionInfo | null>("get_session"),
+  login: (url: string, user: string, password: string) => invoke<SessionInfo>("login", { url, user, password }),
+  importFeishin: () => invoke<SessionInfo>("import_feishin"),
+  logout: () => invoke("logout"),
+
+  playerState: () => invoke<PlayerView>("player_state"),
+  engineState: () => invoke<EngineSnapshot>("engine_state"),
+  playQueue: (songs: Song[], index: number) => invoke("play_queue", { songs, index }),
+  playIndex: (index: number) => invoke("play_index", { index }),
+  queueAdd: (songs: Song[], next = false) => invoke("queue_add", { songs, next }),
+  queueRemove: (index: number) => invoke("queue_remove", { index }),
+  queueMove: (from: number, to: number) => invoke("queue_move", { from, to }),
+  queueClear: () => invoke("queue_clear"),
+  next: () => invoke("next"),
+  prev: () => invoke("prev"),
+  togglePlay: () => invoke("toggle_play"),
+  seek: (secs: number) => invoke("seek", { secs }),
+  setShuffle: (on: boolean) => invoke("set_shuffle", { on }),
+  setRepeat: (mode: Repeat) => invoke("set_repeat", { mode }),
+  setCrossfade: (secs: number, sync: boolean) => invoke("set_crossfade", { secs, sync }),
+  setVolume: (volume: number) => invoke("set_volume", { volume }),
+  setAuto: (on: boolean) => invoke("set_auto", { on }),
+  setEq: (eq: EqSettings) => invoke("set_eq", { eq }),
+  setDjMode: (on: boolean) => invoke("set_dj_mode", { on }),
+
+  deckLoad: (deck: number, song: Song) => invoke("deck_load", { deck, song }),
+  deckToggle: (deck: number) => invoke("deck_toggle", { deck }),
+  deckCue: (deck: number) => invoke("deck_cue", { deck }),
+  deckSeek: (deck: number, secs: number) => invoke("deck_seek", { deck, secs }),
+  deckSet: (deck: number, param: string, value: number) => invoke("deck_set", { deck, param, value }),
+  deckSync: (deck: number) => invoke<boolean>("deck_sync", { deck }),
+  setCrossfader: (x: number) => invoke("set_crossfader", { x }),
+  getWaveform: (deck: number) => invoke<ArrayBuffer>("get_waveform", { deck }),
+
+  downloadSongs: (songs: Song[]) => invoke("download_songs", { songs }),
+  listDownloads: () => invoke<DownloadEntry[]>("list_downloads"),
+  downloadProgress: () => invoke<DownloadProgress[]>("download_progress"),
+  deleteDownload: (id: string) => invoke("delete_download", { id }),
+  downloadsDir: () => invoke<string>("downloads_dir"),
+};
+
+export const WAVE_BINS_PER_SEC = 100;

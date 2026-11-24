@@ -1,0 +1,77 @@
+//! Persistent app files: session + settings in the config dir, download index in the data dir.
+
+use std::path::PathBuf;
+
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+
+pub fn config_dir() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("deckdrome")
+}
+
+pub fn data_dir() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("deckdrome")
+}
+
+pub fn music_dir() -> PathBuf {
+    dirs::audio_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Music")))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Deckdrome")
+}
+
+pub fn load<T: DeserializeOwned>(path: &PathBuf) -> Option<T> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+pub fn save<T: Serialize>(path: &PathBuf, value: &T) -> anyhow::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;
+    std::fs::rename(tmp, path)?;
+    Ok(())
+}
+
+pub fn session_path() -> PathBuf {
+    config_dir().join("session.json")
+}
+
+pub fn settings_path() -> PathBuf {
+    config_dir().join("settings.json")
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub crossfade: f32,
+    pub sync_mix: bool,
+    pub volume: f32,
+    pub repeat: String,
+    /// DJ mode: run BPM/waveform analysis and show the decks. Off = lean listening mode.
+    pub dj_mode: bool,
+    pub eq: EqSettings,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EqSettings {
+    pub enabled: bool,
+    pub gains: Vec<f32>,
+    pub preamp: f32,
+    pub auto_headroom: bool,
+    pub preset: String,
+}
+
+impl Default for EqSettings {
+    fn default() -> Self {
+        Self { enabled: false, gains: vec![0.0; 10], preamp: 0.0, auto_headroom: true, preset: "Flat".into() }
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default() }
+    }
+}

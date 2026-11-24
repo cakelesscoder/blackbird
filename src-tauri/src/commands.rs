@@ -1,0 +1,310 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde::Serialize;
+use serde_json::Value;
+use tauri::State;
+
+use crate::audio::analysis::WAVE_BINS_PER_SEC;
+use crate::audio::engine::EngineSnapshot;
+use crate::config;
+use crate::downloads::{Entry, Progress};
+use crate::player::{Core, PlayerView, Song};
+use crate::subsonic::{Session, Subsonic};
+
+type S<'a> = State<'a, Arc<Core>>;
+type R<T> = Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+#[derive(Serialize)]
+pub struct SessionInfo {
+    url: String,
+    user: String,
+    name: Option<String>,
+    /// Query string with auth params, for building cover-art URLs in the UI.
+    auth: String,
+}
+
+fn info(api: &Subsonic) -> SessionInfo {
+    let full = api.url("x", &[]);
+    let auth = full.split_once('?').map(|(_, q)| q.to_string()).unwrap_or_default();
+    SessionInfo { url: api.session.url.clone(), user: api.session.user.clone(), name: api.session.name.clone(), auth }
+}
+
+async fn activate(core: &Core, session: Session) -> R<SessionInfo> {
+    let api = Subsonic::new(session.clone());
+    api.ping().await.map_err(|e| format!("{e:#}"))?;
+    config::save(&config::session_path(), &session).map_err(err)?;
+    let i = info(&api);
+    *core.api.write() = Some(api);
+    Ok(i)
+}
+
+#[tauri::command]
+pub fn get_session(core: S<'_>) -> Option<SessionInfo> {
+    core.api.read().as_ref().map(info)
+}
+
+#[tauri::command]
+pub async fn login(core: S<'_>, url: String, user: String, password: String) -> R<SessionInfo> {
+    let api = Subsonic::from_password(&url, &user, &password);
+    activate(&core, api.session).await
+}
+
+#[tauri::command]
+pub async fn import_feishin(core: S<'_>) -> R<SessionInfo> {
+    let session = crate::subsonic::import_feishin().map_err(err)?;
+    activate(&core, session).await
+}
+
+#[tauri::command]
+pub fn logout(core: S<'_>) {
+    *core.api.write() = None;
+    let _ = std::fs::remove_file(config::session_path());
+}
+
+/// Generic Subsonic GET proxy; the UI owns the endpoint-specific logic.
+#[tauri::command]
+pub async fn api(core: S<'_>, endpoint: String, params: Option<HashMap<String, Value>>) -> R<Value> {
+    let api = core.api.read().clone().ok_or("not connected")?;
+    let mut list: Vec<(String, String)> = Vec::new();
+    for (k, v) in params.unwrap_or_default() {
+        match v {
+            Value::Array(items) => {
+                for it in items {
+                    list.push((k.clone(), value_str(&it)));
+                }
+            }
+            Value::Null => {}
+            other => list.push((k, value_str(&other))),
+        }
+    }
+    api.get(&endpoint, &list).await.map_err(|e| format!("{e:#}"))
+}
+
+fn value_str(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+// ---------- player ----------
+
+#[tauri::command]
+pub fn player_state(core: S<'_>) -> PlayerView {
+    core.player.lock().view()
+}
+
+#[tauri::command]
+pub fn engine_state(core: S<'_>) -> EngineSnapshot {
+    core.snapshot()
+}
+
+#[tauri::command]
+pub fn play_queue(core: S<'_>, songs: Vec<Song>, index: usize) {
+    core.play_queue(songs, index)
+}
+
+#[tauri::command]
+pub fn play_index(core: S<'_>, index: usize) {
+    core.play_index(index)
+}
+
+#[tauri::command]
+pub fn queue_add(core: S<'_>, songs: Vec<Song>, next: bool) {
+    core.queue_add(songs, next)
+}
+
+#[tauri::command]
+pub fn queue_remove(core: S<'_>, index: usize) {
+    core.queue_remove(index)
+}
+
+#[tauri::command]
+pub fn queue_move(core: S<'_>, from: usize, to: usize) {
+    core.queue_move(from, to)
+}
+
+#[tauri::command]
+pub fn queue_clear(core: S<'_>) {
+    core.queue_clear()
+}
+
+#[tauri::command]
+pub fn next(core: S<'_>) {
+    core.next()
+}
+
+#[tauri::command]
+pub fn prev(core: S<'_>) {
+    core.prev()
+}
+
+#[tauri::command]
+pub fn toggle_play(core: S<'_>) {
+    core.toggle_play()
+}
+
+#[tauri::command]
+pub fn seek(core: S<'_>, secs: f64) {
+    core.seek(secs)
+}
+
+#[tauri::command]
+pub fn set_shuffle(core: S<'_>, on: bool) {
+    core.set_shuffle(on)
+}
+
+#[tauri::command]
+pub fn set_repeat(core: S<'_>, mode: String) {
+    core.set_repeat(&mode)
+}
+
+#[tauri::command]
+pub fn set_crossfade(core: S<'_>, secs: f32, sync: bool) {
+    core.set_crossfade(secs, sync)
+}
+
+#[tauri::command]
+pub fn set_volume(core: S<'_>, volume: f32) {
+    core.set_volume(volume)
+}
+
+#[tauri::command]
+pub fn set_eq(core: S<'_>, eq: crate::config::EqSettings) {
+    core.set_eq(eq)
+}
+
+#[tauri::command]
+pub fn set_dj_mode(core: S<'_>, on: bool) {
+    core.set_dj_mode(on)
+}
+
+#[tauri::command]
+pub fn set_auto(core: S<'_>, on: bool) {
+    core.set_auto(on)
+}
+
+// ---------- DJ ----------
+
+fn check_deck(deck: usize) -> R<usize> {
+    if deck < 2 { Ok(deck) } else { Err("bad deck".into()) }
+}
+
+#[tauri::command]
+pub fn deck_load(core: S<'_>, deck: usize, song: Song) -> R<()> {
+    core.deck_load(check_deck(deck)?, song);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn deck_toggle(core: S<'_>, deck: usize) -> R<()> {
+    core.engine.lock().toggle(check_deck(deck)?);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn deck_cue(core: S<'_>, deck: usize) -> R<()> {
+    core.engine.lock().cue(check_deck(deck)?);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn deck_seek(core: S<'_>, deck: usize, secs: f64) -> R<()> {
+    core.engine.lock().seek(check_deck(deck)?, secs);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn deck_set(core: S<'_>, deck: usize, param: String, value: f64) -> R<()> {
+    core.engine.lock().set_param(check_deck(deck)?, &param, value);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn deck_sync(core: S<'_>, deck: usize) -> R<bool> {
+    Ok(core.engine.lock().sync(check_deck(deck)?))
+}
+
+#[tauri::command]
+pub fn set_crossfader(core: S<'_>, x: f32) {
+    core.engine.lock().set_crossfader(x)
+}
+
+/// Raw waveform bytes for a deck: 4 bytes/bin ([peak, low, mid, high]) at WAVE_BINS_PER_SEC.
+#[tauri::command]
+pub fn get_waveform(core: S<'_>, deck: usize) -> R<tauri::ipc::Response> {
+    let a = core.engine.lock().decks[check_deck(deck)?].analysis.clone();
+    let bytes = a.map(|a| a.waveform.clone()).unwrap_or_default();
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub fn waveform_rate() -> usize {
+    WAVE_BINS_PER_SEC
+}
+
+// ---------- downloads ----------
+
+#[tauri::command]
+pub fn download_songs(core: S<'_>, app: tauri::AppHandle, songs: Vec<Song>) -> R<()> {
+    let api = core.api.read().clone().ok_or("not connected")?;
+    core.downloads.enqueue(app, api, songs);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_downloads(core: S<'_>) -> Vec<Entry> {
+    core.downloads.list()
+}
+
+#[tauri::command]
+pub fn download_progress(core: S<'_>) -> Vec<Progress> {
+    core.downloads.progress()
+}
+
+#[tauri::command]
+pub fn delete_download(core: S<'_>, id: String) -> R<()> {
+    core.downloads.delete(&id).map_err(err)
+}
+
+#[tauri::command]
+pub fn downloads_dir(core: S<'_>) -> String {
+    core.downloads.root.display().to_string()
+}
+
+// ---------- theming ----------
+
+fn wal_dir() -> std::path::PathBuf {
+    dirs::cache_dir().unwrap_or_default().join("wal")
+}
+
+/// Pywal palette (~/.cache/wal/colors.json) plus its mtime so the UI can follow `wal` re-runs.
+#[tauri::command]
+pub fn read_pywal() -> R<Value> {
+    let path = wal_dir().join("colors.json");
+    let bytes = std::fs::read(&path).map_err(|_| "Pywal colours not found (~/.cache/wal/colors.json). Run `wal -i <image>` first.".to_string())?;
+    let mut v: Value = serde_json::from_slice(&bytes).map_err(err)?;
+    let mtime = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    v["mtime"] = mtime.into();
+    Ok(v)
+}
+
+/// The current Pywal wallpaper, for the optional blurred-wallpaper background.
+/// Only ever reads the file Pywal itself points at.
+#[tauri::command]
+pub fn pywal_wallpaper() -> R<tauri::ipc::Response> {
+    let v = read_pywal()?;
+    let path = v.get("wallpaper").and_then(Value::as_str).ok_or("no wallpaper in Pywal colours")?;
+    let bytes = std::fs::read(path).map_err(|e| format!("couldn't read wallpaper: {e}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
