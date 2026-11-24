@@ -251,7 +251,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 
 /* ---------------- queue / now playing / eq panels ---------------- */
 .panel-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; flex: none; min-height: 36px; padding-right: 76px; }
-.floating .panel-head { padding-top: 0; }
+.floating .panel-head { cursor: grab; }
 .panel-title { font-weight: 700; }
 .queue { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .q-list { flex: 1; min-height: 0; padding: 0 6px 8px; }

@@ -34,7 +34,7 @@ export function Sidebar() {
       {item({ name: "favorites" }, "Favourites", <IHeart size={16} />)}
       {item({ name: "downloads" }, "Downloads", <IDownload size={16} />, active > 0 && <span className="pill">{active}</span>)}
       {dj && item({ name: "dj" }, "DJ Decks", <IDeck size={16} />)}
-      <div className="nav-section">Playlists</div>
+      {playlists.length > 0 && <div className="nav-section">Playlists</div>}
       <div className="nav-playlists">
         {playlists.map((p) => (
           <button

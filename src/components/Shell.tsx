@@ -5,6 +5,8 @@ import { IClose, IFloat, IGrip, IMore } from "./Icons";
 
 const EDGE = 70; // px from the window edge that docks to that side
 const MIN_FLOAT = { w: 220, h: 80 };
+/** Panels that draw their own header (it doubles as the drag handle when floating). */
+const OWN_HEADER: Partial<Record<PanelId, boolean>> = { queue: true, eq: true };
 /** Panels that size to their content when stacked top/bottom. */
 const NATURAL: Partial<Record<PanelId, boolean>> = { player: true };
 const DOCK_DEFAULT_HEIGHT = 260;
@@ -181,10 +183,15 @@ function FloatingPanel({ id, zIndex, children }: { id: PanelId; zIndex: number; 
       data-panel={id}
       data-place="float"
       style={{ left: r.x, top: r.y, width: r.w, height: id === "player" ? undefined : r.h, zIndex }}
-      onPointerDown={() => front(id)}
+      onPointerDown={(e) => {
+        front(id);
+        // A panel's own header is its title bar when floating.
+        const t = e.target as HTMLElement;
+        if (OWN_HEADER[id] && t.closest(".panel-head") && !t.closest("button, input, select, label, .fader")) startDrag(e, id, "float");
+      }}
     >
       <PanelControls id={id} place="float" />
-      <div className="float-title" onPointerDown={(e) => startDrag(e, id, "float")}>{PANEL_TITLES[id]}</div>
+      {!OWN_HEADER[id] && <div className="float-title" onPointerDown={(e) => startDrag(e, id, "float")}>{PANEL_TITLES[id]}</div>}
       <div className="panel-body">{children}</div>
       <div className="resize-corner" onPointerDown={onResize} />
     </section>
