@@ -156,7 +156,7 @@ function ScrollingWave({ deck }: { deck: number }) {
 
 function dropToDeck(e: React.DragEvent, deck: number) {
   e.preventDefault();
-  const raw = e.dataTransfer.getData("application/x-deckdrome-songs");
+  const raw = e.dataTransfer.getData("application/x-deckify-songs");
   if (!raw) return;
   const songs: Song[] = JSON.parse(raw);
   if (songs[0]) cmd.deckLoad(deck, songs[0]);

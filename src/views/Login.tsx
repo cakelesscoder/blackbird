@@ -26,7 +26,7 @@ export function Login() {
   return (
     <div className="login">
       <form className="panel login-card" onSubmit={submit}>
-        <div className="brand big"><span className="brand-dot" /> Deckdrome</div>
+        <div className="brand big"><span className="brand-dot" /> Deckify</div>
         <p className="dim">Connect to your Navidrome server.</p>
         <label>Server<input className="input" placeholder="http://navidrome.local:4533" value={url} onChange={(e) => setUrl(e.target.value)} autoFocus /></label>
         <label>Username<input className="input" value={user} onChange={(e) => setUser(e.target.value)} /></label>

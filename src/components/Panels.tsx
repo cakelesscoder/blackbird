@@ -23,7 +23,7 @@ export function QueuePanel() {
 
   const onDrop = (e: React.DragEvent, at: number) => {
     e.preventDefault();
-    const ext = e.dataTransfer.getData("application/x-deckdrome-songs");
+    const ext = e.dataTransfer.getData("application/x-deckify-songs");
     if (ext) {
       const songs: Song[] = JSON.parse(ext);
       // insert at position: queue_add only supports next/append, so append then move

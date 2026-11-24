@@ -1,4 +1,4 @@
-/* Deckdrome — all colours come from theme.ts via CSS variables. */
+/* Deckify — all colours come from theme.ts via CSS variables. */
 :root {
   --bg: #0a0b0f; --panel: #14161d; --panel-solid: #14161d; --panel-2: #1b1d25; --panel-3: #23262f;
   --border: rgba(255,255,255,.08); --text: #e4e5ee; --text-dim: #9a9cab; --text-faint: #6b6d7a;

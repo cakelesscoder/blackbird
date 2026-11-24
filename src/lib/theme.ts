@@ -79,7 +79,7 @@ export const useTheme = create<ThemeState>()(
       reset: () => set(DEFAULTS),
     }),
     {
-      name: "deckdrome-theme",
+      name: "deckify-theme",
       partialize: (s) => {
         const { wal, walError, wallpaperUrl, set, reset, ...rest } = s;
         void wal, walError, wallpaperUrl, set, reset;

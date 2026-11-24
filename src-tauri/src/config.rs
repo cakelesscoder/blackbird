@@ -5,18 +5,18 @@ use std::path::PathBuf;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 pub fn config_dir() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("deckdrome")
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("deckify")
 }
 
 pub fn data_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("deckdrome")
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("deckify")
 }
 
 pub fn music_dir() -> PathBuf {
     dirs::audio_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Music")))
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("Deckdrome")
+        .join("Deckify")
 }
 
 pub fn load<T: DeserializeOwned>(path: &PathBuf) -> Option<T> {

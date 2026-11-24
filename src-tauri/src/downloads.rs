@@ -1,4 +1,4 @@
-//! Offline downloads: original files saved under ~/Music/Deckdrome/Artist/Album/,
+//! Offline downloads: original files saved under ~/Music/Deckify/Artist/Album/,
 //! indexed by song id so playback prefers the local copy.
 
 use std::collections::{HashMap, VecDeque};

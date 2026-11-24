@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
-use deckdrome_lib::audio::{analysis, decode, net};
+use deckify_lib::audio::{analysis, decode, net};
 use symphonia::core::io::MediaSource;
 
 fn main() -> anyhow::Result<()> {

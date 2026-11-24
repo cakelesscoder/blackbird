@@ -85,7 +85,7 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum = true, sh
 
   const dragStart = (e: React.DragEvent, i: number) => {
     const picked = sel.has(i) ? [...sel].sort((a, b) => a - b).map((k) => songs[k]) : [songs[i]];
-    e.dataTransfer.setData("application/x-deckdrome-songs", JSON.stringify(picked));
+    e.dataTransfer.setData("application/x-deckify-songs", JSON.stringify(picked));
     e.dataTransfer.effectAllowed = "copy";
   };
 

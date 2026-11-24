@@ -25,7 +25,7 @@ export function Sidebar() {
     <nav className="sidebar">
       <div className="brand">
         <span className="brand-dot" />
-        Deckdrome
+        Deckify
       </div>
       {item({ name: "home" }, "Home", <IHome size={16} />)}
       {item({ name: "albums" }, "Albums", <IAlbum size={16} />)}
