@@ -9,6 +9,7 @@ export function Settings() {
   const layout = useLayout();
   const player = useApp((s) => s.player);
   const session = useApp((s) => s.session);
+  const ambientViz = useApp((s) => s.ambientViz);
   const p = palette(t);
 
   const slider = (label: string, value: number, min: number, max: number, step: number, on: (v: number) => void, fmt = (v: number) => String(v)) => (
@@ -86,6 +87,10 @@ export function Settings() {
           <input type="color" value={p.accent2} onChange={(e) => t.set({ accent2: e.target.value })} title="Second accent / deck B" />
           {(t.accent || t.accent2) && <button className="text-btn" onClick={() => t.set({ accent: null, accent2: null })}>Use theme accents</button>}
         </div>
+        <label className="set-row check">
+          <input type="checkbox" checked={ambientViz} onChange={(e) => { localStorage.setItem("deckify-ambient", e.target.checked ? "on" : "off"); useApp.setState({ ambientViz: e.target.checked }); }} />
+          <span>Ambient visualiser behind the player bar</span>
+        </label>
         {slider("Panel gaps", t.gap, 0, 20, 1, (v) => t.set({ gap: v }), (v) => `${v}px`)}
         {slider("Corner radius", t.radius, 0, 24, 1, (v) => t.set({ radius: v }), (v) => `${v}px`)}
         {slider("Text size", t.fontScale, 0.85, 1.25, 0.05, (v) => t.set({ fontScale: v }), (v) => `${Math.round(v * 100)}%`)}

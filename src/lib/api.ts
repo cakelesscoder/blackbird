@@ -127,6 +127,8 @@ export interface EngineSnapshot {
   output_error: string | null;
   cue_split: boolean;
   cue_volume: number;
+  /** 64 log-spaced bands, 0..255 (empty when nothing is playing). */
+  spectrum: number[];
 }
 
 export interface DownloadEntry {

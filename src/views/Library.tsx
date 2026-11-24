@@ -187,6 +187,7 @@ export function ArtistView({ id }: { id: string }) {
   return (
     <div className="page">
       <div className="hero">
+        {data.coverArt && <div className="hero-bg" style={{ backgroundImage: `url(${coverUrl(data.coverArt, 300)})` }} />}
         {data.coverArt ? <img className="hero-art round" src={coverUrl(data.coverArt, 400)} alt="" /> : <div className="hero-art round ph" />}
         <div className="hero-meta">
           <div className="eyebrow">Artist</div>
@@ -242,6 +243,7 @@ export function AlbumView({ id }: { id: string }) {
   return (
     <div className="page">
       <div className="hero">
+        {data.coverArt && <div className="hero-bg" style={{ backgroundImage: `url(${coverUrl(data.coverArt, 300)})` }} />}
         {data.coverArt ? <img className="hero-art" src={coverUrl(data.coverArt, 500)} alt="" /> : <div className="hero-art ph" />}
         <div className="hero-meta">
           <div className="eyebrow">Album</div>
@@ -290,6 +292,7 @@ export function PlaylistView({ id }: { id: string }) {
   return (
     <div className="page">
       <div className="hero">
+        {data.coverArt && <div className="hero-bg" style={{ backgroundImage: `url(${coverUrl(data.coverArt, 300)})` }} />}
         {data.coverArt ? <img className="hero-art" src={coverUrl(data.coverArt, 500)} alt="" /> : <div className="hero-art ph" />}
         <div className="hero-meta">
           <div className="eyebrow">Playlist</div>

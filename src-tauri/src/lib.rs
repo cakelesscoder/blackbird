@@ -3,6 +3,7 @@ mod commands;
 mod config;
 mod downloads;
 mod library;
+mod media;
 mod player;
 mod subsonic;
 
@@ -67,6 +68,12 @@ pub fn run() {
                 *core.api.write() = Some(subsonic::Subsonic::new(session));
             }
             core.spawn_conductor();
+            // OS media keys / now-playing widgets.
+            #[cfg(windows)]
+            let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as usize);
+            #[cfg(not(windows))]
+            let hwnd = None;
+            *core.media.lock() = Some(media::spawn(core.clone(), hwnd));
             #[cfg(debug_assertions)]
             dev_ctl(app.handle().clone());
             app.manage(core);

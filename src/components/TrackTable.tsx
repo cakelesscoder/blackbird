@@ -3,7 +3,7 @@ import { cmd, Song } from "../lib/api";
 import { useApp } from "../lib/store";
 import { beginDrag, consumeDragClick } from "../lib/dnd";
 import { fmtTime } from "../lib/util";
-import { ICheck } from "./Icons";
+import { ICheck, IPlay } from "./Icons";
 
 interface Props {
   songs: Song[];
@@ -138,7 +138,10 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum
               onContextMenu={(e) => context(e, r.i)}
               onPointerDown={(e) => dragStart(e, r.i)}
             >
-              <span className="num">{isPlaying ? <span className="eq-anim"><i /><i /><i /></span> : numbered === "track" ? s.track ?? "" : r.i + 1}</span>
+              <span className="num">
+                {isPlaying ? <span className="eq-anim"><i /><i /><i /></span> : <span className="n">{numbered === "track" ? s.track ?? "" : r.i + 1}</span>}
+                <button className="row-play" title="Play" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); cmd.playQueue(songs, r.i); }}><IPlay size={11} /></button>
+              </span>
               <span className="title">
                 {s.title}
                 {artistInline && <span className="sub">{s.artist}</span>}

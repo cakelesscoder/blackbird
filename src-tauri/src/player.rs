@@ -16,7 +16,7 @@ use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use symphonia::core::io::MediaSource;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::audio::analysis::analyze;
 use crate::audio::decode::decode_progressive;
@@ -225,6 +225,9 @@ pub struct Core {
     pub api: RwLock<Option<Subsonic>>,
     pub downloads: Arc<Downloads>,
     pub local: Arc<Library>,
+    pub media: Mutex<Option<std::sync::mpsc::Sender<crate::media::Msg>>>,
+    /// (song id, playing, last position push) last sent to the OS media controls.
+    media_last: Mutex<(Option<String>, bool, Instant)>,
     bpm_overrides: Mutex<std::collections::HashMap<String, f64>>,
 }
 
@@ -247,6 +250,8 @@ impl Core {
             api: RwLock::new(None),
             downloads: Downloads::new(),
             local: Library::new(),
+            media: Mutex::new(None),
+            media_last: Mutex::new((None, false, Instant::now())),
             bpm_overrides: Mutex::new(config::load(&config::bpm_overrides_path()).unwrap_or_default()),
         })
     }
@@ -467,6 +472,63 @@ impl Core {
         }
         drop(p);
         self.emit_player();
+    }
+
+    pub fn active_pos(&self) -> f64 {
+        let a = self.player.lock().active;
+        self.engine.lock().decks[a].pos_secs()
+    }
+
+    /// Keep the OS media controls (MPRIS/SMTC) and the window title in step.
+    fn media_update(&self) {
+        let (song, active) = {
+            let p = self.player.lock();
+            (p.deck_song[p.active].clone(), p.active)
+        };
+        let (playing, pos, len) = {
+            let e = self.engine.lock();
+            (e.decks.iter().any(|d| d.playing), e.decks[active].pos_secs(), e.decks[active].length_secs())
+        };
+        let id = song.as_ref().map(|s| s.id.clone());
+        let mut last = self.media_last.lock();
+        let changed = last.0 != id;
+        let state_changed = last.1 != playing;
+        let periodic = playing && last.2.elapsed() > Duration::from_secs(3);
+        if !changed && !state_changed && !periodic {
+            return;
+        }
+        *last = (id, playing, Instant::now());
+        drop(last);
+        let tx = self.media.lock().clone();
+        if changed {
+            let title = match &song {
+                Some(s) => format!("{} — {} · Deckify", s.title, s.artist.clone().unwrap_or_default()),
+                None => "Deckify".into(),
+            };
+            if let Some(w) = self.app.get_webview_window("main") {
+                let _ = w.set_title(&title);
+            }
+            if let (Some(tx), Some(s)) = (&tx, &song) {
+                let cover_id = s.extra.get("coverArt").and_then(|v| v.as_str()).map(str::to_string);
+                let cover = cover_id.and_then(|c| {
+                    if c.starts_with("la-") {
+                        ["jpg", "png", "webp"].iter().map(|x| config::data_dir().join("covers").join(format!("{c}.{x}"))).find(|p| p.exists()).map(|p| format!("file://{}", p.display()))
+                    } else {
+                        self.api.read().as_ref().map(|a| a.url("getCoverArt", &[("id".into(), c), ("size".into(), "512".into())]))
+                    }
+                });
+                let _ = tx.send(crate::media::Msg::Meta {
+                    title: s.title.clone(),
+                    artist: s.artist.clone().unwrap_or_default(),
+                    album: s.album.clone().unwrap_or_default(),
+                    cover,
+                    duration: s.duration.or(Some(len)).filter(|d| *d > 0.0),
+                });
+            }
+        }
+        if let Some(tx) = tx {
+            let _ = tx.send(if song.is_some() { crate::media::Msg::State { playing, pos } } else { crate::media::Msg::Stopped });
+        }
     }
 
     pub fn seek(&self, secs: f64) {
@@ -772,6 +834,8 @@ impl Core {
             .spawn(move || {
                 let mut last = Instant::now();
                 let mut last_emit = Instant::now() - Duration::from_secs(1);
+                let mut viz_buf = Box::new([0f32; crate::audio::engine::VIZ_N]);
+                let mut spectrum: Option<(u32, crate::audio::spectrum::Spectrum)> = None;
                 loop {
                     std::thread::sleep(Duration::from_millis(33));
                     let now = Instant::now();
@@ -781,7 +845,20 @@ impl Core {
                     let interval = if busy { 33 } else { 250 };
                     if last_emit.elapsed() >= Duration::from_millis(interval) {
                         last_emit = Instant::now();
-                        let _ = me.app.emit("engine", me.snapshot());
+                        let (mut snap, rate) = {
+                            let e = me.engine.lock();
+                            if busy {
+                                e.viz_samples(&mut viz_buf);
+                            }
+                            (e.snapshot(), e.out_rate)
+                        };
+                        if busy {
+                            if spectrum.as_ref().map_or(true, |(r, _)| *r != rate) {
+                                spectrum = Some((rate, crate::audio::spectrum::Spectrum::new(rate)));
+                            }
+                            snap.spectrum = spectrum.as_mut().unwrap().1.compute(&viz_buf);
+                        }
+                        let _ = me.app.emit("engine", snap);
                     }
                 }
             })
@@ -954,6 +1031,7 @@ impl Core {
             self.start_load(&mut p, deck, song, kind, Some(idx));
         }
         drop(p);
+        self.media_update();
         if changed {
             self.emit_player();
         }

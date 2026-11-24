@@ -3,6 +3,7 @@ import { cmd, Repeat } from "../lib/api";
 import { useLayout } from "../lib/layout";
 import { livePos, useApp, useEngine } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
+import { Visualizer } from "./Visualizer";
 import {
   IMix, IMute, INext, IPause, IPlay, IPrev, IQueue, IRepeat, IShuffle, ISliders, IVolume,
 } from "./Icons";
@@ -18,6 +19,7 @@ export function PlayerBar() {
   const buffering = useEngine((s) => s.snap?.decks[active].buffering ?? false);
   const song = player?.deck_songs[active] ?? (player?.index != null ? player.queue[player.index] : null);
   const [xfOpen, setXfOpen] = useState(false);
+  const ambient = useApp((s) => s.ambientViz);
 
   const cycleRepeat = () => {
     const order: Repeat[] = ["off", "all", "one"];
@@ -27,8 +29,11 @@ export function PlayerBar() {
 
   return (
     <div className="playerbar" data-drop="play">
+      {ambient && <Visualizer style="mirror" className="pb-ambient" bands={64} opacity={0.13} />}
       <div className="pb-now">
-        {song?.coverArt ? <img className="pb-art" src={coverUrl(song.coverArt, 128)} alt="" /> : <div className="pb-art empty" />}
+        <button className="pb-art-btn" title="Full-screen player and visualiser (V)" onClick={() => useApp.setState({ fullscreen: true })}>
+          {song?.coverArt ? <img className="pb-art" src={coverUrl(song.coverArt, 128)} alt="" /> : <div className="pb-art empty" />}
+        </button>
         <div className="pb-meta">
           <div className="pb-title" title={song?.title}>{song?.title ?? "Nothing playing"}</div>
           <div className="pb-artist">
@@ -88,7 +93,7 @@ export function PlayerBar() {
   );
 }
 
-function SeekBar({ deck }: { deck: number }) {
+export function SeekBar({ deck }: { deck: number }) {
   const duration = useEngine((s) => s.snap?.decks[deck].duration ?? 0);
   const decoded = useEngine((s) => s.snap?.decks[deck].decoded ?? 0);
   const [drag, setDrag] = useState<number | null>(null);

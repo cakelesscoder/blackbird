@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { cmd, EqSettings } from "../lib/api";
 import { beginDrag, useDnd } from "../lib/dnd";
 import { Fader } from "./Fader";
+import { Visualizer } from "./Visualizer";
 import { useApp } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
 import { ITrash } from "./Icons";
@@ -152,7 +153,8 @@ export function NowPlayingPanel() {
   const next = p && p.index != null ? p.queue[p.index + 1] : undefined;
   return (
     <div className="nowplaying">
-      {song?.coverArt ? <img className="np-art" src={coverUrl(song.coverArt, 600)} alt="" /> : <div className="np-art empty" />}
+      {song?.coverArt ? <img className="np-art" src={coverUrl(song.coverArt, 600)} alt="" onClick={() => useApp.setState({ fullscreen: true })} title="Full screen (V)" /> : <div className="np-art empty" />}
+      <Visualizer style="bars" className="np-viz" bands={32} />
       <div className="np-title">{song?.title ?? "Nothing playing"}</div>
       <div className="np-sub">{song?.artist}</div>
       <div className="np-sub dim">{song?.album}{song?.year ? ` · ${song.year}` : ""}</div>

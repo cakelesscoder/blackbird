@@ -17,6 +17,8 @@ use super::fx::{Echo, Reverb};
 use super::track::TrackBuffer;
 
 pub const DECKS: usize = 2;
+/// Visualiser window (samples of master output kept for the spectrum).
+pub const VIZ_N: usize = 2048;
 /// Per-sample declick ramp length (~5 ms at 48 kHz).
 const RAMP_FRAMES: f32 = 240.0;
 
@@ -263,6 +265,9 @@ pub struct Engine {
     /// Split cue: left ear = master (mono), right ear = cue/PFL (mono).
     pub cue_split: bool,
     pub cue_volume: f32,
+    /// Recent master output (mono) for the visualiser.
+    viz: Box<[f32; VIZ_N]>,
+    viz_pos: usize,
     smooth_k: f32,
     meter_decay: f32,
     pub output_error: Option<String>,
@@ -288,6 +293,8 @@ impl Engine {
             master_eq: GraphicEq::new(fs),
             cue_split: false,
             cue_volume: 0.8,
+            viz: Box::new([0.0; VIZ_N]),
+            viz_pos: 0,
             smooth_k: 1.0 - (-1.0 / (0.008 * fs)).exp(),
             meter_decay: (-1.0 / (0.25 * fs)).exp(),
             output_error: None,
@@ -790,6 +797,9 @@ impl Engine {
                 }
             }
             let mix = if self.master_eq.active() { self.master_eq.process(mix.0, mix.1) } else { mix };
+            // Visualiser taps the mix before master volume, so it moves even when you're quiet.
+            self.viz[self.viz_pos] = (mix.0 + mix.1) * 0.5;
+            self.viz_pos = (self.viz_pos + 1) % VIZ_N;
             let l = soft_clip(mix.0 * self.master);
             let r = soft_clip(mix.1 * self.master);
             let peak = l.abs().max(r.abs());
@@ -813,6 +823,13 @@ impl Engine {
         }
     }
 
+    /// The last VIZ_N output samples, oldest first.
+    pub fn viz_samples(&self, out: &mut [f32; VIZ_N]) {
+        let (a, b) = self.viz.split_at(self.viz_pos);
+        out[..b.len()].copy_from_slice(b);
+        out[b.len()..].copy_from_slice(a);
+    }
+
     pub fn snapshot(&self) -> EngineSnapshot {
         EngineSnapshot {
             decks: [self.deck_snapshot(0), self.deck_snapshot(1)],
@@ -826,6 +843,7 @@ impl Engine {
             output_error: self.output_error.clone(),
             cue_split: self.cue_split,
             cue_volume: self.cue_volume,
+            spectrum: Vec::new(),
         }
     }
 
@@ -916,6 +934,8 @@ pub struct EngineSnapshot {
     pub output_error: Option<String>,
     pub cue_split: bool,
     pub cue_volume: f32,
+    /// Log-spaced spectrum bands (0..255), filled in by the conductor when playing.
+    pub spectrum: Vec<u8>,
 }
 
 #[cfg(test)]

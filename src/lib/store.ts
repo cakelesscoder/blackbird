@@ -43,6 +43,9 @@ interface AppState {
   localStatus: import("./source").LocalStatus | null;
   /** Bumped when the local index changes, so views refetch. */
   localVersion: number;
+  fullscreen: boolean;
+  shortcuts: boolean;
+  ambientViz: boolean;
 
   go: (r: Route) => void;
   back: () => void;
@@ -67,6 +70,9 @@ export const useApp = create<AppState>((set, get) => ({
   localOnly: localStorage.getItem("deckify-local-only") === "1",
   localStatus: null,
   localVersion: 0,
+  fullscreen: false,
+  shortcuts: false,
+  ambientViz: localStorage.getItem("deckify-ambient") !== "off",
 
   go: (r) => {
     const cur = get().route;

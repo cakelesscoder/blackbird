@@ -534,3 +534,54 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .folders-details summary { cursor: pointer; margin-bottom: 6px; }
 .or { display: flex; align-items: center; gap: 8px; color: var(--text-faint); font-size: .85em; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+/* ---------------- visualisers ---------------- */
+.viz { display: block; width: 100%; height: 100%; pointer-events: none; }
+.playerbar { position: relative; }
+.pb-ambient { position: absolute; inset: 0; z-index: 0; border-radius: inherit; }
+.playerbar > *:not(.pb-ambient) { position: relative; z-index: 1; }
+.pb-art-btn { border-radius: var(--radius-sm); flex: none; transition: transform .15s; }
+.pb-art-btn:hover { transform: scale(1.06); }
+.np-viz { height: 46px; margin: -4px 0 6px; }
+.np-art { cursor: zoom-in; }
+
+.fs { position: fixed; inset: 0; z-index: 150; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; background: var(--bg); animation: fsin .25s ease; }
+@keyframes fsin { from { opacity: 0; transform: scale(1.02); } }
+.fs-bg { position: absolute; inset: -80px; background: center / cover; filter: blur(70px) saturate(1.4); opacity: .8; transform: scale(1.1); }
+.fs-shade { position: absolute; inset: 0; background: radial-gradient(circle at 50% 40%, transparent, color-mix(in srgb, var(--bg) 85%, transparent) 75%), color-mix(in srgb, var(--bg) 35%, transparent); }
+.fs-close { position: absolute; top: 16px; right: 16px; z-index: 3; background: color-mix(in srgb, var(--panel-solid) 60%, transparent); }
+.fs-styles { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); z-index: 3; background: color-mix(in srgb, var(--panel-solid) 60%, transparent); }
+.fs-centre { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(560px, 90vw); }
+.fs-art-wrap { position: relative; width: min(340px, 42vh); aspect-ratio: 1; display: grid; place-items: center; }
+.fs-centre.radial .fs-art-wrap { width: min(300px, 36vh); margin: 70px 0; }
+.fs-radial { position: absolute; width: 190% !important; height: 190% !important; left: -45%; top: -45%; }
+.fs-art { width: 100%; height: 100%; object-fit: cover; border-radius: var(--radius); box-shadow: 0 30px 80px rgba(0,0,0,.55); position: relative; }
+.fs-centre.radial .fs-art { border-radius: 50%; animation: spin 40s linear infinite; }
+.fs-meta { text-align: center; }
+.fs-title { font-size: 1.9em; font-weight: 800; letter-spacing: -.02em; }
+.fs-artist { font-size: 1.1em; margin-top: 4px; }
+.fs-seek { width: 100%; }
+.fs-controls { display: flex; align-items: center; gap: 18px; }
+.play-btn.big { width: 56px; height: 56px; }
+.fs-next { font-size: .9em; }
+.fs-bottom { position: absolute !important; left: 0; right: 0; bottom: 0; height: 32vh !important; z-index: 1; opacity: .85; }
+
+/* ---------------- hero backdrops ---------------- */
+.hero { position: relative; padding: 18px; margin: -8px -8px 0; border-radius: var(--radius); overflow: hidden; isolation: isolate; }
+.hero-bg { position: absolute; inset: -40px; z-index: -1; background: center / cover; filter: blur(48px) saturate(1.3); opacity: .45; }
+.hero::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(to bottom, transparent, var(--panel) 95%); }
+
+/* ---------------- motion + small polish ---------------- */
+.page { animation: pagein .18s ease; }
+@keyframes pagein { from { opacity: 0; transform: translateY(4px); } }
+.tr .num { position: relative; }
+.tr .row-play { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; border-radius: 50%; display: none; place-items: center; background: var(--accent); color: var(--accent-text); }
+.tr:hover .row-play { display: grid; }
+.tr:hover .num .n, .tr:hover .num .eq-anim { visibility: hidden; }
+.card { transition: transform .15s; }
+.card:hover { transform: translateY(-2px); }
+.modal-scrim { position: fixed; inset: 0; z-index: 400; background: rgba(0,0,0,.45); display: grid; place-items: center; animation: pagein .15s ease; }
+.modal { width: min(520px, 90vw); padding: 20px 22px; gap: 12px; background: var(--panel-solid); }
+.kbd-list { display: flex; flex-direction: column; gap: 6px; }
+.kbd-row { display: grid; grid-template-columns: 190px 1fr; gap: 12px; align-items: center; }
+kbd { font: inherit; font-size: .85em; font-weight: 700; background: var(--panel-3); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px; padding: 2px 8px; justify-self: start; }

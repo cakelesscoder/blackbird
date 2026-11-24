@@ -8,6 +8,7 @@ import { Sidebar } from "./components/Sidebar";
 import { EqPanel, NowPlayingPanel, QueuePanel } from "./components/Panels";
 import { ContextMenu, Toasts } from "./components/ContextMenu";
 import { DragGhost } from "./components/DragGhost";
+import { FullscreenPlayer } from "./components/FullscreenPlayer";
 import { IBack, IDeck, IForward, ISearch } from "./components/Icons";
 import { Login } from "./views/Login";
 import { Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search } from "./views/Library";
@@ -29,6 +30,8 @@ export default function App() {
       <ContextMenu />
       <Toasts />
       <DragGhost />
+      <FullscreenPlayer />
+      <Shortcuts />
       <OutputError />
     </>
   );
@@ -101,6 +104,38 @@ function TopBar() {
   );
 }
 
+const SHORTCUTS: [string, string][] = [
+  ["Space", "Play / pause everything"],
+  ["Ctrl + → / ←", "Next / previous track"],
+  ["V", "Full-screen player and visualiser"],
+  ["M", "Mute / unmute"],
+  ["Ctrl + F", "Search"],
+  ["Alt + ← / →", "Back / forward"],
+  ["?", "This list"],
+  ["Double-click a track", "Play it (and queue the rest of the list)"],
+  ["Drag a track", "Onto a deck, the queue or the player"],
+  ["Right-click a hot cue", "Clear it (DJ)"],
+  ["Double-click a knob/fader", "Reset it"],
+  ["Shift + drag a knob", "Fine adjustment"],
+];
+
+function Shortcuts() {
+  const open = useApp((s) => s.shortcuts);
+  if (!open) return null;
+  return (
+    <div className="modal-scrim" onClick={() => useApp.setState({ shortcuts: false })}>
+      <div className="modal panel" onClick={(e) => e.stopPropagation()}>
+        <h2>Keyboard & mouse</h2>
+        <div className="kbd-list">
+          {SHORTCUTS.map(([k, d]) => (
+            <div key={k} className="kbd-row"><kbd>{k}</kbd><span>{d}</span></div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Listening vs DJ mode. Lives in the top bar so it never crowds the transport. */
 function ModeSwitch() {
   const dj = useApp((s) => s.player?.dj_mode ?? false);
@@ -130,6 +165,13 @@ function useKeys() {
       else if (e.altKey && e.key === "ArrowRight") useApp.getState().forward();
       else if (e.ctrlKey && e.key === "ArrowRight") cmd.next();
       else if (e.ctrlKey && e.key === "ArrowLeft") cmd.prev();
+      else if (e.key === "v" || e.key === "V") useApp.setState({ fullscreen: !useApp.getState().fullscreen });
+      else if (e.key === "?") useApp.setState({ shortcuts: !useApp.getState().shortcuts });
+      else if (e.key === "m" || e.key === "M") {
+        const v = useApp.getState().player?.volume ?? 0.8;
+        cmd.setVolume(v > 0 ? 0 : 0.8);
+      }
+      else if (e.key === "Escape" && useApp.getState().shortcuts) useApp.setState({ shortcuts: false });
     };
     window.addEventListener("keydown", f);
     return () => window.removeEventListener("keydown", f);
