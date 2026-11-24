@@ -603,3 +603,9 @@ kbd { font: inherit; font-size: .85em; font-weight: 700; background: var(--panel
 .jog-label.blank { background: var(--panel-3); }
 .jog-mark { position: absolute; left: calc(50% - 1.5px); top: 3%; width: 3px; height: 22%; border-radius: 2px; background: var(--accent); }
 .jog.deck-1 .jog-mark { background: var(--accent2); }
+
+/* tempo control */
+.tempo-nudge { width: 22px; height: 14px; font-size: 8px; line-height: 1; border-radius: 4px; background: var(--panel-3); color: var(--text-dim); }
+.tempo-nudge:hover { color: var(--text); }
+.fader-marker { position: absolute; left: 3px; right: 3px; height: 2px; background: var(--text-faint); transform: translateY(50%); pointer-events: none; }
+.fader.h .fader-marker { top: 3px; bottom: 3px; left: auto; right: auto; width: 2px; height: auto; transform: translateX(-50%); }

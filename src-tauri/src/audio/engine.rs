@@ -620,8 +620,23 @@ impl Engine {
                 d.filt.set(f);
             }
             "tempo" => {
-                self.set_tempo(deck, v);
+                // Manual moves slew (30 %/s) so the speed glides instead of stepping.
+                let target = v.clamp(0.5, 1.5);
+                let per_frame = 0.30 / self.out_rate as f64;
+                let d = &mut self.decks[deck];
+                d.tempo_glide = Some((target, per_frame));
+                d.synced = false;
+            }
+            "tempo_reset" => {
+                // Ease back to the track's own speed.
+                let d = &self.decks[deck];
+                let secs = ((d.tempo - 1.0).abs() / 0.05 * 1.5).clamp(0.3, 3.0);
+                self.glide_tempo(deck, 1.0, secs);
                 self.decks[deck].synced = false;
+            }
+            "tempo_target" => {
+                // Report back the target the deck is gliding toward (no-op setter).
+                let _ = v;
             }
             "nudge" => d.nudge = v.clamp(-0.2, 0.2),
             "echo" => d.echo.wet = v.clamp(0.0, 1.0) as f32,
@@ -942,6 +957,7 @@ impl Engine {
             buffering: d.buffering && d.playing,
             ended: d.ended,
             tempo: d.tempo,
+            tempo_target: d.tempo_glide.map_or(d.tempo, |g| g.0),
             rate: d.rate(),
             gain: d.gain,
             volume: d.volume,
@@ -985,6 +1001,8 @@ pub struct DeckSnapshot {
     pub buffering: bool,
     pub ended: bool,
     pub tempo: f64,
+    /// Where the tempo is heading (equals `tempo` when not gliding).
+    pub tempo_target: f64,
     pub rate: f64,
     pub gain: f32,
     pub volume: f32,
@@ -1173,6 +1191,22 @@ mod tests {
         run(&mut e, 0.2);
         let p2 = e.decks[0].pos_secs();
         assert!(e.decks[0].playing && p2 > p + 0.1, "should spin back up: {p} -> {p2}");
+    }
+
+    #[test]
+    fn manual_tempo_moves_glide_smoothly() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(10.0, 48000), 1);
+        e.play(0);
+        e.set_param(0, "tempo", 1.06);
+        run(&mut e, 0.05);
+        let mid = e.decks[0].tempo;
+        assert!(mid > 1.0 && mid < 1.06, "should be gliding, at {mid}");
+        run(&mut e, 0.3);
+        assert!((e.decks[0].tempo - 1.06).abs() < 1e-9);
+        e.set_param(0, "tempo_reset", 0.0);
+        run(&mut e, 3.5);
+        assert!((e.decks[0].tempo - 1.0).abs() < 1e-9);
     }
 
     #[test]

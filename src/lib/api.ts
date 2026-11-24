@@ -100,6 +100,7 @@ export interface DeckSnapshot {
   buffering: boolean;
   ended: boolean;
   tempo: number;
+  tempo_target: number;
   rate: number;
   gain: number;
   volume: number;

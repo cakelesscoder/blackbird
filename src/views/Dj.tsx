@@ -260,17 +260,61 @@ function Overview({ deck }: { deck: number }) {
 
 const RANGES = [0.08, 0.16, 0.5];
 
+/** Tempo fader: relative drag, auto-widening range, fine nudges, eased reset. */
+function TempoControl({ deck }: { deck: number }) {
+  const tempo = useEngine((s) => s.snap?.decks[deck].tempo ?? 1);
+  const target = useEngine((s) => s.snap?.decks[deck].tempo_target ?? 1);
+  const [range, setRange] = useState(0.08);
+  // Never let the tempo sit outside the fader: widen the range to fit.
+  const needed = Math.max(Math.abs(tempo - 1), Math.abs(target - 1));
+  const shown = needed > range ? RANGES.find((r) => r >= needed - 1e-9) ?? 0.5 : range;
+  useEffect(() => { if (shown !== range) setRange(shown); }, [shown, range]);
+  // While dragging, track our own value so the thumb follows the hand, not the glide.
+  const [local, setLocal] = useState<number | null>(null);
+  const clear = useRef<number>(0);
+  const set = (t: number) => {
+    setLocal(t);
+    window.clearTimeout(clear.current);
+    clear.current = window.setTimeout(() => setLocal(null), 400);
+    cmd.deckSet(deck, "tempo", t);
+  };
+  const value = (local ?? target) - 1;
+  const pct = (tempo - 1) * 100;
+  const step = (d: number) => set(Math.max(0.5, Math.min(1.5, (local ?? target) + d)));
+  return (
+    <div className="tempo">
+      <span className="tempo-val" title={target !== tempo ? `gliding to ${((target - 1) * 100).toFixed(2)}%` : undefined}>{pct >= 0 ? "+" : ""}{pct.toFixed(2)}%</span>
+      <button className="tempo-nudge" onClick={() => step(0.0005)} title="+0.05%">▲</button>
+      <Fader
+        vertical
+        center
+        length={78}
+        min={-range}
+        max={range}
+        value={Math.max(-range, Math.min(range, value))}
+        marker={Math.max(-range, Math.min(range, tempo - 1))}
+        onChange={(v) => set(1 + v)}
+        onReset={() => { setLocal(null); cmd.deckSet(deck, "tempo_reset", 0); }}
+        color={deckColor(deck)}
+        wheelStep={0.0005}
+        title="Tempo: drag (Shift = fine), scroll for 0.05% steps, double-click to ease back to 0%"
+      />
+      <button className="tempo-nudge" onClick={() => step(-0.0005)} title="−0.05%">▼</button>
+      <button className="range-btn" onClick={() => setRange(RANGES[(RANGES.indexOf(range) + 1) % RANGES.length])}
+        title="Fader range (widens automatically if the tempo goes past it)">±{Math.round(range * 100)}</button>
+    </div>
+  );
+}
+
 function DeckPanel({ deck }: { deck: number }) {
   const song = useApp((s) => s.player?.deck_songs[deck] ?? null);
   const d = useEngine((s) => s.snap?.decks[deck]);
-  const [range, setRange] = useState(0.08);
   const [pos, setPos] = useState(0);
   useEffect(() => {
     const t = setInterval(() => setPos(livePos(deck)), 100);
     return () => clearInterval(t);
   }, [deck]);
   if (!d) return null;
-  const tempoPct = (d.tempo - 1) * 100;
   const nudge = (v: number) => cmd.deckSet(deck, "nudge", v);
 
   return (
@@ -308,23 +352,7 @@ function DeckPanel({ deck }: { deck: number }) {
           </div>
         </div>
         <JogWheel deck={deck} cover={song?.coverArt} />
-        <div className="tempo">
-          <span className="tempo-val">{tempoPct >= 0 ? "+" : ""}{tempoPct.toFixed(2)}%</span>
-          <Fader
-            vertical
-            center
-            length={96}
-            min={-range}
-            max={range}
-            value={Math.max(-range, Math.min(range, d.tempo - 1))}
-            onChange={(v) => cmd.deckSet(deck, "tempo", 1 + v)}
-            onReset={() => cmd.deckSet(deck, "tempo", 1)}
-            color={deckColor(deck)}
-            wheelStep={0.0005}
-            title="Tempo: drag, or scroll for fine steps. Double-click to reset."
-          />
-          <button className="range-btn" onClick={() => setRange(RANGES[(RANGES.indexOf(range) + 1) % RANGES.length])}>±{Math.round(range * 100)}</button>
-        </div>
+        <TempoControl deck={deck} />
       </div>
     </div>
   );
