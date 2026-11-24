@@ -4,6 +4,7 @@ pub mod dsp;
 pub mod engine;
 pub mod fx;
 pub mod key;
+pub mod loudness;
 pub mod net;
 pub mod spectrum;
 pub mod tempo;

@@ -43,6 +43,11 @@ pub fn hotcues_path() -> PathBuf {
     config_dir().join("hotcues.json")
 }
 
+/// Measured loudness per song id (so each track is analysed once).
+pub fn loudness_path() -> PathBuf {
+    data_dir().join("loudness.json")
+}
+
 /// Per-song BPM corrections: { song id: bpm }.
 pub fn bpm_overrides_path() -> PathBuf {
     config_dir().join("bpm.json")
@@ -68,6 +73,8 @@ pub struct Settings {
     pub pause_others: bool,
     /// Keep the session from idling (screen blank/lock) while music plays.
     pub inhibit_idle: bool,
+    /// Loudness normalisation: "off" | "track" | "album".
+    pub normalize: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -88,6 +95,6 @@ impl Default for EqSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true }
+        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into() }
     }
 }

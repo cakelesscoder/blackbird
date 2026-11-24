@@ -61,6 +61,9 @@ pub struct Deck {
     pub echo_beats: f64,
     /// Pre-fader listen: send this deck to the headphone (cue) side.
     pub pfl: bool,
+    /// Loudness normalisation gain (target) and its slowly smoothed value.
+    pub norm: f32,
+    norm_s: f32,
     /// Hand on the platter: playhead follows `target` (vinyl-style scratching).
     pub scratch: Option<Scratch>,
     /// After releasing a scratch: blend from the hand's speed back to tempo.
@@ -115,6 +118,8 @@ impl Deck {
             pfl: false,
             scratch: None,
             spin_up: None,
+            norm: 1.0,
+            norm_s: 1.0,
         }
     }
 
@@ -364,6 +369,8 @@ impl Engine {
         d.synced = false;
         d.loop_ = None;
         d.loop_in = None;
+        d.norm = 1.0;
+        d.norm_s = 1.0;
         d.eq_dsp.reset();
         old
     }
@@ -378,6 +385,19 @@ impl Engine {
             o.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         old
+    }
+
+    /// Set a deck's normalisation gain. `immediate` jumps (before playback);
+    /// otherwise it eases in so a late measurement never causes a volume jump.
+    pub fn set_norm(&mut self, deck: usize, load_id: u64, gain: f32, immediate: bool) {
+        let d = &mut self.decks[deck];
+        if d.load_id != load_id {
+            return;
+        }
+        d.norm = gain;
+        if immediate {
+            d.norm_s = gain;
+        }
     }
 
     pub fn set_analysis(&mut self, deck: usize, load_id: u64, a: Arc<Analysis>) -> Option<Arc<Analysis>> {
@@ -784,6 +804,7 @@ impl Engine {
         let out_rate = self.out_rate as f64;
         let k = self.smooth_k;
         let out_rate_u = self.out_rate;
+        let norm_k = 1.0 - (-1.0 / (2.0 * self.out_rate as f32)).exp();
         for d in &mut self.decks {
             if d.echo.active() {
                 let secs = d.live_bpm().map_or(0.375, |b| d.echo_beats * 60.0 / b);
@@ -880,8 +901,9 @@ impl Engine {
                 let r = d.filt.process(1, r);
                 let (l, r) = if d.echo.active() { d.echo.process(l, r) } else { (l, r) };
                 let (l, r) = if d.reverb.active() { d.reverb.process(l, r) } else { (l, r) };
-                let l = l * d.env;
-                let r = r * d.env;
+                d.norm_s += (d.norm - d.norm_s) * norm_k;
+                let l = l * d.env * d.norm_s;
+                let r = r * d.env * d.norm_s;
                 // pre-fader (post-trim) meter, which is what a DJ wants to see
                 let peak = l.abs().max(r.abs()) * d.gain;
                 d.level = if peak > d.level { peak } else { d.level * self.meter_decay };
@@ -978,6 +1000,7 @@ impl Engine {
             echo_beats: d.echo_beats,
             pfl: d.pfl,
             scratching: d.scratch.is_some(),
+            norm_db: 20.0 * d.norm.max(1e-6).log10(),
         }
     }
 }
@@ -1023,6 +1046,7 @@ pub struct DeckSnapshot {
     pub echo_beats: f64,
     pub pfl: bool,
     pub scratching: bool,
+    pub norm_db: f32,
 }
 
 #[derive(Serialize, Clone)]

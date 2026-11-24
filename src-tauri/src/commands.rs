@@ -184,6 +184,11 @@ pub fn set_media_behaviour(core: S<'_>, other_media: String, pause_others: bool,
 }
 
 #[tauri::command]
+pub fn set_normalize(core: S<'_>, mode: String) {
+    core.set_normalize(&mode)
+}
+
+#[tauri::command]
 pub fn set_auto(core: S<'_>, on: bool) {
     core.set_auto(on)
 }

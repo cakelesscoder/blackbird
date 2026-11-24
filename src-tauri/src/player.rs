@@ -117,6 +117,7 @@ pub struct PlayerView {
     pub volume: f32,
     pub dj_mode: bool,
     pub other_media: String,
+    pub normalize: String,
     pub pause_others: bool,
     pub inhibit_idle: bool,
     pub eq: crate::config::EqSettings,
@@ -172,6 +173,7 @@ impl Player {
             volume: self.settings.volume,
             dj_mode: self.settings.dj_mode,
             other_media: self.settings.other_media.clone(),
+            normalize: self.settings.normalize.clone(),
             pause_others: self.settings.pause_others,
             inhibit_idle: self.settings.inhibit_idle,
             eq: self.settings.eq.clone(),
@@ -238,6 +240,7 @@ pub struct Core {
     /// (song id, playing, last position push) last sent to the OS media controls.
     media_last: Mutex<(Option<String>, bool, Instant, f64)>,
     bpm_overrides: Mutex<std::collections::HashMap<String, f64>>,
+    loudness: Mutex<std::collections::HashMap<String, crate::audio::loudness::Loudness>>,
 }
 
 const TAKEOVER_BUFFER_SECS: f64 = 1.0;
@@ -265,6 +268,7 @@ impl Core {
             ducked: std::sync::atomic::AtomicBool::new(false),
             media_last: Mutex::new((None, false, Instant::now(), 0.0)),
             bpm_overrides: Mutex::new(config::load(&config::bpm_overrides_path()).unwrap_or_default()),
+            loudness: Mutex::new(config::load(&config::loudness_path()).unwrap_or_default()),
         })
     }
 
@@ -341,12 +345,32 @@ impl Core {
                     buf.cancelled.store(true, Ordering::Relaxed);
                     return;
                 }
+                let known = me.norm_gain(&song_for_ready);
                 p.deck_song[deck] = Some(song_for_ready);
-                let old = me.engine.lock().load(deck, buf, load_id);
+                let mut e = me.engine.lock();
+                let old = e.load(deck, buf, load_id);
+                if let Some(g) = known {
+                    e.set_norm(deck, load_id, g, true);
+                }
+                drop(e);
                 drop(p);
                 drop(old); // free the previous track's memory outside the locks
                 me.emit_player();
             })?;
+            // Measure loudness once per song if there were no tags / cached value.
+            if !cancel.load(Ordering::Relaxed) && self.player.lock().settings.normalize != "off" && self.norm_gain(&song).is_none() {
+                if let Some(l) = crate::audio::loudness::measure(&buf) {
+                    {
+                        let mut cache = self.loudness.lock();
+                        cache.insert(song.id.clone(), l);
+                        let _ = config::save(&config::loudness_path(), &*cache);
+                    }
+                    let g = crate::audio::loudness::gain_for(l.lufs, l.peak);
+                    let mut e = self.engine.lock();
+                    let immediate = !e.decks[deck].playing || e.decks[deck].pos_secs() < 0.3;
+                    e.set_norm(deck, load_id, g, immediate);
+                }
+            }
             drop(buf);
             Ok(())
         })();
@@ -483,6 +507,37 @@ impl Core {
             self.start_index_locked(&mut p, i);
         }
         drop(p);
+        self.emit_player();
+    }
+
+    /// Normalisation gain for a song from tags or the loudness cache (None = unknown yet).
+    fn norm_gain(&self, song: &Song) -> Option<f32> {
+        use crate::audio::loudness::{gain_for, lufs_from_replaygain};
+        let mode = self.player.lock().settings.normalize.clone();
+        if mode == "off" {
+            return Some(1.0);
+        }
+        let rg = song.extra.get("replayGain");
+        let num = |k: &str| rg.and_then(|r| r.get(k)).and_then(|v| v.as_f64());
+        let (gain_key, peak_key) = if mode == "album" { ("albumGain", "albumPeak") } else { ("trackGain", "trackPeak") };
+        if let Some(g) = num(gain_key).or_else(|| num("trackGain")) {
+            let peak = num(peak_key).or_else(|| num("trackPeak")).unwrap_or(0.0) as f32;
+            return Some(gain_for(lufs_from_replaygain(g), peak));
+        }
+        self.loudness.lock().get(&song.id).map(|l| gain_for(l.lufs, l.peak))
+    }
+
+    /// Re-apply normalisation to whatever is loaded (after a settings change).
+    pub fn set_normalize(&self, mode: &str) {
+        self.player.lock().settings.normalize = mode.to_string();
+        self.save_settings();
+        let songs = self.player.lock().deck_song.clone();
+        for (d, s) in songs.iter().enumerate() {
+            let g = s.as_ref().and_then(|s| self.norm_gain(s)).unwrap_or(1.0);
+            let mut e = self.engine.lock();
+            let lid = e.decks[d].load_id;
+            e.set_norm(d, lid, g, false);
+        }
         self.emit_player();
     }
 

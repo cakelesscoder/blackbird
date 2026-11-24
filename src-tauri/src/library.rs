@@ -44,6 +44,14 @@ pub struct LocalTrack {
     /// Added to the index (unix secs), for "recently added".
     #[serde(default)]
     pub added: u64,
+    #[serde(default)]
+    pub rg_track: Option<f64>,
+    #[serde(default)]
+    pub rg_track_peak: Option<f64>,
+    #[serde(default)]
+    pub rg_album: Option<f64>,
+    #[serde(default)]
+    pub rg_album_peak: Option<f64>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -180,6 +188,7 @@ impl Library {
             "album": t.album, "albumId": t.album_id, "albumArtist": t.album_artist,
             "coverArt": t.album_id, "duration": t.duration, "track": t.track, "discNumber": t.disc,
             "year": t.year, "genre": t.genre, "suffix": t.suffix, "local": true,
+            "replayGain": { "trackGain": t.rg_track, "trackPeak": t.rg_track_peak, "albumGain": t.rg_album, "albumPeak": t.rg_album_peak },
         })
     }
 
@@ -446,7 +455,16 @@ fn read_tags(path: &Path, size: u64, mtime: u64) -> Option<LocalTrack> {
         suffix: path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default(),
         album_id,
         added: 0,
+        rg_track: get.get(&StandardTagKey::ReplayGainTrackGain).and_then(|s| parse_db(s)),
+        rg_track_peak: get.get(&StandardTagKey::ReplayGainTrackPeak).and_then(|s| parse_db(s)),
+        rg_album: get.get(&StandardTagKey::ReplayGainAlbumGain).and_then(|s| parse_db(s)),
+        rg_album_peak: get.get(&StandardTagKey::ReplayGainAlbumPeak).and_then(|s| parse_db(s)),
     })
+}
+
+/// "-6.54 dB" / "0.98765" -> number.
+fn parse_db(s: &str) -> Option<f64> {
+    s.trim().trim_end_matches(|c: char| c.is_alphabetic() || c.is_whitespace()).trim().parse().ok()
 }
 
 fn embedded_art(path: &Path) -> Option<(Vec<u8>, String)> {
