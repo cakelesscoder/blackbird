@@ -125,6 +125,7 @@ pub fn run() {
             commands::set_auto,
             commands::set_media_behaviour,
             commands::set_normalize,
+            commands::set_restore_tempo,
             commands::set_eq,
             commands::set_dj_mode,
             commands::deck_load,

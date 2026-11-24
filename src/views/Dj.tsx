@@ -620,6 +620,15 @@ function RecordButton() {
   );
 }
 
+function RestoreTempoToggle() {
+  const on = useApp((s) => s.player?.restore_tempo ?? true);
+  return (
+    <label className="check small restore-tempo" title="After the mix, slowly bring the new track back to its own BPM (Auto DJ and Mix)">
+      <input type="checkbox" checked={on} onChange={(e) => cmd.setRestoreTempo(e.target.checked)} /> ↩ BPM
+    </label>
+  );
+}
+
 /** One-button transition: tempo-match, start on the beat, mix across in N bars. */
 function MixButton() {
   const s = useEngine((st) => st.snap);
@@ -654,6 +663,7 @@ function MixButton() {
       <select value={style} onChange={(e) => setStyle(e.target.value as MixStyleUi)} title={MIX_STYLES.find((m) => m[0] === style)?.[2]}>
         {MIX_STYLES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
       </select>
+      <RestoreTempoToggle />
     </div>
   );
 }

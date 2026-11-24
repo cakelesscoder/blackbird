@@ -184,6 +184,11 @@ pub fn set_media_behaviour(core: S<'_>, other_media: String, pause_others: bool,
 }
 
 #[tauri::command]
+pub fn set_restore_tempo(core: S<'_>, on: bool) {
+    core.set_restore_tempo(on)
+}
+
+#[tauri::command]
 pub fn set_normalize(core: S<'_>, mode: String) {
     core.set_normalize(&mode)
 }

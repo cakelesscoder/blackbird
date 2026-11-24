@@ -748,3 +748,5 @@ body.dnd-active .padgrid [data-drop^="pad-"] { outline: 2px dashed color-mix(in 
   .mixer { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 14px; }
   .mixer .beatmatch, .mixer .xfader, .mixer .mixbtn { flex: 1 1 100%; }
 }
+
+.restore-tempo { font-size: .78em; color: var(--text-dim); gap: 4px; }

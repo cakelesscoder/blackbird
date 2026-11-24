@@ -180,6 +180,10 @@ function CrossfadePop({ onClose }: { onClose: () => void }) {
         <input type="checkbox" checked={p.sync_mix} onChange={(e) => cmd.setCrossfade(secs, e.target.checked)} />
         <span>Beat-match crossfades (auto-DJ)</span>
       </label>
+      <label className="row check" title="After a beat-matched mix, slowly bring the new track back to its own BPM">
+        <input type="checkbox" checked={p.restore_tempo} onChange={(e) => cmd.setRestoreTempo(e.target.checked)} />
+        <span>Return to original tempo after mixing</span>
+      </label>
       <p className="hint">
         {secs === 0
           ? "Tracks play back to back with no gap, exactly as the album intends."

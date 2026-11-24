@@ -80,6 +80,8 @@ pub struct Settings {
     pub inhibit_idle: bool,
     /// Loudness normalisation: "off" | "track" | "album".
     pub normalize: String,
+    /// Ease a mixed-in track back to its own BPM after the transition.
+    pub restore_tempo: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,6 +102,6 @@ impl Default for EqSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into() }
+        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true }
     }
 }

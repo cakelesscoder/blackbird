@@ -118,6 +118,7 @@ pub struct PlayerView {
     pub dj_mode: bool,
     pub other_media: String,
     pub normalize: String,
+    pub restore_tempo: bool,
     pub pause_others: bool,
     pub inhibit_idle: bool,
     pub eq: crate::config::EqSettings,
@@ -174,6 +175,7 @@ impl Player {
             dj_mode: self.settings.dj_mode,
             other_media: self.settings.other_media.clone(),
             normalize: self.settings.normalize.clone(),
+            restore_tempo: self.settings.restore_tempo,
             pause_others: self.settings.pause_others,
             inhibit_idle: self.settings.inhibit_idle,
             eq: self.settings.eq.clone(),
@@ -255,6 +257,7 @@ impl Core {
         {
             let mut e = engine.lock();
             e.master = settings.volume;
+            e.restore_tempo = settings.restore_tempo;
             let q = &settings.eq;
             e.master_eq.set(q.enabled, &q.gains, q.preamp, q.auto_headroom);
         }
@@ -536,6 +539,13 @@ impl Core {
     }
 
     /// Re-apply normalisation to whatever is loaded (after a settings change).
+    pub fn set_restore_tempo(&self, on: bool) {
+        self.player.lock().settings.restore_tempo = on;
+        self.engine.lock().restore_tempo = on;
+        self.save_settings();
+        self.emit_player();
+    }
+
     pub fn set_normalize(&self, mode: &str) {
         self.player.lock().settings.normalize = mode.to_string();
         self.save_settings();
@@ -1173,10 +1183,7 @@ impl Core {
                         p.active = adv.deck;
                         p.index = p.resolve_index(&adv).or(Some(adv.index));
                         p.preload = None;
-                        if (e.decks[adv.deck].tempo - 1.0).abs() > 1e-6 {
-                            // Ease a beat-matched track back to its natural tempo.
-                            e.glide_tempo(adv.deck, 1.0, 24.0);
-                        }
+                        // (The engine eases the tempo back itself when restore_tempo is on.)
                         changed = true;
                     }
                 }

@@ -373,6 +373,8 @@ pub struct Engine {
     pub out_rate: u32,
     pub master_level: f32,
     pub master_eq: GraphicEq,
+    /// After a mix completes, ease the incoming track back to its own tempo.
+    pub restore_tempo: bool,
     /// Split cue: left ear = master (mono), right ear = cue/PFL (mono).
     pub cue_split: bool,
     pub cue_volume: f32,
@@ -408,6 +410,7 @@ impl Engine {
             out_rate,
             master_level: 0.0,
             master_eq: GraphicEq::new(fs),
+            restore_tempo: true,
             cue_split: false,
             cue_volume: 0.8,
             pads: vec![Pad::default(); PADS],
@@ -1035,6 +1038,12 @@ impl Engine {
                     }
                     if t >= 1.0 {
                         self.decks[from].stop();
+                        // A real mix (not a few-ms track switch): optionally return to the track's own BPM.
+                        if self.restore_tempo && *frames > 4800.0 && (self.decks[to].tempo - 1.0).abs() > 1e-6 {
+                            let secs = ((self.decks[to].tempo - 1.0).abs() * 100.0 * 3.0).clamp(6.0, 24.0);
+                            self.decks[to].synced = false;
+                            self.glide_tempo(to, 1.0, secs);
+                        }
                         if style != MixStyle::Fade {
                             // Leave both channels neutral for the next mix.
                             let fd = &mut self.decks[from];
@@ -1254,6 +1263,7 @@ impl Engine {
             output_error: self.output_error.clone(),
             cue_split: self.cue_split,
             cue_volume: self.cue_volume,
+            restore_tempo: self.restore_tempo,
             spectrum: Vec::new(),
             recording: self.recorder.as_ref().map(|_| self.rec_frames as f64 / self.out_rate as f64),
             pads: self
@@ -1374,6 +1384,7 @@ pub struct EngineSnapshot {
     pub output_error: Option<String>,
     pub cue_split: bool,
     pub cue_volume: f32,
+    pub restore_tempo: bool,
     /// Log-spaced spectrum bands (0..255), filled in by the conductor when playing.
     pub spectrum: Vec<u8>,
     /// Seconds recorded so far, while recording.
@@ -1591,6 +1602,17 @@ mod tests {
         run(&mut e, 1.0);
         assert!(e.transition.is_none() && !e.decks[0].playing && (e.crossfader - 1.0).abs() < 1e-6);
         assert_eq!(e.decks[0].eq[0], 1.0, "outgoing EQ reset for next time");
+        // Incoming deck (pitched 125 -> 120, i.e. 4 %) eases back to its own 125 BPM over ~12 s.
+        run(&mut e, 13.0);
+        assert!((e.decks[1].tempo - 1.0).abs() < 1e-9, "tempo restored: {}", e.decks[1].tempo);
+        // ...unless that's switched off.
+        e.restore_tempo = false;
+        e.decks[1].tempo = 0.96;
+        e.load(0, tone_track(30.0, 48000), 3);
+        e.set_analysis(0, 3, an(125.0));
+        e.mix_to(0, 1.0, MixStyle::Fade).unwrap();
+        run(&mut e, 10.0);
+        assert!((e.decks[0].tempo - 1.0).abs() > 0.01, "stays matched when restore is off");
     }
 
     #[test]
