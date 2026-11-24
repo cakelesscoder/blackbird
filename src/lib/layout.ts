@@ -34,6 +34,9 @@ interface LayoutState {
   regions: Record<Dock, number>;
   z: PanelId[];
   locked: boolean;
+  /** Sidebar style: icon rail when narrow ("auto"), always icons, or always full. */
+  navMode: "auto" | "rail" | "full";
+  setNavMode: (m: "auto" | "rail" | "full") => void;
   move: (id: PanelId, place: Place, order?: number, rect?: Rect) => void;
   setFloat: (id: PanelId, rect: Rect) => void;
   setOpen: (id: PanelId, open: boolean) => void;
@@ -64,6 +67,8 @@ export const useLayout = create<LayoutState>()(
       regions: { ...DEFAULT_REGIONS },
       z: [],
       locked: false,
+      navMode: "auto",
+      setNavMode: (navMode) => set({ navMode }),
       move: (id, place, order, rect) => {
         const panels = { ...get().panels };
         const p = { ...panels[id], place, open: true };

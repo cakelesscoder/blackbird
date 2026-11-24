@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Playlist, sub } from "../lib/api";
 import { Route, useApp } from "../lib/store";
+import { useLayout } from "../lib/layout";
 import { IAlbum, IArtist, IDeck, IDownload, IFolder, IHeart, IHome, IList, ISettings } from "./Icons";
 
 export function Sidebar() {
@@ -14,8 +15,10 @@ export function Sidebar() {
     if (server) sub("getPlaylists").then((r) => setPlaylists(r.playlists?.playlist ?? [])).catch(() => {});
   }, [server]);
 
+  const navMode = useLayout((s) => s.navMode);
+  const setNavMode = useLayout((s) => s.setNavMode);
   const item = (r: Route, label: string, icon: React.ReactNode, extra?: React.ReactNode) => (
-    <button className={`nav-item ${route.name === r.name ? "active" : ""}`} onClick={() => go(r)}>
+    <button className={`nav-item ${route.name === r.name ? "active" : ""}`} onClick={() => go(r)} title={label}>
       {icon}
       <span>{label}</span>
       {extra}
@@ -26,7 +29,15 @@ export function Sidebar() {
     <nav className="sidebar">
       <div className="brand">
         <span className="brand-dot" />
-        Deckify
+        <span className="brand-name">Deckify</span>
+        <button className="rail-toggle" title="Collapse / expand the sidebar (right-click: automatic)"
+          onClick={(e) => {
+            const isRail = (e.currentTarget.closest(".region") as HTMLElement | null)?.classList.contains("rail");
+            setNavMode(isRail ? "full" : "rail");
+          }}
+          onContextMenu={(e) => { e.preventDefault(); setNavMode("auto"); }}>
+          {navMode === "auto" ? "⇆" : "⇄"}
+        </button>
       </div>
       {server && (
         <>

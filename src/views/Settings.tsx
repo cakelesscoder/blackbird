@@ -109,6 +109,15 @@ export function Settings() {
             </label>
           ))}
         </div>
+        <div className="set-row">
+          <span>Sidebar</span>
+          <div className="seg">
+            {([["auto", "Auto"], ["rail", "Icons only"], ["full", "Full"]] as const).map(([k, l]) => (
+              <button key={k} className={layout.navMode === k ? "on" : ""} onClick={() => layout.setNavMode(k)}>{l}</button>
+            ))}
+          </div>
+          <span className="dim small">Auto shows icons when the window is narrow</span>
+        </div>
         <label className="set-row check">
           <input type="checkbox" checked={layout.locked} onChange={(e) => layout.setLocked(e.target.checked)} />
           <span>Lock layout (hide panel handles)</span>

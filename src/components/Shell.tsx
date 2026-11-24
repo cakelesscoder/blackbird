@@ -31,6 +31,10 @@ export function Shell({ main, render }: ShellProps) {
     .sort((a, b) => z.indexOf(a) - z.indexOf(b));
 
   const left = inDock("left");
+  // Collapse the library sidebar to an icon rail when the window is narrow.
+  const navMode = useLayout((s) => s.navMode);
+  const railWanted = navMode === "rail" || (navMode === "auto" && window.innerWidth < 1000);
+  const rail = railWanted && left.length === 1 && left[0] === "nav";
   const right = inDock("right");
   const top = inDock("top");
   const bottom = inDock("bottom");
@@ -54,14 +58,15 @@ export function Shell({ main, render }: ShellProps) {
     list.length > 0 && (
       <>
         {d === "right" && <VSplitter dock="right" />}
-        <div className={`region region-${d}`} style={{ width: regions[d] }}>
+        <div className={`region region-${d} ${d === "left" && rail ? "rail" : ""}`} style={{ width: d === "left" && rail ? 62 : regions[d] }}>
           {list.map((id) => (
             <div key={id} className="stack-item" style={{ flex: NATURAL[id] ? "none" : "1 1 0" }}>
               <PanelFrame id={id} place={d}>{render(id, d)}</PanelFrame>
             </div>
           ))}
         </div>
-        {d === "left" && <VSplitter dock="left" />}
+        {d === "left" && !rail && <VSplitter dock="left" />}
+        {d === "left" && rail && <div style={{ width: "var(--gap)", flex: "none" }} />}
       </>
     );
 
