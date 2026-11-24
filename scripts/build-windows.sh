@@ -4,7 +4,7 @@
 # clang/lld/llvm-rc, and makensis (v3.x) on PATH.
 # Memory-friendly settings: 2 jobs + thin LTO (the default fat LTO can exhaust 8 GB laptops).
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-thin}"
