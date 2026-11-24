@@ -362,7 +362,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .ch-fader .vslider { width: 150px; position: relative; left: auto; top: auto; transform: none; writing-mode: vertical-lr; direction: rtl; width: 4px; height: 100%; }
 .meter { width: 6px; background: var(--panel-3); border-radius: 3px; position: relative; overflow: hidden; }
 .meter i { position: absolute; bottom: 0; left: 0; right: 0; background: linear-gradient(to top, var(--accent2), var(--accent) 70%, #ffb020 90%); transition: height .05s; }
-.meter i.hot { background: #ff4d4d; }
+.meter i.hot { box-shadow: inset 0 3px 0 #ff4d4d; }
 .knob { display: flex; flex-direction: column; align-items: center; gap: 0; cursor: ns-resize; }
 .knob svg { display: block; }
 .knob-track { stroke: var(--panel-3); stroke-width: 3; fill: none; stroke-linecap: round; }
@@ -419,3 +419,43 @@ body[data-drop-over="deck-1"] [data-drop="deck-1"] { outline-color: var(--accent
   .dj-console { grid-template-columns: 1fr 1fr; }
   .dj-console .mixer { grid-column: span 2; order: 3; }
 }
+
+/* ---------------- custom faders ---------------- */
+.fader { position: relative; flex: none; cursor: pointer; touch-action: none; --fc: var(--accent); }
+.fader.v { width: 22px; }
+.fader.h { height: 20px; }
+.fader-track { position: absolute; background: var(--panel-3); border-radius: 3px; }
+.fader.v .fader-track { left: calc(50% - 2px); width: 4px; top: 0; bottom: 0; }
+.fader.h .fader-track { top: calc(50% - 2px); height: 4px; left: 0; right: 0; }
+.fader-fill { position: absolute; background: var(--fc); border-radius: 3px; }
+.fader.v .fader-fill { left: 0; right: 0; }
+.fader.h .fader-fill { top: 0; bottom: 0; }
+.fader-centre { position: absolute; background: var(--text-faint); }
+.fader.v .fader-centre { left: 3px; right: 3px; top: calc(50% - 0.5px); height: 1px; }
+.fader.h .fader-centre { top: 3px; bottom: 3px; left: calc(50% - 0.5px); width: 1px; }
+.fader-thumb { position: absolute; background: var(--text); border-radius: 3px; box-shadow: 0 1px 4px rgba(0,0,0,.5); pointer-events: none; }
+.fader.v .fader-thumb { left: 2px; right: 2px; height: 10px; transform: translateY(50%); }
+.fader.h .fader-thumb { top: 3px; bottom: 3px; width: 12px; transform: translateX(-50%); }
+.fader:hover .fader-thumb { background: var(--fc); }
+
+/* ---------------- DJ console (v2: fixed, compact heights) ---------------- */
+.dj-console { align-items: stretch; }
+.deck-body { align-items: flex-start; }
+.tempo { width: 52px; gap: 3px; }
+.mixer { padding: 8px 12px; gap: 6px; justify-content: flex-start; }
+.mixer-channels { display: flex; gap: 16px; }
+.channel { display: flex; gap: 6px; align-items: stretch; }
+.ch-knobs { display: flex; flex-direction: column; gap: 1px; }
+.ch-fader { display: flex; gap: 4px; align-items: stretch; height: auto; }
+.channel.deck-1 { flex-direction: row-reverse; }
+.channel.deck-1 .ch-fader { flex-direction: row-reverse; }
+.meter { width: 5px; }
+.xfader { gap: 8px; }
+.xfader-fader { flex: 1; }
+.xfader-fader .fader-track { background: linear-gradient(to right, var(--accent), var(--panel-3) 40%, var(--panel-3) 60%, var(--accent2)); height: 6px; top: calc(50% - 3px); }
+.xfader-fader .fader-fill { display: none; }
+.xfader-fader .fader-thumb { width: 20px; top: 1px; bottom: 1px; }
+.beatmatch { min-width: 180px; }
+/* EQ panel faders */
+.eq-band { min-height: 0; }
+.eq-band .fader { flex: 1; min-height: 60px; }

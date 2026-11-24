@@ -3,6 +3,7 @@ import { cmd, Song, sub, WAVE_BINS_PER_SEC } from "../lib/api";
 import { livePos, useApp, useEngine, useWaves } from "../lib/store";
 import { coverUrl, fmtTime, gainToKnob, knobToGain } from "../lib/util";
 import { Knob } from "../components/Panels";
+import { Fader } from "../components/Fader";
 import { TrackTable } from "../components/TrackTable";
 import { IPause, IPlay, ISearch } from "../components/Icons";
 
@@ -265,17 +266,18 @@ function DeckPanel({ deck }: { deck: number }) {
         </div>
         <div className="tempo">
           <span className="tempo-val">{tempoPct >= 0 ? "+" : ""}{tempoPct.toFixed(2)}%</span>
-          <input
-            type="range"
-            className="vslider tempo-slider"
+          <Fader
+            vertical
+            center
+            length={96}
             min={-range}
             max={range}
-            step={0.0005}
             value={Math.max(-range, Math.min(range, d.tempo - 1))}
-            onChange={(e) => cmd.deckSet(deck, "tempo", 1 + +e.target.value)}
-            onDoubleClick={() => cmd.deckSet(deck, "tempo", 1)}
-            style={{ ["--p" as string]: `${((d.tempo - 1 + range) / (2 * range)) * 100}%` }}
-            title="Tempo (double-click to reset)"
+            onChange={(v) => cmd.deckSet(deck, "tempo", 1 + v)}
+            onReset={() => cmd.deckSet(deck, "tempo", 1)}
+            color={deckColor(deck)}
+            wheelStep={0.0005}
+            title="Tempo: drag, or scroll for fine steps. Double-click to reset."
           />
           <button className="range-btn" onClick={() => setRange(RANGES[(RANGES.indexOf(range) + 1) % RANGES.length])}>±{Math.round(range * 100)}</button>
         </div>
@@ -293,16 +295,17 @@ function Channel({ deck }: { deck: number }) {
   const color = deckColor(deck);
   return (
     <div className={`channel deck-${deck}`}>
-      <Knob label="GAIN" value={gainToKnob(d.gain)} onChange={(v) => set("gain", knobToGain(v))} color={color} bipolar />
-      <Knob label="HI" value={gainToKnob(d.eq[2])} onChange={(v) => set("high", knobToGain(v))} color={color} bipolar />
-      <Knob label="MID" value={gainToKnob(d.eq[1])} onChange={(v) => set("mid", knobToGain(v))} color={color} bipolar />
-      <Knob label="LOW" value={gainToKnob(d.eq[0])} onChange={(v) => set("low", knobToGain(v))} color={color} bipolar />
-      <Knob label="FILTER" value={(d.filter + 1) / 2} onChange={(v) => set("filter", v * 2 - 1)} color={color} bipolar />
+      <div className="ch-knobs">
+        <Knob size={30} label="GAIN" value={gainToKnob(d.gain)} onChange={(v) => set("gain", knobToGain(v))} color={color} bipolar />
+        <Knob size={30} label="HI" value={gainToKnob(d.eq[2])} onChange={(v) => set("high", knobToGain(v))} color={color} bipolar />
+        <Knob size={30} label="MID" value={gainToKnob(d.eq[1])} onChange={(v) => set("mid", knobToGain(v))} color={color} bipolar />
+        <Knob size={30} label="LOW" value={gainToKnob(d.eq[0])} onChange={(v) => set("low", knobToGain(v))} color={color} bipolar />
+        <Knob size={30} label="FILTER" value={(d.filter + 1) / 2} onChange={(v) => set("filter", v * 2 - 1)} color={color} bipolar
+          title="Filter: left = low-pass, right = high-pass. Double-click to centre." />
+      </div>
       <div className="ch-fader">
         <Meter level={d.level} />
-        <input type="range" className="vslider" min={0} max={1} step={0.01} value={d.volume}
-          style={{ ["--p" as string]: `${d.volume * 100}%` }}
-          onChange={(e) => set("volume", +e.target.value)} onDoubleClick={() => set("volume", 1)} />
+        <Fader vertical length={176} value={d.volume} onChange={(v) => set("volume", v)} onReset={() => set("volume", 1)} color={color} title="Channel volume" />
       </div>
     </div>
   );
@@ -331,9 +334,7 @@ function Mixer({ auto }: { auto: boolean }) {
       <BeatMatch />
       <div className="xfader">
         <span>A</span>
-        <input type="range" className="slider xslider" min={-1} max={1} step={0.005} value={x}
-          onChange={(e) => cmd.setCrossfader(+e.target.value)} onDoubleClick={() => cmd.setCrossfader(0)}
-          style={{ ["--p" as string]: `${((x + 1) / 2) * 100}%` }} />
+        <Fader className="xfader-fader" length="100%" min={-1} max={1} center value={x} onChange={(v) => cmd.setCrossfader(v)} onReset={() => cmd.setCrossfader(0)} title="Crossfader (double-click to centre)" />
         <span>B</span>
       </div>
       <div className="autodj">
@@ -364,7 +365,8 @@ function BeatMatch() {
       let diff = ph(b, livePos(1)) - ph(a, livePos(0));
       diff = ((diff % 1) + 1.5) % 1 - 0.5;
       const both = a.playing && b.playing;
-      setInfo({ dBpm: bb - ba, phase: both ? diff : null });
+      const next = { dBpm: bb - ba, phase: both ? diff : null };
+      setInfo((i) => (i.dBpm !== null && Math.abs((i.dBpm ?? 0) - next.dBpm) < 0.005 && Math.abs((i.phase ?? 9) - (next.phase ?? 9)) < 0.004 ? i : next));
     };
     raf = requestAnimationFrame(f);
     return () => cancelAnimationFrame(raf);

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { cmd, EqSettings } from "../lib/api";
 import { beginDrag, useDnd } from "../lib/dnd";
+import { Fader } from "./Fader";
 import { useApp } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
 import { ITrash } from "./Icons";
@@ -133,21 +134,11 @@ export function EqPanel() {
 
 function EqSlider({ label, value, onChange, pre }: { label: string; value: number; onChange: (v: number) => void; pre?: boolean }) {
   return (
-    <div className={`eq-band ${pre ? "pre" : ""}`} onDoubleClick={() => onChange(0)} title="Double-click to reset">
+    <div className={`eq-band ${pre ? "pre" : ""}`} title="Drag or scroll; double-click to reset">
       <span className="eq-val">{value > 0 ? "+" : ""}{value.toFixed(value % 1 ? 1 : 0)}</span>
-      <div className="vslider-wrap">
-        <input
-          type="range"
-          className="vslider"
-          min={-12}
-          max={12}
-          step={0.5}
-          value={value}
-          onChange={(e) => onChange(+e.target.value)}
-          onWheel={(e) => onChange(Math.max(-12, Math.min(12, value - Math.sign(e.deltaY) * 0.5)))}
-          style={{ ["--p" as string]: `${((value + 12) / 24) * 100}%` }}
-        />
-      </div>
+      <Fader vertical center length="100%" min={-12} max={12} value={value} wheelStep={0.5}
+        onChange={(v) => onChange(Math.round(v * 2) / 2)} onReset={() => onChange(0)}
+        color={pre ? "var(--accent2)" : undefined} />
       <span className="eq-label">{label}</span>
     </div>
   );

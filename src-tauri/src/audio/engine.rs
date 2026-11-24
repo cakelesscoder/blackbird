@@ -36,6 +36,8 @@ pub struct Deck {
     pub eq: [f32; 3],
     pub filter: f32,
     pub cue: f64,
+    /// Set by SYNC: on play, snap into beat phase with the other deck (quantised start).
+    pub synced: bool,
     // runtime
     eq_dsp: DeckEq,
     filt: SweepFilter,
@@ -67,6 +69,7 @@ impl Deck {
             eq: [1.0; 3],
             filter: 0.0,
             cue: 0.0,
+            synced: false,
             eq_dsp: DeckEq::new(out_rate),
             filt: SweepFilter::new(out_rate),
             env: 0.0,
@@ -303,6 +306,7 @@ impl Engine {
         d.pending_seek = None;
         d.tempo_glide = None;
         d.nudge = 0.0;
+        d.synced = false;
         d.eq_dsp.reset();
         old
     }
@@ -328,11 +332,34 @@ impl Engine {
     }
 
     pub fn play(&mut self, deck: usize) {
-        let d = &mut self.decks[deck];
-        if d.ended {
-            d.pos = 0.0;
+        if self.decks[deck].ended {
+            self.decks[deck].pos = 0.0;
         }
-        d.start(true);
+        if self.decks[deck].synced && self.decks[1 - deck].playing {
+            self.align_phase(deck);
+        }
+        self.decks[deck].start(true);
+    }
+
+    /// Nudge `deck`'s position so its beat phase matches the other deck's.
+    fn align_phase(&mut self, deck: usize) {
+        let Some(target) = self.decks[1 - deck].beat_phase() else { return };
+        let d = &mut self.decks[deck];
+        let (Some(phase), Some(bpm)) = (d.beat_phase(), d.bpm()) else { return };
+        let mut diff = target - phase;
+        if diff > 0.5 {
+            diff -= 1.0;
+        }
+        if diff < -0.5 {
+            diff += 1.0;
+        }
+        let beat_frames = 60.0 / bpm * d.src_rate();
+        let p = (d.pos + diff * beat_frames).max(0.0);
+        if d.playing && d.env > 0.0 {
+            d.seek_frames(p);
+        } else {
+            d.pos = p;
+        }
     }
 
     pub fn pause(&mut self, deck: usize) {
@@ -399,22 +426,8 @@ impl Engine {
         }
         d.tempo = ratio;
         d.tempo_glide = None;
-        if let Some(phase) = d.beat_phase() {
-            let mut diff = target_phase - phase;
-            if diff > 0.5 {
-                diff -= 1.0;
-            }
-            if diff < -0.5 {
-                diff += 1.0;
-            }
-            let beat_frames = 60.0 / bpm * d.src_rate();
-            let p = (d.pos + diff * beat_frames).max(0.0);
-            if d.playing {
-                d.seek_frames(p);
-            } else {
-                d.pos = p;
-            }
-        }
+        d.synced = true;
+        self.align_phase(deck);
         true
     }
 
@@ -431,7 +444,10 @@ impl Engine {
                 let f = d.filter;
                 d.filt.set(f);
             }
-            "tempo" => self.set_tempo(deck, v),
+            "tempo" => {
+                self.set_tempo(deck, v);
+                self.decks[deck].synced = false;
+            }
             "nudge" => d.nudge = v.clamp(-0.2, 0.2),
             _ => {}
         }
@@ -796,6 +812,28 @@ mod tests {
         assert!(!e.decks[0].playing);
         assert!(e.decks[1].playing);
         assert!((e.crossfader - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn synced_deck_starts_in_phase() {
+        use super::super::analysis::Analysis;
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(20.0, 48000), 1);
+        e.load(1, tone_track(20.0, 48000), 2);
+        let an = |bpm: f64, off: f64| Arc::new(Analysis { bpm: Some(bpm), beat_offset: off, waveform: vec![], intro_start: 0.0, outro_end: 20.0 });
+        e.set_analysis(0, 1, an(128.0, 0.10));
+        e.set_analysis(1, 2, an(123.0, 0.37));
+        e.play(0);
+        run(&mut e, 0.5);
+        assert!(e.sync(1));
+        run(&mut e, 0.3); // deck A moves on while B waits
+        e.play(1);
+        run(&mut e, 0.5);
+        let (pa, pb) = (e.decks[0].beat_phase().unwrap(), e.decks[1].beat_phase().unwrap());
+        let mut d = (pa - pb).abs();
+        d = d.min(1.0 - d);
+        assert!(d < 0.01, "phase error {d}");
+        assert!((e.decks[1].live_bpm().unwrap() - 128.0).abs() < 1e-6);
     }
 
     #[test]
