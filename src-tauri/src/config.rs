@@ -48,6 +48,11 @@ pub fn loudness_path() -> PathBuf {
     data_dir().join("loudness.json")
 }
 
+/// Per-song beat grids edited by hand: { song id: [bpm, first-beat secs] }.
+pub fn grids_path() -> PathBuf {
+    config_dir().join("grids.json")
+}
+
 /// Per-song BPM corrections: { song id: bpm }.
 pub fn bpm_overrides_path() -> PathBuf {
     config_dir().join("bpm.json")

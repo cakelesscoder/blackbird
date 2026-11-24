@@ -199,6 +199,7 @@ export const cmd = {
   deckLoop: (deck: number, action: "beats" | "halve" | "double" | "mark" | "exit", beats?: number) => invoke("deck_loop", { deck, action, beats }),
   mixTo: (to: number, bars: number, style: "fade" | "bass" | "filter") => invoke<number>("mix_to", { to, bars, style }),
   mixCancel: () => invoke("mix_cancel"),
+  deckGrid: (deck: number, action: "shift" | "downbeat" | "bpm" | "reset", value?: number) => invoke<[number, number]>("deck_grid", { deck, action, value }),
   recordStart: () => invoke<string>("record_start"),
   recordStop: () => invoke<[string, number]>("record_stop"),
   deckScratch: (deck: number, action: "start" | "move" | "end", delta?: number) => invoke("deck_scratch", { deck, action, delta }),

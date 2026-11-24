@@ -314,6 +314,12 @@ pub fn record_stop(core: S<'_>) -> R<(String, f64)> {
     Ok((path.display().to_string(), frames as f64 / rate as f64))
 }
 
+/// Beat-grid edit (see Core::edit_grid). Returns the new (bpm, offset).
+#[tauri::command]
+pub fn deck_grid(core: S<'_>, deck: usize, action: String, value: Option<f64>) -> R<(f64, f64)> {
+    core.edit_grid(check_deck(deck)?, &action, value.unwrap_or(0.0)).ok_or_else(|| "no beat grid on this deck yet".into())
+}
+
 #[tauri::command]
 pub fn deck_hotcue(core: S<'_>, deck: usize, n: usize, action: Option<String>) -> R<()> {
     core.hotcue(check_deck(deck)?, n, action.as_deref().unwrap_or("press"));

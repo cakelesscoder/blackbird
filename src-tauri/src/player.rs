@@ -242,6 +242,7 @@ pub struct Core {
     media_last: Mutex<(Option<String>, bool, Instant, f64)>,
     bpm_overrides: Mutex<std::collections::HashMap<String, f64>>,
     loudness: Mutex<std::collections::HashMap<String, crate::audio::loudness::Loudness>>,
+    grids: Mutex<std::collections::HashMap<String, (f64, f64)>>,
 }
 
 const TAKEOVER_BUFFER_SECS: f64 = 1.0;
@@ -271,6 +272,7 @@ impl Core {
             media_last: Mutex::new((None, false, Instant::now(), 0.0)),
             bpm_overrides: Mutex::new(config::load(&config::bpm_overrides_path()).unwrap_or_default()),
             loudness: Mutex::new(config::load(&config::loudness_path()).unwrap_or_default()),
+            grids: Mutex::new(config::load(&config::grids_path()).unwrap_or_default()),
         })
     }
 
@@ -831,6 +833,48 @@ impl Core {
         self.emit_player();
     }
 
+    /// Beat-grid edit: "shift" (value = ms), "downbeat" (bar 1 at the playhead),
+    /// "bpm" (value = new bpm, keeping the beat at the playhead), "reset".
+    pub fn edit_grid(&self, deck: usize, action: &str, value: f64) -> Option<(f64, f64)> {
+        let p = self.player.lock();
+        let song_id = p.deck_song[deck].as_ref().map(|s| s.id.clone());
+        let mut e = self.engine.lock();
+        let (bpm, off, pos) = e.grid(deck)?;
+        let period = 60.0 / bpm;
+        let bar = 4.0 * period;
+        let (nbpm, noff) = match action {
+            "shift" => (bpm, (off + value / 1000.0).rem_euclid(bar)),
+            "downbeat" => (bpm, pos.rem_euclid(bar)),
+            "bpm" => {
+                // Keep the beat nearest the playhead where it is.
+                let anchor = off + ((pos - off) / period).round() * period;
+                let np = 60.0 / value;
+                (value, anchor.rem_euclid(4.0 * np))
+            }
+            "reset" => {
+                let a = e.decks[deck].analysis.clone()?;
+                (a.detected_bpm.unwrap_or(bpm), a.detected_offset)
+            }
+            _ => return None,
+        };
+        let old = e.set_grid(deck, nbpm, noff);
+        drop(e);
+        drop(p);
+        drop(old);
+        if let Some(id) = song_id {
+            let mut g = self.grids.lock();
+            if action == "reset" {
+                g.remove(&id);
+                self.bpm_overrides.lock().remove(&id);
+                let _ = config::save(&config::bpm_overrides_path(), &*self.bpm_overrides.lock());
+            } else {
+                g.insert(id, (nbpm, noff));
+            }
+            let _ = config::save(&config::grids_path(), &*g);
+        }
+        Some((nbpm, noff))
+    }
+
     /// User BPM correction for whatever is on `deck`; remembered for that song.
     pub fn set_deck_bpm(&self, deck: usize, bpm: Option<f64>) {
         let p = self.player.lock();
@@ -843,6 +887,9 @@ impl Core {
         drop(p);
         drop(old);
         if let Some(id) = song_id {
+            if self.grids.lock().remove(&id).is_some() {
+                let _ = config::save(&config::grids_path(), &*self.grids.lock());
+            }
             let mut o = self.bpm_overrides.lock();
             if bpm.is_some() {
                 o.insert(id, target);
@@ -1081,12 +1128,16 @@ impl Core {
                         p.analyzing[d] = deck.load_id;
                         let (me, load_id) = (self.clone(), deck.load_id);
                         let fixed = p.deck_song[d].as_ref().and_then(|s| self.bpm_overrides.lock().get(&s.id).copied());
+                        let grid = p.deck_song[d].as_ref().and_then(|s| self.grids.lock().get(&s.id).copied());
                         let genre = p.deck_song[d].as_ref().and_then(|s| s.extra.get("genre").and_then(|g| g.as_str()).map(str::to_string));
                         std::thread::Builder::new()
                             .name(format!("analyze-{d}"))
                             .spawn(move || {
                                 let mut a = analyze(&t, genre.as_deref());
-                                if let Some(bpm) = fixed {
+                                if let Some((bpm, off)) = grid {
+                                    a.bpm = Some(bpm);
+                                    a.beat_offset = off;
+                                } else if let Some(bpm) = fixed {
                                     a.bpm = Some(bpm);
                                     a.beat_offset = crate::audio::tempo::phase_for(&a.onset, bpm);
                                 }

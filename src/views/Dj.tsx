@@ -464,6 +464,26 @@ function BpmReadout({ deck }: { deck: number }) {
             <span className="dim small">{tapBpm ? `${tapBpm.toFixed(1)} BPM` : "tap along to the beat"}</span>
             {tapBpm && <button className="btn small accent" onClick={() => set(Math.round(tapBpm * 10) / 10)}>Use</button>}
           </div>
+          <div className="pop-title small grid-title">Beat grid</div>
+          <div className="dim small">Line the grid up with the kicks on the waveform, then mark bar 1.</div>
+          <div className="grid-row">
+            <span className="dim small">Shift</span>
+            {[-10, -2, 2, 10].map((ms) => (
+              <button key={ms} className="btn small" onClick={() => cmd.deckGrid(deck, "shift", ms)} title={`Move the grid ${Math.abs(ms)} ms ${ms < 0 ? "earlier" : "later"}`}>
+                {ms < 0 ? (ms <= -10 ? "‹‹" : "‹") : ms >= 10 ? "››" : "›"} {Math.abs(ms)}ms
+              </button>
+            ))}
+          </div>
+          <div className="grid-row">
+            <span className="dim small">BPM</span>
+            <button className="btn small" onClick={() => cmd.deckGrid(deck, "bpm", Math.round((d.bpm! - 0.01) * 100) / 100)}>−0.01</button>
+            <span className="grid-bpm">{d.bpm.toFixed(2)}</span>
+            <button className="btn small" onClick={() => cmd.deckGrid(deck, "bpm", Math.round((d.bpm! + 0.01) * 100) / 100)}>+0.01</button>
+          </div>
+          <div className="grid-row">
+            <button className="btn small accent" onClick={() => cmd.deckGrid(deck, "downbeat")} title="Make the beat at the playhead bar 1 (phrase counters and Mix line up with it)">Downbeat here</button>
+            <button className="text-btn" onClick={() => { cmd.deckGrid(deck, "reset"); setTapBpm(null); }}>Reset grid</button>
+          </div>
           {corrected && <button className="text-btn" onClick={() => set(null)}>Reset to detected</button>}
         </div>
       )}

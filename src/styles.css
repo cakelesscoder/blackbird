@@ -622,3 +622,10 @@ kbd { font: inherit; font-size: .85em; font-weight: 700; background: var(--panel
 .rec-btn i { width: 8px; height: 8px; border-radius: 50%; background: #e5484d; }
 .rec-btn.on { background: #e5484d; color: #fff; }
 .rec-btn.on i { background: #fff; animation: pulse 1s infinite; }
+
+.grid-title { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.grid-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.grid-row > .dim { width: 34px; }
+.grid-row .btn.small { padding: 0 7px; }
+.grid-bpm { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 54px; text-align: center; }
+.bpm-pop { width: 320px; }

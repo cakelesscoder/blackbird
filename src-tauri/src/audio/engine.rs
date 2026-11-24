@@ -534,6 +534,24 @@ impl Engine {
         }
     }
 
+    /// Set the beat grid explicitly (user edit). Returns the old analysis to drop outside the lock.
+    pub fn set_grid(&mut self, deck: usize, bpm: f64, offset: f64) -> Option<Arc<Analysis>> {
+        let d = &mut self.decks[deck];
+        let a = d.analysis.as_ref()?;
+        let mut na = (**a).clone();
+        na.bpm = Some(bpm.clamp(40.0, 250.0));
+        na.beat_offset = offset.max(0.0);
+        d.synced = false;
+        d.analysis.replace(Arc::new(na))
+    }
+
+    /// Current grid of a deck: (bpm, offset, playhead secs).
+    pub fn grid(&self, deck: usize) -> Option<(f64, f64, f64)> {
+        let d = &self.decks[deck];
+        let a = d.analysis.as_ref()?;
+        Some((a.bpm?, a.beat_offset, d.pos_secs()))
+    }
+
     /// Override a deck's BPM (user correction) and re-fit the beat grid to it.
     pub fn set_bpm(&mut self, deck: usize, bpm: f64) -> Option<Arc<Analysis>> {
         let d = &mut self.decks[deck];
@@ -1253,7 +1271,7 @@ mod tests {
         let mut e = Engine::new(48000);
         e.load(0, tone_track(20.0, 48000), 1);
         e.load(1, tone_track(20.0, 48000), 2);
-        let an = |bpm: f64, off: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), key: None, onset: vec![], beat_offset: off, waveform: vec![], intro_start: 0.0, outro_end: 20.0 });
+        let an = |bpm: f64, off: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), detected_offset: off, key: None, onset: vec![], beat_offset: off, waveform: vec![], intro_start: 0.0, outro_end: 20.0 });
         e.set_analysis(0, 1, an(128.0, 0.10));
         e.set_analysis(1, 2, an(123.0, 0.37));
         e.play(0);
@@ -1274,7 +1292,7 @@ mod tests {
         use super::super::analysis::Analysis;
         let mut e = Engine::new(48000);
         e.load(0, tone_track(20.0, 48000), 1);
-        e.set_analysis(0, 1, Arc::new(Analysis { bpm: Some(120.0), detected_bpm: Some(120.0), key: None, onset: vec![], beat_offset: 0.1, waveform: vec![], intro_start: 0.0, outro_end: 20.0 }));
+        e.set_analysis(0, 1, Arc::new(Analysis { bpm: Some(120.0), detected_bpm: Some(120.0), detected_offset: 0.1, key: None, onset: vec![], beat_offset: 0.1, waveform: vec![], intro_start: 0.0, outro_end: 20.0 }));
         e.seek(0, 2.33);
         e.loop_beats(0, 2.0); // 1 s loop starting on the beat at/before 2.33 s -> 2.1 s
         let (s, en) = e.decks[0].loop_.unwrap();
@@ -1359,7 +1377,7 @@ mod tests {
         let mut e = Engine::new(48000);
         e.load(0, tone_track(30.0, 48000), 1);
         e.load(1, tone_track(30.0, 48000), 2);
-        let an = |bpm: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), key: None, onset: vec![], beat_offset: 0.0, waveform: vec![], intro_start: 0.0, outro_end: 30.0 });
+        let an = |bpm: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), detected_offset: 0.0, key: None, onset: vec![], beat_offset: 0.0, waveform: vec![], intro_start: 0.0, outro_end: 30.0 });
         e.set_analysis(0, 1, an(120.0));
         e.set_analysis(1, 2, an(125.0));
         e.play(0);

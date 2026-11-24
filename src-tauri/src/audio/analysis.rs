@@ -12,6 +12,8 @@ pub struct Analysis {
     pub bpm: Option<f64>,
     /// What the detector found (bpm may be a user correction).
     pub detected_bpm: Option<f64>,
+    /// Detected first-beat time, for "reset grid".
+    pub detected_offset: f64,
     pub key: Option<super::key::Key>,
     /// Onset envelope (tempo::ONSET_FPS), kept so a corrected BPM can be re-phased.
     pub onset: Vec<f32>,
@@ -90,7 +92,7 @@ pub fn analyze(track: &TrackBuffer, genre: Option<&str>) -> Analysis {
     };
 
     let key = super::key::detect(track);
-    Analysis { bpm, detected_bpm: bpm, key, onset, beat_offset, waveform, intro_start, outro_end }
+    Analysis { bpm, detected_bpm: bpm, detected_offset: beat_offset, key, onset, beat_offset, waveform, intro_start, outro_end }
 }
 
 fn percentile(v: &[f32], p: f32) -> f32 {
