@@ -261,6 +261,23 @@ pub fn deck_scratch(core: S<'_>, deck: usize, action: String, delta: Option<f64>
     Ok(())
 }
 
+/// One-button DJ transition into `to` over `bars` bars.
+#[tauri::command]
+pub fn mix_to(core: S<'_>, to: usize, bars: f64, style: String) -> R<f64> {
+    use crate::audio::engine::MixStyle;
+    let style = match style.as_str() {
+        "bass" => MixStyle::BassSwap,
+        "filter" => MixStyle::Filter,
+        _ => MixStyle::Fade,
+    };
+    core.engine.lock().mix_to(check_deck(to)?, bars.clamp(0.5, 64.0), style).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn mix_cancel(core: S<'_>) {
+    core.engine.lock().cancel_transition();
+}
+
 #[tauri::command]
 pub fn deck_hotcue(core: S<'_>, deck: usize, n: usize, action: Option<String>) -> R<()> {
     core.hotcue(check_deck(deck)?, n, action.as_deref().unwrap_or("press"));

@@ -267,11 +267,23 @@ pub enum TransitionKind {
     Fade { frames: f64, elapsed: f64, start_x: f32, started: bool, on_beat: bool, waited: f64, last_beat: Option<i64> },
 }
 
+/// How a mix transition shapes the sound while the crossfader moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixStyle {
+    /// Crossfader only.
+    Fade,
+    /// Incoming bass is cut until halfway, then the basslines swap on a beat.
+    BassSwap,
+    /// Outgoing deck gets a rising high-pass filter as it fades.
+    Filter,
+}
+
 #[derive(Debug, Clone)]
 pub struct Transition {
     pub from: usize,
     pub to: usize,
     pub kind: TransitionKind,
+    pub style: MixStyle,
 }
 
 pub struct Engine {
@@ -696,16 +708,21 @@ impl Engine {
 
     /// Gapless: start `to` exactly when `from` ends.
     pub fn arm_handoff(&mut self, from: usize, to: usize) {
-        self.transition = Some(Transition { from, to, kind: TransitionKind::Handoff });
+        self.transition = Some(Transition { from, to, kind: TransitionKind::Handoff, style: MixStyle::Fade });
     }
 
     /// Crossfade from `from` to `to` over `secs`. With `on_beat`, the incoming
     /// deck starts on the outgoing deck's next beat.
     pub fn start_fade(&mut self, from: usize, to: usize, secs: f64, on_beat: bool) {
+        self.start_mix(from, to, secs, on_beat, MixStyle::Fade);
+    }
+
+    pub fn start_mix(&mut self, from: usize, to: usize, secs: f64, on_beat: bool, style: MixStyle) {
         let frames = (secs * self.out_rate as f64).max(1.0);
         self.transition = Some(Transition {
             from,
             to,
+            style,
             kind: TransitionKind::Fade {
                 frames,
                 elapsed: 0.0,
@@ -716,6 +733,51 @@ impl Engine {
                 last_beat: None,
             },
         });
+    }
+
+    /// One-button DJ transition: tempo-match `to` to the live deck, start it on the
+    /// beat and mix across over `bars` bars in the chosen style.
+    pub fn mix_to(&mut self, to: usize, bars: f64, style: MixStyle) -> Result<f64, &'static str> {
+        let from = 1 - to;
+        if self.decks[to].track.is_none() {
+            return Err("load a track on the other deck first");
+        }
+        if !self.decks[from].playing {
+            return Err("nothing is playing to mix out of");
+        }
+        let live_bpm = self.decks[from].live_bpm();
+        let mut on_beat = false;
+        if let (Some(ob), Some(ib)) = (live_bpm, self.decks[to].bpm()) {
+            let mut ratio = ob / ib;
+            for m in [0.5, 2.0] {
+                if ((ob * m) / ib - 1.0).abs() < (ratio - 1.0).abs() {
+                    ratio = ob * m / ib;
+                }
+            }
+            if (0.85..=1.15).contains(&ratio) {
+                let d = &mut self.decks[to];
+                d.tempo = ratio;
+                d.tempo_glide = None;
+                d.synced = true;
+                // Start from a beat on the incoming track (its cue point if set, else the nearest beat).
+                if let Some(a) = d.analysis.clone() {
+                    let period = 60.0 / ib;
+                    let from_secs = if d.cue > 0.0 { d.cue / d.src_rate() } else { d.pos_secs() };
+                    let k = ((from_secs - a.beat_offset) / period).round().max(0.0);
+                    d.pos = (a.beat_offset + k * period) * d.src_rate();
+                }
+                on_beat = true;
+            }
+        }
+        if !self.decks[to].playing && style == MixStyle::BassSwap {
+            self.decks[to].eq[0] = 0.0;
+        }
+        let secs = match live_bpm {
+            Some(b) => bars * 4.0 * 60.0 / b,
+            None => bars * 2.0,
+        };
+        self.start_mix(from, to, secs, on_beat, style);
+        Ok(secs)
     }
 
     /// Instant switch to `to` (with a few ms of crossfade so it doesn't click).
@@ -744,6 +806,7 @@ impl Engine {
     fn step_transition(&mut self) {
         let Some(mut tr) = self.transition.take() else { return };
         let (from, to) = (tr.from, tr.to);
+        let style = tr.style;
         // Globally paused mid-mix: hold the crossfade where it is.
         if let TransitionKind::Fade { started: true, .. } = tr.kind {
             if !self.decks[from].playing && !self.decks[to].playing {
@@ -784,8 +847,32 @@ impl Engine {
                     *elapsed += 1.0;
                     let t = (*elapsed / *frames).min(1.0) as f32;
                     self.crossfader = *start_x + (side(to) - *start_x) * t;
+                    match style {
+                        MixStyle::Fade => {}
+                        MixStyle::BassSwap => {
+                            // Swap the low end exactly halfway (the EQ smoothing makes it a ~10 ms move).
+                            let (lo_in, lo_out) = if t < 0.5 { (0.0, 1.0) } else { (1.0, 0.0) };
+                            self.decks[to].eq[0] = lo_in;
+                            self.decks[from].eq[0] = lo_out;
+                        }
+                        MixStyle::Filter => {
+                            let f = (t * 1.15).min(0.92);
+                            if (self.decks[from].filter - f).abs() > 0.004 {
+                                self.decks[from].filter = f;
+                                self.decks[from].filt.set(f);
+                            }
+                        }
+                    }
                     if t >= 1.0 {
                         self.decks[from].stop();
+                        if style != MixStyle::Fade {
+                            // Leave both channels neutral for the next mix.
+                            let fd = &mut self.decks[from];
+                            fd.eq[0] = 1.0;
+                            fd.filter = 0.0;
+                            fd.filt.set(0.0);
+                            self.decks[to].eq[0] = 1.0;
+                        }
                         done = true;
                     }
                 }
@@ -962,6 +1049,12 @@ impl Engine {
             cue_split: self.cue_split,
             cue_volume: self.cue_volume,
             spectrum: Vec::new(),
+            mix_progress: match &self.transition {
+                Some(Transition { kind: TransitionKind::Fade { started, frames, elapsed, .. }, to, .. }) if *frames > 4800.0 => {
+                    Some(MixProgress { to: *to, progress: if *started { (*elapsed / *frames) as f32 } else { 0.0 } })
+                }
+                _ => None,
+            },
         }
     }
 
@@ -1061,6 +1154,14 @@ pub struct EngineSnapshot {
     pub cue_volume: f32,
     /// Log-spaced spectrum bands (0..255), filled in by the conductor when playing.
     pub spectrum: Vec<u8>,
+    /// A timed mix in progress (Auto DJ or the Mix button).
+    pub mix_progress: Option<MixProgress>,
+}
+
+#[derive(Serialize, Clone, Copy)]
+pub struct MixProgress {
+    pub to: usize,
+    pub progress: f32,
 }
 
 #[cfg(test)]
@@ -1231,6 +1332,29 @@ mod tests {
         e.set_param(0, "tempo_reset", 0.0);
         run(&mut e, 3.5);
         assert!((e.decks[0].tempo - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mix_to_bass_swaps_and_lands_on_other_deck() {
+        use super::super::analysis::Analysis;
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(30.0, 48000), 1);
+        e.load(1, tone_track(30.0, 48000), 2);
+        let an = |bpm: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), key: None, onset: vec![], beat_offset: 0.0, waveform: vec![], intro_start: 0.0, outro_end: 30.0 });
+        e.set_analysis(0, 1, an(120.0));
+        e.set_analysis(1, 2, an(125.0));
+        e.play(0);
+        run(&mut e, 0.3);
+        let secs = e.mix_to(1, 1.0, MixStyle::BassSwap).unwrap(); // 1 bar at 120 = 2 s
+        assert!((secs - 2.0).abs() < 1e-9);
+        assert!((e.decks[1].live_bpm().unwrap() - 120.0).abs() < 1e-6, "tempo-matched");
+        run(&mut e, 1.0);
+        assert!(e.decks[1].playing && e.decks[1].eq[0] == 0.0, "incoming bass cut in first half");
+        run(&mut e, 0.7);
+        assert!(e.decks[0].eq[0] == 0.0 && e.decks[1].eq[0] == 1.0, "bass swapped");
+        run(&mut e, 1.0);
+        assert!(e.transition.is_none() && !e.decks[0].playing && (e.crossfader - 1.0).abs() < 1e-6);
+        assert_eq!(e.decks[0].eq[0], 1.0, "outgoing EQ reset for next time");
     }
 
     #[test]
