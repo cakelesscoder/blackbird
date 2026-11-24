@@ -234,6 +234,7 @@ pub struct Core {
     pub downloads: Arc<Downloads>,
     pub local: Arc<Library>,
     pub media: Mutex<Option<std::sync::mpsc::Sender<crate::media::Msg>>>,
+    pub recording: Mutex<Option<crate::audio::recorder::Recording>>,
     #[cfg(target_os = "linux")]
     pub bus: Mutex<Option<std::sync::mpsc::Sender<crate::mediabus::BusCmd>>>,
     ducked: std::sync::atomic::AtomicBool,
@@ -263,6 +264,7 @@ impl Core {
             downloads: Downloads::new(),
             local: Library::new(),
             media: Mutex::new(None),
+            recording: Mutex::new(None),
             #[cfg(target_os = "linux")]
             bus: Mutex::new(None),
             ducked: std::sync::atomic::AtomicBool::new(false),

@@ -301,6 +301,10 @@ pub struct Engine {
     /// Split cue: left ear = master (mono), right ear = cue/PFL (mono).
     pub cue_split: bool,
     pub cue_volume: f32,
+    /// Mix recorder feed (master output, interleaved stereo).
+    pub recorder: Option<rtrb::Producer<f32>>,
+    pub rec_frames: u64,
+    pub rec_dropped: u64,
     /// Recent master output (mono) for the visualiser.
     viz: Box<[f32; VIZ_N]>,
     viz_pos: usize,
@@ -329,6 +333,9 @@ impl Engine {
             master_eq: GraphicEq::new(fs),
             cue_split: false,
             cue_volume: 0.8,
+            recorder: None,
+            rec_frames: 0,
+            rec_dropped: 0,
             viz: Box::new([0.0; VIZ_N]),
             viz_pos: 0,
             smooth_k: 1.0 - (-1.0 / (0.008 * fs)).exp(),
@@ -1007,6 +1014,15 @@ impl Engine {
             self.viz_pos = (self.viz_pos + 1) % VIZ_N;
             let l = soft_clip(mix.0 * self.master);
             let r = soft_clip(mix.1 * self.master);
+            if let Some(rec) = self.recorder.as_mut() {
+                if rec.slots() >= 2 {
+                    let _ = rec.push(l);
+                    let _ = rec.push(r);
+                    self.rec_frames += 1;
+                } else {
+                    self.rec_dropped += 1;
+                }
+            }
             let peak = l.abs().max(r.abs());
             self.master_level = if peak > self.master_level { peak } else { self.master_level * self.meter_decay };
             if self.cue_split && channels >= 2 {
@@ -1049,6 +1065,7 @@ impl Engine {
             cue_split: self.cue_split,
             cue_volume: self.cue_volume,
             spectrum: Vec::new(),
+            recording: self.recorder.as_ref().map(|_| self.rec_frames as f64 / self.out_rate as f64),
             mix_progress: match &self.transition {
                 Some(Transition { kind: TransitionKind::Fade { started, frames, elapsed, .. }, to, .. }) if *frames > 4800.0 => {
                     Some(MixProgress { to: *to, progress: if *started { (*elapsed / *frames) as f32 } else { 0.0 } })
@@ -1154,6 +1171,8 @@ pub struct EngineSnapshot {
     pub cue_volume: f32,
     /// Log-spaced spectrum bands (0..255), filled in by the conductor when playing.
     pub spectrum: Vec<u8>,
+    /// Seconds recorded so far, while recording.
+    pub recording: Option<f64>,
     /// A timed mix in progress (Auto DJ or the Mix button).
     pub mix_progress: Option<MixProgress>,
 }

@@ -136,6 +136,8 @@ export interface EngineSnapshot {
   /** 64 log-spaced bands, 0..255 (empty when nothing is playing). */
   spectrum: number[];
   mix_progress: { to: number; progress: number } | null;
+  /** Seconds recorded, while recording. */
+  recording: number | null;
 }
 
 export interface DownloadEntry {
@@ -197,6 +199,8 @@ export const cmd = {
   deckLoop: (deck: number, action: "beats" | "halve" | "double" | "mark" | "exit", beats?: number) => invoke("deck_loop", { deck, action, beats }),
   mixTo: (to: number, bars: number, style: "fade" | "bass" | "filter") => invoke<number>("mix_to", { to, bars, style }),
   mixCancel: () => invoke("mix_cancel"),
+  recordStart: () => invoke<string>("record_start"),
+  recordStop: () => invoke<[string, number]>("record_stop"),
   deckScratch: (deck: number, action: "start" | "move" | "end", delta?: number) => invoke("deck_scratch", { deck, action, delta }),
   deckHotcue: (deck: number, n: number, action?: "press" | "clear") => invoke("deck_hotcue", { deck, n, action }),
   setCueMode: (split: boolean, volume: number) => invoke("set_cue_mode", { split, volume }),

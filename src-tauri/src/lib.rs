@@ -135,6 +135,8 @@ pub fn run() {
             commands::deck_hotcue,
             commands::deck_scratch,
             commands::mix_to,
+            commands::record_start,
+            commands::record_stop,
             commands::mix_cancel,
             commands::set_cue_mode,
             commands::set_crossfader,

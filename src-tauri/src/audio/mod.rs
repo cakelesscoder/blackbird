@@ -6,6 +6,7 @@ pub mod fx;
 pub mod key;
 pub mod loudness;
 pub mod net;
+pub mod recorder;
 pub mod spectrum;
 pub mod tempo;
 pub mod output;

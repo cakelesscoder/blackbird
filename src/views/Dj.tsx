@@ -526,6 +526,7 @@ function Mixer({ auto }: { auto: boolean }) {
       </div>
       <MixButton />
       <div className="autodj">
+        <RecordButton />
         <button className={`btn small ${auto ? "accent" : ""}`} onClick={() => cmd.setAuto(!auto)}
           title="Auto DJ: the queue mixes itself using the crossfade settings. Loading a deck manually turns it off.">
           Auto DJ {auto ? "on" : "off"}
@@ -542,6 +543,28 @@ const MIX_STYLES: [MixStyleUi, string, string][] = [
   ["fade", "Fade", "Plain crossfade"],
   ["filter", "Filter", "The outgoing track is filtered away as it fades"],
 ];
+
+function RecordButton() {
+  const secs = useEngine((s) => s.snap?.recording ?? null);
+  const toggle = async () => {
+    try {
+      if (secs == null) {
+        const path = await cmd.recordStart();
+        useApp.getState().toast(`Recording to ${path.split(/[\\/]/).pop()}`);
+      } else {
+        const [path, len] = await cmd.recordStop();
+        useApp.getState().toast(`Saved ${fmtTime(len)} mix → ${path}`);
+      }
+    } catch (e) {
+      useApp.getState().toast(String(e));
+    }
+  };
+  return (
+    <button className={`rec-btn ${secs != null ? "on" : ""}`} onClick={toggle} title={secs != null ? "Stop recording" : "Record your mix (master output) to a WAV file in Music/Deckify Recordings"}>
+      <i /> {secs != null ? fmtTime(secs) : "REC"}
+    </button>
+  );
+}
 
 /** One-button transition: tempo-match, start on the beat, mix across in N bars. */
 function MixButton() {

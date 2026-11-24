@@ -278,6 +278,42 @@ pub fn mix_cancel(core: S<'_>) {
     core.engine.lock().cancel_transition();
 }
 
+/// Start recording the master output. Returns the file path.
+#[tauri::command]
+pub fn record_start(core: S<'_>) -> R<String> {
+    let mut rec = core.recording.lock();
+    if let Some(r) = rec.as_ref() {
+        return Ok(r.path.display().to_string());
+    }
+    let rate = core.engine.lock().out_rate;
+    let (r, prod) = crate::audio::recorder::start(rate).map_err(err)?;
+    {
+        let mut e = core.engine.lock();
+        e.rec_frames = 0;
+        e.rec_dropped = 0;
+        e.recorder = Some(prod);
+    }
+    let path = r.path.display().to_string();
+    *rec = Some(r);
+    Ok(path)
+}
+
+/// Stop recording; returns (path, seconds).
+#[tauri::command]
+pub fn record_stop(core: S<'_>) -> R<(String, f64)> {
+    let Some(r) = core.recording.lock().take() else { return Err("not recording".into()) };
+    let (rate, dropped) = {
+        let mut e = core.engine.lock();
+        e.recorder = None;
+        (e.out_rate, e.rec_dropped)
+    };
+    let (path, frames) = r.finish().map_err(err)?;
+    if dropped > 0 {
+        eprintln!("recording dropped {dropped} frames");
+    }
+    Ok((path.display().to_string(), frames as f64 / rate as f64))
+}
+
 #[tauri::command]
 pub fn deck_hotcue(core: S<'_>, deck: usize, n: usize, action: Option<String>) -> R<()> {
     core.hotcue(check_deck(deck)?, n, action.as_deref().unwrap_or("press"));
