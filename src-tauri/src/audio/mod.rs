@@ -2,6 +2,8 @@ pub mod analysis;
 pub mod decode;
 pub mod dsp;
 pub mod engine;
+pub mod fx;
+pub mod key;
 pub mod net;
 pub mod tempo;
 pub mod output;

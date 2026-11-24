@@ -95,7 +95,7 @@ pub fn estimate(onset: &[f32]) -> Option<(f64, f64)> {
 
     // Fine search over the whole track around the coarse estimate.
     let mut best = (coarse, 0f64, 0f64);
-    let mut try_bpm = |bpm: f64, best: &mut (f64, f64, f64)| {
+    let try_bpm = |bpm: f64, best: &mut (f64, f64, f64)| {
         let (score, phase) = phase_score(onset, 60.0 * fps / bpm);
         if score > best.1 {
             *best = (bpm, score, phase);

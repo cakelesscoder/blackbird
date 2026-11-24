@@ -19,7 +19,8 @@ fn main() -> anyhow::Result<()> {
         };
         let t = Instant::now();
         let a = analysis::analyze(&buf);
-        println!("{id}\t{:.2}\t{:.3}\t{}", a.bpm.unwrap_or(0.0), a.beat_offset, t.elapsed().as_millis());
+        let key = a.key.map(|k| format!("{}{}", k.tonic, if k.minor { "m" } else { "" })).unwrap_or_default();
+        println!("{id}\t{:.2}\t{:.3}\t{}\t{key}", a.bpm.unwrap_or(0.0), a.beat_offset, t.elapsed().as_millis());
     }
     Ok(())
 }

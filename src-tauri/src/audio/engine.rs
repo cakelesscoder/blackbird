@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use super::analysis::Analysis;
 use super::dsp::{soft_clip, DeckEq, GraphicEq, SweepFilter};
+use super::fx::{Echo, Reverb};
 use super::track::TrackBuffer;
 
 pub const DECKS: usize = 2;
@@ -49,10 +50,20 @@ pub struct Deck {
     smooth_eq: [f32; 3],
     eq_bypassed: bool,
     pub level: f32,
+    /// Active loop in source frames [start, end).
+    pub loop_: Option<(f64, f64)>,
+    loop_in: Option<f64>,
+    pub echo: Echo,
+    pub reverb: Reverb,
+    /// Echo time in beats (falls back to 0.375 s without a BPM).
+    pub echo_beats: f64,
+    /// Pre-fader listen: send this deck to the headphone (cue) side.
+    pub pfl: bool,
 }
 
 impl Deck {
     fn new(out_rate: f32) -> Self {
+        let rate_u = out_rate as u32;
         Self {
             track: None,
             analysis: None,
@@ -80,6 +91,12 @@ impl Deck {
             smooth_eq: [1.0; 3],
             eq_bypassed: true,
             level: 0.0,
+            loop_: None,
+            loop_in: None,
+            echo: Echo::new(rate_u),
+            reverb: Reverb::new(rate_u),
+            echo_beats: 0.75,
+            pfl: false,
         }
     }
 
@@ -207,6 +224,11 @@ impl Deck {
         let l = herm(xm1.0, x0.0, x1.0, x2.0);
         let r = herm(xm1.1, x0.1, x1.1, x2.1);
         self.pos += step;
+        if let Some((ls, le)) = self.loop_ {
+            if self.pos >= le && le > ls {
+                self.pos -= le - ls;
+            }
+        }
         (l, r)
     }
 }
@@ -238,6 +260,9 @@ pub struct Engine {
     pub out_rate: u32,
     pub master_level: f32,
     pub master_eq: GraphicEq,
+    /// Split cue: left ear = master (mono), right ear = cue/PFL (mono).
+    pub cue_split: bool,
+    pub cue_volume: f32,
     smooth_k: f32,
     meter_decay: f32,
     pub output_error: Option<String>,
@@ -261,6 +286,8 @@ impl Engine {
             out_rate,
             master_level: 0.0,
             master_eq: GraphicEq::new(fs),
+            cue_split: false,
+            cue_volume: 0.8,
             smooth_k: 1.0 - (-1.0 / (0.008 * fs)).exp(),
             meter_decay: (-1.0 / (0.25 * fs)).exp(),
             output_error: None,
@@ -277,6 +304,8 @@ impl Engine {
         self.meter_decay = (-1.0 / (0.25 * fs)).exp();
         self.master_eq.set_rate(fs);
         for d in &mut self.decks {
+            d.echo = Echo::new(rate);
+            d.reverb = Reverb::new(rate);
             d.eq_dsp = DeckEq::new(fs);
             let v = d.filter;
             d.filt = SweepFilter::new(fs);
@@ -307,6 +336,8 @@ impl Engine {
         d.tempo_glide = None;
         d.nudge = 0.0;
         d.synced = false;
+        d.loop_ = None;
+        d.loop_in = None;
         d.eq_dsp.reset();
         old
     }
@@ -329,6 +360,71 @@ impl Engine {
             return Some(a);
         }
         d.analysis.replace(a)
+    }
+
+    /// Beat length in source frames, if the deck has a tempo.
+    fn beat_frames(&self, deck: usize) -> Option<f64> {
+        let d = &self.decks[deck];
+        d.bpm().map(|b| 60.0 / b * d.src_rate())
+    }
+
+    /// Start (or resize) an auto-loop of `beats` beats, quantised to the beat grid.
+    pub fn loop_beats(&mut self, deck: usize, beats: f64) {
+        let bf = self.beat_frames(deck);
+        let d = &mut self.decks[deck];
+        if d.track.is_none() {
+            return;
+        }
+        let len = match bf {
+            Some(b) => b * beats,
+            None => d.src_rate() * 0.5 * beats, // no grid: assume 120 BPM
+        };
+        let start = match (d.loop_, bf, &d.analysis) {
+            (Some((s, _)), _, _) => s, // resizing an active loop keeps its start
+            (None, Some(b), Some(a)) => {
+                let off = a.beat_offset * d.src_rate();
+                off + ((d.pos - off) / b).floor() * b
+            }
+            _ => d.pos,
+        };
+        d.loop_ = Some((start.max(0.0), start.max(0.0) + len));
+    }
+
+    pub fn loop_scale(&mut self, deck: usize, factor: f64) {
+        let d = &mut self.decks[deck];
+        if let Some((s, e)) = d.loop_ {
+            let len = ((e - s) * factor).max(d.src_rate() * 0.01);
+            d.loop_ = Some((s, s + len));
+            if d.pos >= s + len {
+                d.pos = s + (d.pos - s) % len;
+            }
+        }
+    }
+
+    pub fn loop_exit(&mut self, deck: usize) {
+        self.decks[deck].loop_ = None;
+        self.decks[deck].loop_in = None;
+    }
+
+    /// Manual loop: first call marks IN, second marks OUT and engages.
+    pub fn loop_mark(&mut self, deck: usize) {
+        let d = &mut self.decks[deck];
+        match d.loop_in.take() {
+            Some(i) if d.pos > i + d.src_rate() * 0.01 => d.loop_ = Some((i, d.pos)),
+            _ => d.loop_in = Some(d.pos),
+        }
+    }
+
+    /// Hot cue jump: CDJ style, starts playing if stopped.
+    pub fn jump(&mut self, deck: usize, secs: f64) {
+        let synced_follow = self.decks[deck].synced && self.decks[1 - deck].playing;
+        self.seek(deck, secs);
+        if !self.decks[deck].playing {
+            if synced_follow {
+                self.align_phase(deck);
+            }
+            self.decks[deck].start(true);
+        }
     }
 
     /// Override a deck's BPM (user correction) and re-fit the beat grid to it.
@@ -420,7 +516,7 @@ impl Engine {
     /// Match `deck`'s tempo to the other deck and snap its beat phase into line.
     pub fn sync(&mut self, deck: usize) -> bool {
         let other = 1 - deck;
-        let (Some(target_bpm), Some(target_phase)) = (self.decks[other].live_bpm(), self.decks[other].beat_phase()) else {
+        let (Some(target_bpm), Some(_)) = (self.decks[other].live_bpm(), self.decks[other].beat_phase()) else {
             return false;
         };
         let d = &mut self.decks[deck];
@@ -460,6 +556,10 @@ impl Engine {
                 self.decks[deck].synced = false;
             }
             "nudge" => d.nudge = v.clamp(-0.2, 0.2),
+            "echo" => d.echo.wet = v.clamp(0.0, 1.0) as f32,
+            "reverb" => d.reverb.wet = v.clamp(0.0, 1.0) as f32,
+            "echo_beats" => d.echo_beats = v.clamp(0.125, 4.0),
+            "pfl" => d.pfl = v > 0.5,
             _ => {}
         }
     }
@@ -593,7 +693,15 @@ impl Engine {
         let channels = channels.max(1);
         let out_rate = self.out_rate as f64;
         let k = self.smooth_k;
+        let out_rate_u = self.out_rate;
+        for d in &mut self.decks {
+            if d.echo.active() {
+                let secs = d.live_bpm().map_or(0.375, |b| d.echo_beats * 60.0 / b);
+                d.echo.set_delay_secs(secs, out_rate_u);
+            }
+        }
         for frame in out.chunks_mut(channels) {
+            let mut cue = (0.0f32, 0.0f32);
             if self.transition.is_some() {
                 self.step_transition();
             }
@@ -660,6 +768,8 @@ impl Engine {
                 };
                 let l = d.filt.process(0, l);
                 let r = d.filt.process(1, r);
+                let (l, r) = if d.echo.active() { d.echo.process(l, r) } else { (l, r) };
+                let (l, r) = if d.reverb.active() { d.reverb.process(l, r) } else { (l, r) };
                 let l = l * d.env;
                 let r = r * d.env;
                 // pre-fader (post-trim) meter, which is what a DJ wants to see
@@ -667,13 +777,24 @@ impl Engine {
                 d.level = if peak > d.level { peak } else { d.level * self.meter_decay };
                 mix.0 += l * d.smooth_gain;
                 mix.1 += r * d.smooth_gain;
+                if d.pfl {
+                    cue.0 += l * d.gain;
+                    cue.1 += r * d.gain;
+                }
             }
             let mix = if self.master_eq.active() { self.master_eq.process(mix.0, mix.1) } else { mix };
             let l = soft_clip(mix.0 * self.master);
             let r = soft_clip(mix.1 * self.master);
             let peak = l.abs().max(r.abs());
             self.master_level = if peak > self.master_level { peak } else { self.master_level * self.meter_decay };
-            if channels == 1 {
+            if self.cue_split && channels >= 2 {
+                // Laptop DJ mode: master in the left ear, headphone cue in the right.
+                frame[0] = (l + r) * 0.5;
+                frame[1] = soft_clip((cue.0 + cue.1) * 0.5 * self.cue_volume);
+                for s in frame.iter_mut().skip(2) {
+                    *s = 0.0;
+                }
+            } else if channels == 1 {
                 frame[0] = (l + r) * 0.5;
             } else {
                 frame[0] = l;
@@ -696,6 +817,8 @@ impl Engine {
                 Some(Transition { kind: TransitionKind::Fade { started: true, frames, .. }, .. }) if *frames > 4800.0
             ),
             output_error: self.output_error.clone(),
+            cue_split: self.cue_split,
+            cue_volume: self.cue_volume,
         }
     }
 
@@ -721,11 +844,26 @@ impl Engine {
             cue: d.cue / d.src_rate(),
             bpm: d.bpm(),
             bpm_detected: d.analysis.as_ref().and_then(|a| a.detected_bpm),
+            key: d.analysis.as_ref().and_then(|a| a.key).map(|k| KeyInfo { tonic: k.tonic, minor: k.minor, camelot: k.camelot() }),
             beat_offset: d.analysis.as_ref().map_or(0.0, |a| a.beat_offset),
             analyzed: d.analysis.is_some(),
             level: d.level,
+            loop_start: d.loop_.map(|l| l.0 / d.src_rate()),
+            loop_end: d.loop_.map(|l| l.1 / d.src_rate()),
+            loop_in: d.loop_in.map(|l| l / d.src_rate()),
+            echo: d.echo.wet,
+            reverb: d.reverb.wet,
+            echo_beats: d.echo_beats,
+            pfl: d.pfl,
         }
     }
+}
+
+#[derive(Serialize, Clone, Copy)]
+pub struct KeyInfo {
+    pub tonic: u8,
+    pub minor: bool,
+    pub camelot: u8,
 }
 
 #[derive(Serialize, Clone)]
@@ -748,9 +886,17 @@ pub struct DeckSnapshot {
     pub cue: f64,
     pub bpm: Option<f64>,
     pub bpm_detected: Option<f64>,
+    pub key: Option<KeyInfo>,
     pub beat_offset: f64,
     pub analyzed: bool,
     pub level: f32,
+    pub loop_start: Option<f64>,
+    pub loop_end: Option<f64>,
+    pub loop_in: Option<f64>,
+    pub echo: f32,
+    pub reverb: f32,
+    pub echo_beats: f64,
+    pub pfl: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -761,6 +907,8 @@ pub struct EngineSnapshot {
     pub master_level: f32,
     pub transitioning: bool,
     pub output_error: Option<String>,
+    pub cue_split: bool,
+    pub cue_volume: f32,
 }
 
 #[cfg(test)]
@@ -833,7 +981,7 @@ mod tests {
         let mut e = Engine::new(48000);
         e.load(0, tone_track(20.0, 48000), 1);
         e.load(1, tone_track(20.0, 48000), 2);
-        let an = |bpm: f64, off: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), onset: vec![], beat_offset: off, waveform: vec![], intro_start: 0.0, outro_end: 20.0 });
+        let an = |bpm: f64, off: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), key: None, onset: vec![], beat_offset: off, waveform: vec![], intro_start: 0.0, outro_end: 20.0 });
         e.set_analysis(0, 1, an(128.0, 0.10));
         e.set_analysis(1, 2, an(123.0, 0.37));
         e.play(0);
@@ -847,6 +995,44 @@ mod tests {
         d = d.min(1.0 - d);
         assert!(d < 0.01, "phase error {d}");
         assert!((e.decks[1].live_bpm().unwrap() - 128.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn beat_loop_wraps_on_the_grid() {
+        use super::super::analysis::Analysis;
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(20.0, 48000), 1);
+        e.set_analysis(0, 1, Arc::new(Analysis { bpm: Some(120.0), detected_bpm: Some(120.0), key: None, onset: vec![], beat_offset: 0.1, waveform: vec![], intro_start: 0.0, outro_end: 20.0 }));
+        e.seek(0, 2.33);
+        e.loop_beats(0, 2.0); // 1 s loop starting on the beat at/before 2.33 s -> 2.1 s
+        let (s, en) = e.decks[0].loop_.unwrap();
+        assert!((s / 48000.0 - 2.1).abs() < 1e-6 && (en / 48000.0 - 3.1).abs() < 1e-6);
+        e.play(0);
+        run(&mut e, 3.0);
+        let p = e.decks[0].pos_secs();
+        assert!((2.1..3.1).contains(&p), "pos {p} escaped loop");
+        e.loop_scale(0, 0.5);
+        let (s2, e2) = e.decks[0].loop_.unwrap();
+        assert!(((e2 - s2) / 48000.0 - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn split_cue_routes_pfl_to_right_ear() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(2.0, 48000), 1);
+        e.load(1, tone_track(2.0, 48000), 2);
+        e.cue_split = true;
+        e.set_crossfader(-1.0); // master = deck A only
+        e.decks[1].pfl = true;
+        e.play(1); // B audible only in the cue ear
+        let out = run(&mut e, 0.5);
+        let (mut l, mut r) = (0f32, 0f32);
+        for f in out.chunks(2).skip(4000) {
+            l = l.max(f[0].abs());
+            r = r.max(f[1].abs());
+        }
+        assert!(l < 1e-3, "deck B leaked to master: {l}");
+        assert!(r > 0.1, "cue ear silent: {r}");
     }
 
     #[test]
