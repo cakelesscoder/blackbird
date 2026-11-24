@@ -663,3 +663,65 @@ body.dnd-active [data-drop^="pad-"] { outline: 2px dashed color-mix(in srgb, var
 .keylock { font-size: .62em; font-weight: 800; letter-spacing: .06em; padding: 2px 5px; border-radius: 4px; background: var(--panel-3); color: var(--text-faint); }
 .keylock.on { background: var(--accent); color: var(--accent-text); }
 .deck-1 .keylock.on { background: var(--accent2); color: #111; }
+
+/* ---------------- pad modes ---------------- */
+.padsec { display: flex; flex-direction: column; gap: 4px; }
+.padtabs { display: flex; gap: 2px; }
+.padtabs button { flex: 1; height: 18px; font-size: .62em; font-weight: 800; letter-spacing: .08em; border-radius: 4px; color: var(--text-faint); background: transparent; position: relative; }
+.padtabs button.on { background: var(--panel-3); color: var(--text); }
+.padtabs button.live::after { content: ""; position: absolute; right: 4px; top: 6px; width: 5px; height: 5px; border-radius: 50%; background: #6bdc6b; }
+.padgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.padgrid .pad { height: 26px; min-width: 0; padding: 0 4px; position: relative; overflow: hidden; font-size: .72em; }
+.padgrid .pad.on { background: color-mix(in srgb, #6bdc6b 30%, var(--panel-3)); color: #6bdc6b; border-color: #6bdc6b; }
+.padgrid .pad:disabled { opacity: .35; }
+.padgrid .spad { display: flex; align-items: center; justify-content: center; }
+.padgrid .spad.set { color: var(--text); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.padgrid .spad.loop.set { border-color: color-mix(in srgb, #6bdc6b 45%, transparent); }
+.padgrid .spad.on { background: color-mix(in srgb, var(--accent) 35%, var(--panel-3)); color: var(--text); border-color: var(--accent); }
+.padgrid .spad.loop.on { background: color-mix(in srgb, #6bdc6b 28%, var(--panel-3)); border-color: #6bdc6b; }
+.padgrid .spad-name { font-size: .95em; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.padgrid .spad-loop { position: absolute; right: 3px; top: 1px; font-size: .75em; color: #6bdc6b; font-weight: 800; }
+.padgrid .spad-prog { position: absolute; left: 0; bottom: 0; height: 2px; background: currentColor; opacity: .7; }
+body.dnd-active .padgrid [data-drop^="pad-"] { outline: 2px dashed color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: -2px; }
+
+/* mixer extras: always shown when roomy, behind a toggle when compact */
+.mx-more { display: none; font-size: .7em; font-weight: 800; letter-spacing: .06em; color: var(--text-faint); padding: 2px 8px; border-radius: 999px; background: var(--panel-3); }
+.mx-more.on { color: var(--text); }
+.mx-extra { display: contents; }
+
+/* ---------------- compact DJ layout (not full-screen) ---------------- */
+.dj { container-type: inline-size; container-name: dj; }
+@container dj (max-width: 1100px) {
+  .jog { display: none; }
+  .wave-strip { height: 52px; }
+  .mx-more { display: inline-block; }
+  .mx-extra { display: none; }
+  .mx-extra.open { display: contents; }
+  .phrase { display: none; }
+  .coach { min-height: 28px; padding: 3px 8px; }
+  .coach-more { display: none; }
+  .deck { padding: 8px; gap: 5px; }
+  .deck-art { width: 34px; height: 34px; }
+  .overview { height: 26px; }
+  .mixer-channels { gap: 10px; }
+  .deck-buttons { flex: 1 1 auto; grid-template-columns: repeat(3, 1fr); }
+  .deck-buttons .nudge { grid-column: span 3; }
+}
+@container dj (max-width: 640px) {
+  .dj-console { grid-template-columns: 1fr 1fr; }
+  .dj-console .mixer { grid-column: span 2; order: 3; }
+  .ch-knobs .knob:nth-child(n+5) { display: none; }
+}
+
+@container dj (max-width: 1100px) {
+  .tempo { width: 44px; }
+  .tempo .fader.v { height: 64px !important; }
+  .tempo-nudge { display: none; }
+  .ch-fader .fader.v { height: 118px !important; }
+  .knob svg { width: 26px; height: 26px; }
+  .deck-body { align-items: center; }
+  .deck-btn { height: 30px; font-size: .85em; }
+  .mixer { padding: 6px 8px; gap: 4px; min-width: 0; }
+  .beatmatch { min-width: 0; }
+  .mixbtn select { max-width: 92px; }
+}

@@ -32,7 +32,6 @@ export function DjView() {
         <Mixer auto={auto} />
         <DeckPanel deck={1} />
       </div>
-      <Sampler />
       <Browser />
     </div>
   );
@@ -346,8 +345,7 @@ function DeckPanel({ deck }: { deck: number }) {
         {d.buffering && <span className="buffering-tag">buffering</span>}
         <span>-{fmtTime(Math.max(0, d.duration - pos))}</span>
       </div>
-      <HotCues deck={deck} />
-      <LoopControls deck={deck} />
+      <PadSection deck={deck} />
       <div className="deck-body">
         <div className="deck-buttons">
           <button className={`deck-btn cue`} onClick={() => cmd.deckCue(deck)} title="Cue: while playing, jump back to the cue point; while paused, set it">CUE</button>
@@ -391,7 +389,7 @@ function HotCues({ deck }: { deck: number }) {
   const cues = useApp((s) => s.player?.hotcues[deck]);
   const loaded = useEngine((s) => s.snap?.decks[deck].loaded ?? false);
   return (
-    <div className="hotcues">
+    <div className="padgrid">
       {Array.from({ length: 8 }, (_, n) => {
         const t = cues?.[n];
         const set = t != null;
@@ -411,24 +409,46 @@ function HotCues({ deck }: { deck: number }) {
 
 const LOOP_SIZES = [1, 2, 4, 8, 16];
 
-function LoopControls({ deck }: { deck: number }) {
+function LoopPads({ deck }: { deck: number }) {
   const d = useEngine((s) => s.snap?.decks[deck]);
   if (!d) return null;
   const active = d.loop_start != null && d.loop_end != null;
   const len = active && d.bpm ? ((d.loop_end! - d.loop_start!) * d.bpm) / 60 : null;
-  const fmt = (b: number) => (b >= 1 ? String(Math.round(b)) : b === 0.5 ? "½" : b === 0.25 ? "¼" : b.toFixed(2));
+  const is = (b: number) => len != null && Math.abs(len - b) < 0.01;
   return (
-    <div className={`loops ${active ? "active" : ""}`}>
-      <span className="loop-label">LOOP</span>
+    <div className="padgrid loops-grid">
       {LOOP_SIZES.map((b) => (
-        <button key={b} disabled={!d.loaded} className={len != null && Math.abs(len - b) < 0.01 ? "on" : ""}
-          onClick={() => (len != null && Math.abs(len - b) < 0.01 ? cmd.deckLoop(deck, "exit") : cmd.deckLoop(deck, "beats", b))}
-          title={`${b}-beat loop from the last beat (click again to exit)`}>{b}</button>
+        <button key={b} disabled={!d.loaded} className={`pad loopsz ${is(b) ? "on" : ""}`}
+          onClick={() => (is(b) ? cmd.deckLoop(deck, "exit") : cmd.deckLoop(deck, "beats", b))}
+          title={`${b}-beat loop from the last beat (press again to exit)`}>{b}</button>
       ))}
-      <button disabled={!active} onClick={() => cmd.deckLoop(deck, "halve")} title="Halve loop">½</button>
-      <button disabled={!active} onClick={() => cmd.deckLoop(deck, "double")} title="Double loop">2×</button>
-      <button className={d.loop_in != null ? "on" : ""} disabled={!d.loaded} onClick={() => cmd.deckLoop(deck, "mark")} title="Manual loop: press once for IN, again for OUT">{d.loop_in != null ? "OUT" : "IN"}</button>
-      {active && <button className="exit" onClick={() => cmd.deckLoop(deck, "exit")} title="Exit loop">{len != null ? fmt(len) : ""} ✕</button>}
+      <button className="pad" disabled={!active} onClick={() => cmd.deckLoop(deck, "halve")} title="Halve the loop">½</button>
+      <button className="pad" disabled={!active} onClick={() => cmd.deckLoop(deck, "double")} title="Double the loop">×2</button>
+      <button className={`pad ${d.loop_in != null ? "on" : ""}`} disabled={!d.loaded}
+        onClick={() => (active ? cmd.deckLoop(deck, "exit") : cmd.deckLoop(deck, "mark"))}
+        title={active ? "Exit the loop" : "Manual loop: press for IN, again for OUT"}>{active ? "EXIT" : d.loop_in != null ? "OUT" : "IN"}</button>
+    </div>
+  );
+}
+
+type PadMode = "cues" | "loop" | "sampler";
+
+/** Performance pads with modes, like a controller: hot cues, loops, sampler. */
+function PadSection({ deck }: { deck: number }) {
+  const [mode, setMode] = useState<PadMode>(() => (localStorage.getItem(`deckify-padmode-${deck}`) as PadMode) ?? "cues");
+  useEffect(() => localStorage.setItem(`deckify-padmode-${deck}`, mode), [deck, mode]);
+  const looping = useEngine((s) => s.snap?.decks[deck].loop_start != null);
+  const samplerOn = useEngine((s) => s.snap?.pads.some((p) => p.playing) ?? false);
+  return (
+    <div className="padsec">
+      <div className="padtabs">
+        {([["cues", "CUES"], ["loop", "LOOP"], ["sampler", "SAMPLER"]] as [PadMode, string][]).map(([m, l]) => (
+          <button key={m} className={`${mode === m ? "on" : ""} ${(m === "loop" && looping) || (m === "sampler" && samplerOn) ? "live" : ""}`} onClick={() => setMode(m)}>{l}</button>
+        ))}
+      </div>
+      {mode === "cues" && <HotCues deck={deck} />}
+      {mode === "loop" && <LoopPads deck={deck} />}
+      {mode === "sampler" && <SamplerPads deck={deck} />}
     </div>
   );
 }
@@ -537,6 +557,7 @@ function Meter({ level }: { level: number }) {
 }
 
 function Mixer({ auto }: { auto: boolean }) {
+  const [more, setMore] = useState(() => localStorage.getItem("deckify-mx-more") === "1");
   const x = useEngine((s) => s.snap?.crossfader ?? -1);
   const transitioning = useEngine((s) => s.snap?.transitioning ?? false);
   const p = useApp((s) => s.player);
@@ -546,8 +567,11 @@ function Mixer({ auto }: { auto: boolean }) {
         <Channel deck={0} />
         <Channel deck={1} />
       </div>
-      <FxRow />
-      <CueRow />
+      <button className={`mx-more ${more ? "on" : ""}`} onClick={() => { localStorage.setItem("deckify-mx-more", more ? "0" : "1"); setMore(!more); }}>FX & cue {more ? "▴" : "▾"}</button>
+      <div className={`mx-extra ${more ? "open" : ""}`}>
+        <FxRow />
+        <CueRow />
+      </div>
       <BeatMatch />
       <div className="xfader">
         <span>A</span>
@@ -718,55 +742,45 @@ function BeatMatch() {
 
 // ---------------- sampler ----------------
 
-function Sampler() {
+function SamplerPads({ deck }: { deck: number }) {
   const pads = useEngine((s) => s.snap?.pads ?? []);
   const [menu, setMenu] = useState<{ pad: number; x: number; y: number } | null>(null);
   const toast = useApp.getState().toast;
-  const capture = async (deck: number, pad: number, beats?: number) => {
+  const capture = async (pad: number, beats?: number) => {
     setMenu(null);
     try { toast(`Pad ${pad + 1}: ${await cmd.padCapture(deck, pad, beats)}`); } catch (e) { toast(String(e)); }
   };
   return (
-    <div className="sampler">
-      <div className="sampler-head">
-        <span className="sampler-title">SAMPLER</span>
-        <span className="dim small">Click to play · loops lock to the beat and layer · right-click to capture a loop · drag a track onto a pad</span>
-        <span className="spacer" />
-        <button className="text-btn" onClick={() => cmd.padsStop()}>Stop all</button>
-      </div>
-      <div className="pads">
+    <>
+      <div className="padgrid">
         {pads.map((p, i) => (
-          <button key={i} data-drop={`pad-${i}`} className={`spad ${p.loaded ? "loaded" : ""} ${p.playing ? "on" : ""} ${p.looped ? "loop" : ""}`}
+          <button key={i} data-drop={`pad-${i}`} className={`pad spad ${p.loaded ? "set" : ""} ${p.playing ? "on" : ""} ${p.looped ? "loop" : ""}`}
             onClick={() => cmd.padTrigger(i)}
             onContextMenu={(e) => { e.preventDefault(); setMenu({ pad: i, x: e.clientX, y: e.clientY }); }}
-            title={p.loaded ? `${p.name}${p.looped ? " (beat-locked loop)" : ""}` : "Empty: right-click to capture a loop, or drag a track here"}>
-            <span className="spad-n">{i + 1}</span>
-            <span className="spad-name">{p.loaded ? p.name : "empty"}</span>
-            {p.looped && <span className="spad-loop">⟲ {p.beats}</span>}
+            title={p.loaded ? `${p.name}${p.looped ? " (beat-locked loop)" : ""}. Right-click for options` : `Empty. Right-click to capture a loop from deck ${DECK_NAMES[deck]}, or drag a track here`}>
+            <span className="spad-name">{p.loaded ? p.name : "·"}</span>
+            {p.looped && <span className="spad-loop">⟲{p.beats}</span>}
             {p.playing && <i className="spad-prog" style={{ width: `${p.progress * 100}%` }} />}
           </button>
         ))}
       </div>
       {menu && (
-        <div className="menu" style={{ left: Math.min(menu.x, window.innerWidth - 220), top: Math.min(menu.y, window.innerHeight - 260) }} onPointerLeave={() => setMenu(null)}>
-          <div className="menu-head">Pad {menu.pad + 1}</div>
-          {[0, 1].map((d) => (
-            <div key={d}>
-              <button onClick={() => capture(d, menu.pad)}><span className={`deck-chip ${d ? "b" : "a"}`}>{DECK_NAMES[d]}</span> Capture active loop / 4 beats</button>
-              <button onClick={() => capture(d, menu.pad, 8)}><span className={`deck-chip ${d ? "b" : "a"}`}>{DECK_NAMES[d]}</span> Capture last 8 beats</button>
-              <button onClick={() => capture(d, menu.pad, 16)}><span className={`deck-chip ${d ? "b" : "a"}`}>{DECK_NAMES[d]}</span> Capture last 16 beats</button>
-            </div>
-          ))}
+        <div className="menu" style={{ left: Math.min(menu.x, window.innerWidth - 230), top: Math.min(menu.y, window.innerHeight - 230) }} onPointerLeave={() => setMenu(null)}>
+          <div className="menu-head">Pad {menu.pad + 1} · capture from deck {DECK_NAMES[deck]}</div>
+          <button onClick={() => capture(menu.pad)}>Active loop, or last 4 beats</button>
+          <button onClick={() => capture(menu.pad, 8)}>Last 8 beats</button>
+          <button onClick={() => capture(menu.pad, 16)}>Last 16 beats</button>
           <div className="sep" />
           <div className="menu-row">
             <span className="dim small">Volume</span>
             <Fader length={110} value={pads[menu.pad]?.gain ?? 0.8} max={1.5} onChange={(v) => cmd.padGain(menu.pad, v)} onReset={() => cmd.padGain(menu.pad, 0.8)} />
           </div>
           <button onClick={() => { cmd.padClear(menu.pad); setMenu(null); }}>Clear pad</button>
-          <button onClick={() => { cmd.padsReset(); setMenu(null); }}>Reset all pads to built-in sounds</button>
+          <button onClick={() => { cmd.padsStop(); setMenu(null); }}>Stop all pads</button>
+          <button onClick={() => { cmd.padsReset(); setMenu(null); }}>Reset pads to built-in sounds</button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
