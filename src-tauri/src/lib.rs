@@ -32,7 +32,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_session,
             commands::login,
-            commands::import_feishin,
             commands::logout,
             commands::api,
             commands::player_state,

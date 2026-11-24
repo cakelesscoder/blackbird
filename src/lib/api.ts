@@ -141,7 +141,6 @@ export const sub = <T = any>(endpoint: string, params?: Params) =>
 export const cmd = {
   getSession: () => invoke<SessionInfo | null>("get_session"),
   login: (url: string, user: string, password: string) => invoke<SessionInfo>("login", { url, user, password }),
-  importFeishin: () => invoke<SessionInfo>("import_feishin"),
   logout: () => invoke("logout"),
 
   playerState: () => invoke<PlayerView>("player_state"),

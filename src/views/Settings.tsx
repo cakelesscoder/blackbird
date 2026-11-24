@@ -1,0 +1,141 @@
+import { cmd } from "../lib/api";
+import { PANEL_TITLES, PanelId, useLayout } from "../lib/layout";
+import { useApp } from "../lib/store";
+import { palette, PRESETS, useTheme } from "../lib/theme";
+
+export function Settings() {
+  const t = useTheme();
+  const layout = useLayout();
+  const player = useApp((s) => s.player);
+  const session = useApp((s) => s.session);
+  const p = palette(t);
+
+  const slider = (label: string, value: number, min: number, max: number, step: number, on: (v: number) => void, fmt = (v: number) => String(v)) => (
+    <label className="set-row">
+      <span>{label}</span>
+      <input type="range" className="slider" min={min} max={max} step={step} value={value}
+        style={{ ["--p" as string]: `${((value - min) / (max - min)) * 100}%` }}
+        onChange={(e) => on(+e.target.value)} />
+      <span className="dim small val">{fmt(value)}</span>
+    </label>
+  );
+
+  return (
+    <div className="page settings">
+      <div className="page-head"><h1>Settings</h1></div>
+
+      <section className="set-card">
+        <h2>Appearance</h2>
+        <div className="set-row">
+          <span>Colours from</span>
+          <div className="seg">
+            <button className={t.source === "preset" ? "on" : ""} onClick={() => t.set({ source: "preset" })}>Theme</button>
+            <button className={t.source === "pywal" ? "on" : ""} onClick={() => t.set({ source: "pywal" })}>Pywal</button>
+          </div>
+        </div>
+
+        {t.source === "preset" ? (
+          <div className="swatches">
+            {Object.entries(PRESETS).map(([name, pal]) => (
+              <button key={name} className={`swatch ${t.preset === name ? "on" : ""}`} onClick={() => t.set({ preset: name })}
+                style={{ background: pal.bg, color: pal.text, borderColor: t.preset === name ? pal.accent : undefined }}>
+                <span className="sw-panel" style={{ background: pal.panel }}>
+                  <i style={{ background: pal.accent }} /><i style={{ background: pal.accent2 }} />
+                </span>
+                {name}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="pywal">
+            {t.walError && <div className="error small">{t.walError}</div>}
+            {t.wal && (
+              <>
+                <div className="dim small">Following ~/.cache/wal/colors.json. Re-run <code>wal</code> and the app updates live.</div>
+                <div className="set-row">
+                  <span>Accent</span>
+                  <WalPicker value={t.walAccent} onPick={(i) => t.set({ walAccent: i, accent: null })} colors={t.wal.colors} />
+                </div>
+                <div className="set-row">
+                  <span>Deck B accent</span>
+                  <WalPicker value={t.walAccent2} onPick={(i) => t.set({ walAccent2: i, accent2: null })} colors={t.wal.colors} />
+                </div>
+                <label className="set-row check">
+                  <input type="checkbox" checked={t.wallpaper} onChange={(e) => t.set({ wallpaper: e.target.checked })} />
+                  <span>Show wallpaper behind panels</span>
+                </label>
+                {t.wallpaper && (
+                  <>
+                    {slider("Wallpaper blur", t.wallBlur, 0, 60, 1, (v) => t.set({ wallBlur: v }), (v) => `${v}px`)}
+                    {slider("Wallpaper dim", t.wallDim, 0, 0.9, 0.05, (v) => t.set({ wallDim: v }), (v) => `${Math.round(v * 100)}%`)}
+                    {slider("Panel opacity", t.panelAlpha, 0.4, 1, 0.02, (v) => t.set({ panelAlpha: v }), (v) => `${Math.round(v * 100)}%`)}
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        <div className="set-row">
+          <span>Accent colours</span>
+          <input type="color" value={p.accent} onChange={(e) => t.set({ accent: e.target.value })} title="Main accent / deck A" />
+          <input type="color" value={p.accent2} onChange={(e) => t.set({ accent2: e.target.value })} title="Second accent / deck B" />
+          {(t.accent || t.accent2) && <button className="text-btn" onClick={() => t.set({ accent: null, accent2: null })}>Use theme accents</button>}
+        </div>
+        {slider("Panel gaps", t.gap, 0, 20, 1, (v) => t.set({ gap: v }), (v) => `${v}px`)}
+        {slider("Corner radius", t.radius, 0, 24, 1, (v) => t.set({ radius: v }), (v) => `${v}px`)}
+        {slider("Text size", t.fontScale, 0.85, 1.25, 0.05, (v) => t.set({ fontScale: v }), (v) => `${Math.round(v * 100)}%`)}
+        <div className="set-row"><span /><button className="text-btn" onClick={() => t.reset()}>Reset appearance</button></div>
+      </section>
+
+      <section className="set-card">
+        <h2>Layout</h2>
+        <p className="dim small">Drag a panel by its ⠿ handle (top-right, on hover). Drop it on a window edge to dock it there, next to another panel to stack with it, or anywhere else to float it.</p>
+        <div className="panel-toggles">
+          {(Object.keys(PANEL_TITLES) as PanelId[]).map((id) => (
+            <label key={id} className="check">
+              <input type="checkbox" checked={layout.panels[id].open} disabled={id === "player"} onChange={(e) => layout.setOpen(id, e.target.checked)} />
+              {PANEL_TITLES[id]} <span className="dim small">({layout.panels[id].place})</span>
+            </label>
+          ))}
+        </div>
+        <label className="set-row check">
+          <input type="checkbox" checked={layout.locked} onChange={(e) => layout.setLocked(e.target.checked)} />
+          <span>Lock layout (hide panel handles)</span>
+        </label>
+        <div className="set-row"><span /><button className="text-btn" onClick={() => layout.reset()}>Reset layout</button></div>
+      </section>
+
+      {player && (
+        <section className="set-card">
+          <h2>Playback</h2>
+          <label className="set-row check">
+            <input type="checkbox" checked={player.dj_mode} onChange={(e) => cmd.setDjMode(e.target.checked)} />
+            <span>DJ mode <span className="dim small">(analyses each track for BPM, beat grid and waveform; off = lean listening)</span></span>
+          </label>
+          {slider("Crossfade", player.crossfade, 0, 16, 1, (v) => cmd.setCrossfade(v, player.sync_mix), (v) => (v ? `${v}s` : "Gapless"))}
+          <label className="set-row check">
+            <input type="checkbox" checked={player.sync_mix} onChange={(e) => cmd.setCrossfade(player.crossfade, e.target.checked)} />
+            <span>Beat-match crossfades</span>
+          </label>
+        </section>
+      )}
+
+      <section className="set-card">
+        <h2>Server</h2>
+        <div className="set-row"><span>Connected to</span><span>{session?.name ? `${session.name} · ` : ""}{session?.url} as <b>{session?.user}</b></span></div>
+        <div className="set-row"><span /><button className="btn danger small" onClick={async () => { await cmd.logout(); useApp.setState({ session: null }); }}>Sign out</button></div>
+      </section>
+    </div>
+  );
+}
+
+function WalPicker({ value, onPick, colors }: { value: number; onPick: (i: number) => void; colors: Record<string, string> }) {
+  return (
+    <div className="wal-picker">
+      {Array.from({ length: 16 }, (_, i) => (
+        <button key={i} className={value === i ? "on" : ""} style={{ background: colors[`color${i}`] }} title={`color${i}`} onClick={() => onPick(i)} />
+      ))}
+    </div>
+  );
+}

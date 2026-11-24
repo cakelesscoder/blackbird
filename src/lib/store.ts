@@ -21,7 +21,8 @@ export type Route =
   | { name: "favorites" }
   | { name: "search"; q: string }
   | { name: "downloads" }
-  | { name: "dj" };
+  | { name: "dj" }
+  | { name: "settings" };
 
 interface AppState {
   session: SessionInfo | null;

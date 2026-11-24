@@ -55,12 +55,6 @@ pub async fn login(core: S<'_>, url: String, user: String, password: String) -> 
 }
 
 #[tauri::command]
-pub async fn import_feishin(core: S<'_>) -> R<SessionInfo> {
-    let session = crate::subsonic::import_feishin().map_err(err)?;
-    activate(&core, session).await
-}
-
-#[tauri::command]
 pub fn logout(core: S<'_>) {
     *core.api.write() = None;
     let _ = std::fs::remove_file(config::session_path());

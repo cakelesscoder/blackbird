@@ -1,6 +1,5 @@
 //! Minimal Subsonic/OpenSubsonic client (Navidrome).
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context};
@@ -115,67 +114,4 @@ impl Subsonic {
     pub async fn ping(&self) -> anyhow::Result<()> {
         self.get("ping", &[]).await.map(|_| ())
     }
-}
-
-/// Pull the first Navidrome/Subsonic server out of Feishin's localStorage.
-/// Feishin keeps `u=..&s=..&t=..` token credentials, which are exactly what we need.
-pub fn import_feishin() -> anyhow::Result<Session> {
-    let dir = dirs::config_dir()
-        .ok_or_else(|| anyhow!("no config dir"))?
-        .join("feishin/Local Storage/leveldb");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .with_context(|| format!("Feishin data not found at {}", dir.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("ldb" | "log")))
-        .collect();
-    // Newest data last so it wins.
-    files.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
-    let mut found: Option<Session> = None;
-    for f in files {
-        let Ok(bytes) = std::fs::read(&f) else { continue };
-        // localStorage values are stored as (mostly) plain bytes; scan for server objects.
-        let text = String::from_utf8_lossy(&bytes);
-        let mut rest: &str = &text;
-        while let Some(i) = rest.find("\"credential\":\"") {
-            let chunk = &rest[i..];
-            let end = chunk.find('}').unwrap_or(chunk.len());
-            let obj = &chunk[..end];
-            if let Some(s) = parse_feishin_server(obj) {
-                found = Some(s);
-            }
-            rest = &chunk[14..];
-        }
-    }
-    found.ok_or_else(|| anyhow!("no saved Feishin server with a token found"))
-}
-
-fn field<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
-    let pat = format!("\"{key}\":\"");
-    let i = obj.find(&pat)? + pat.len();
-    let j = obj[i..].find('"')?;
-    Some(&obj[i..i + j])
-}
-
-fn parse_feishin_server(obj: &str) -> Option<Session> {
-    let cred = field(obj, "credential")?;
-    let url = field(obj, "url")?;
-    let mut user = None;
-    let mut salt = None;
-    let mut token = None;
-    for kv in cred.split('&') {
-        match kv.split_once('=') {
-            Some(("u", v)) => user = Some(v.to_string()),
-            Some(("s", v)) => salt = Some(v.to_string()),
-            Some(("t", v)) => token = Some(v.to_string()),
-            _ => {}
-        }
-    }
-    let user = field(obj, "username").map(str::to_string).or(user)?;
-    Some(Session {
-        url: normalize_url(url),
-        user,
-        token: token?,
-        salt: salt?,
-        name: field(obj, "name").map(str::to_string),
-    })
 }

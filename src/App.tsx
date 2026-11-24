@@ -1,0 +1,115 @@
+import { useEffect, useState } from "react";
+import { cmd } from "./lib/api";
+import { PanelId, Place } from "./lib/layout";
+import { useApp, useEngine } from "./lib/store";
+import { Shell, useWindowSize } from "./components/Shell";
+import { PlayerBar } from "./components/PlayerBar";
+import { Sidebar } from "./components/Sidebar";
+import { EqPanel, NowPlayingPanel, QueuePanel } from "./components/Panels";
+import { ContextMenu, Toasts } from "./components/ContextMenu";
+import { IBack, IForward, ISearch } from "./components/Icons";
+import { Login } from "./views/Login";
+import { Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search } from "./views/Library";
+import { DjView } from "./views/Dj";
+import { Settings } from "./views/Settings";
+
+export default function App() {
+  const ready = useApp((s) => s.ready);
+  const session = useApp((s) => s.session);
+  useWindowSize();
+  useKeys();
+  if (!ready) return null;
+  if (!session) return <Login />;
+  return (
+    <>
+      <Shell main={<Main />} render={renderPanel} />
+      <ContextMenu />
+      <Toasts />
+      <OutputError />
+    </>
+  );
+}
+
+function renderPanel(id: PanelId, _place: Place) {
+  switch (id) {
+    case "nav": return <Sidebar />;
+    case "player": return <PlayerBar />;
+    case "queue": return <QueuePanel />;
+    case "eq": return <EqPanel />;
+    case "nowplaying": return <NowPlayingPanel />;
+  }
+}
+
+function Main() {
+  const route = useApp((s) => s.route);
+  const dj = route.name === "dj";
+  return (
+    <div className="main">
+      <TopBar />
+      <div className={`scroll main-scroll ${dj ? "no-pad" : ""}`} key={dj ? "dj" : "lib"}>
+        <RouteView />
+      </div>
+    </div>
+  );
+}
+
+function RouteView() {
+  const r = useApp((s) => s.route);
+  switch (r.name) {
+    case "home": return <Home />;
+    case "albums": return <Albums />;
+    case "artists": return <Artists />;
+    case "artist": return <ArtistView id={r.id} />;
+    case "album": return <AlbumView id={r.id} />;
+    case "playlists": return <Playlists />;
+    case "playlist": return <PlaylistView id={r.id} />;
+    case "favorites": return <Favorites />;
+    case "search": return <Search q={r.q} />;
+    case "downloads": return <Downloads />;
+    case "dj": return <DjView />;
+    default: return <Settings />;
+  }
+}
+
+function TopBar() {
+  const { back, forward, go, history, future, route } = useApp();
+  const [q, setQ] = useState(route.name === "search" ? route.q : "");
+  useEffect(() => {
+    if (!q.trim()) return;
+    const t = setTimeout(() => go({ name: "search", q }), 300);
+    return () => clearTimeout(t);
+  }, [q, go]);
+  return (
+    <div className="topbar">
+      <button className="icon-btn" disabled={!history.length} onClick={back}><IBack size={16} /></button>
+      <button className="icon-btn" disabled={!future.length} onClick={forward}><IForward size={16} /></button>
+      <div className="search-box">
+        <ISearch size={14} />
+        <input id="global-search" placeholder="Search artists, albums, tracks  (Ctrl+F)" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+    </div>
+  );
+}
+
+function OutputError() {
+  const err = useEngine((s) => s.snap?.output_error);
+  if (!err) return null;
+  return <div className="output-error">Audio output problem: {err}</div>;
+}
+
+function useKeys() {
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (e.code === "Space") { e.preventDefault(); cmd.togglePlay(); }
+      else if (e.ctrlKey && e.key === "f") { e.preventDefault(); document.getElementById("global-search")?.focus(); }
+      else if (e.altKey && e.key === "ArrowLeft") useApp.getState().back();
+      else if (e.altKey && e.key === "ArrowRight") useApp.getState().forward();
+      else if (e.ctrlKey && e.key === "ArrowRight") cmd.next();
+      else if (e.ctrlKey && e.key === "ArrowLeft") cmd.prev();
+    };
+    window.addEventListener("keydown", f);
+    return () => window.removeEventListener("keydown", f);
+  }, []);
+}

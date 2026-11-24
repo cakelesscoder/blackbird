@@ -1,0 +1,138 @@
+import { memo, useMemo, useRef, useState, useEffect } from "react";
+import { cmd, Song } from "../lib/api";
+import { useApp } from "../lib/store";
+import { fmtTime } from "../lib/util";
+import { ICheck } from "./Icons";
+
+interface Props {
+  songs: Song[];
+  showAlbum?: boolean;
+  showArtist?: boolean;
+  showCover?: boolean;
+  numbered?: "track" | "index";
+  /** Group album tracks by disc. */
+  discs?: boolean;
+}
+
+const ROW_H = 34;
+
+/** Virtualised, compact track list. Double-click plays, right-click for the menu. */
+export const TrackTable = memo(function TrackTable({ songs, showAlbum = true, showArtist = true, numbered = "index", discs }: Props) {
+  const playing = useApp((s) => {
+    const p = s.player;
+    return p ? p.deck_songs[p.active]?.id : undefined;
+  });
+  const downloads = useApp((s) => s.downloads);
+  const [sel, setSel] = useState<Set<number>>(new Set());
+  const [anchor, setAnchor] = useState<number | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [range, setRange] = useState([0, 60]);
+
+  // Rows with optional disc headers.
+  const rows = useMemo(() => {
+    const out: ({ kind: "song"; i: number } | { kind: "disc"; n: number })[] = [];
+    const multi = discs && new Set(songs.map((s) => s.discNumber ?? 1)).size > 1;
+    let last: number | undefined;
+    songs.forEach((s, i) => {
+      if (multi && s.discNumber !== last) {
+        last = s.discNumber;
+        out.push({ kind: "disc", n: s.discNumber ?? 1 });
+      }
+      out.push({ kind: "song", i });
+    });
+    return out;
+  }, [songs, discs]);
+
+  useEffect(() => {
+    const el = scroller.current?.closest(".scroll") as HTMLElement | null;
+    if (!el) return;
+    const tableTop = () => scroller.current!.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+    const f = () => {
+      const top = el.scrollTop - tableTop();
+      const start = Math.max(0, Math.floor(top / ROW_H) - 10);
+      const end = start + Math.ceil(el.clientHeight / ROW_H) + 20;
+      setRange(([a, b]) => (a === start && b === end ? [a, b] : [start, end]));
+    };
+    f();
+    el.addEventListener("scroll", f, { passive: true });
+    window.addEventListener("resize", f);
+    return () => {
+      el.removeEventListener("scroll", f);
+      window.removeEventListener("resize", f);
+    };
+  }, [rows.length]);
+
+  const click = (e: React.MouseEvent, i: number) => {
+    const next = new Set(e.ctrlKey || e.metaKey ? sel : []);
+    if (e.shiftKey && anchor != null) {
+      const [a, b] = [Math.min(anchor, i), Math.max(anchor, i)];
+      for (let k = a; k <= b; k++) next.add(k);
+    } else if ((e.ctrlKey || e.metaKey) && sel.has(i)) {
+      next.delete(i);
+    } else {
+      next.add(i);
+      setAnchor(i);
+    }
+    setSel(next);
+  };
+
+  const context = (e: React.MouseEvent, i: number) => {
+    e.preventDefault();
+    const picked = sel.has(i) ? [...sel].sort((a, b) => a - b).map((k) => songs[k]) : [songs[i]];
+    if (!sel.has(i)) setSel(new Set([i]));
+    useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: picked } });
+  };
+
+  const dragStart = (e: React.DragEvent, i: number) => {
+    const picked = sel.has(i) ? [...sel].sort((a, b) => a - b).map((k) => songs[k]) : [songs[i]];
+    e.dataTransfer.setData("application/x-deckdrome-songs", JSON.stringify(picked));
+    e.dataTransfer.effectAllowed = "copy";
+  };
+
+  const cols = `36px minmax(160px, 2fr) ${showArtist ? "minmax(100px, 1.2fr)" : ""} ${showAlbum ? "minmax(100px, 1.2fr)" : ""} 22px 54px`;
+  const [a, b] = range;
+  return (
+    <div className="tracks" ref={scroller} style={{ ["--cols" as string]: cols }}>
+      <div className="tr head">
+        <span className="num">#</span>
+        <span>Title</span>
+        {showArtist && <span>Artist</span>}
+        {showAlbum && <span>Album</span>}
+        <span />
+        <span className="dur">Time</span>
+      </div>
+      <div style={{ height: rows.length * ROW_H, position: "relative" }}>
+        {rows.slice(a, b).map((r, k) => {
+          const top = (a + k) * ROW_H;
+          if (r.kind === "disc")
+            return (
+              <div key={`d${r.n}`} className="tr disc" style={{ top }}>
+                Disc {r.n}
+              </div>
+            );
+          const s = songs[r.i];
+          const isPlaying = s.id === playing;
+          return (
+            <div
+              key={`${s.id}-${r.i}`}
+              className={`tr ${sel.has(r.i) ? "sel" : ""} ${isPlaying ? "playing" : ""}`}
+              style={{ top }}
+              onClick={(e) => click(e, r.i)}
+              onDoubleClick={() => cmd.playQueue(songs, r.i)}
+              onContextMenu={(e) => context(e, r.i)}
+              draggable
+              onDragStart={(e) => dragStart(e, r.i)}
+            >
+              <span className="num">{isPlaying ? <span className="eq-anim"><i /><i /><i /></span> : numbered === "track" ? s.track ?? "" : r.i + 1}</span>
+              <span className="title">{s.title}</span>
+              {showArtist && <span className="dim">{s.artist}</span>}
+              {showAlbum && <span className="dim">{s.album}</span>}
+              <span className="dl">{downloads.has(s.id) && <ICheck size={12} />}</span>
+              <span className="dur dim">{fmtTime(s.duration)}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
