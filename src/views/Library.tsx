@@ -4,6 +4,7 @@ import { useApp } from "../lib/store";
 import { coverUrl, fmtBytes, fmtDuration } from "../lib/util";
 import { TrackTable } from "../components/TrackTable";
 import { IDownload, IPlay, IShuffle, ITrash } from "../components/Icons";
+import { getAlbum, getArtist, isLocal, local } from "../lib/source";
 
 function useAsync<T>(f: () => Promise<T>, deps: unknown[]): { data: T | null; error: string | null; loading: boolean } {
   const [st, set] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: true });
@@ -29,8 +30,8 @@ export function AlbumCard({ a }: { a: Album }) {
   const go = useApp((s) => s.go);
   const play = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    const r = await sub("getAlbum", { id: a.id });
-    cmd.playQueue(r.album.song ?? [], 0);
+    const al = await getAlbum(a.id);
+    cmd.playQueue(al.song ?? [], 0);
   };
   return (
     <div className="card" onClick={() => go({ name: "album", id: a.id })}>
@@ -171,15 +172,15 @@ export function Artists() {
 }
 
 export function ArtistView({ id }: { id: string }) {
-  const { data, error } = useAsync(() => sub("getArtist", { id }).then((r) => r.artist as Artist), [id]);
+  const { data, error } = useAsync(() => getArtist(id), [id]);
   const top = useAsync(
-    () => (data ? sub("getTopSongs", { artist: data.name, count: 10 }).then((r) => (r.topSongs?.song ?? []) as Song[]) : Promise.resolve([] as Song[])),
+    () => (data && !isLocal(id) ? sub("getTopSongs", { artist: data.name, count: 10 }).then((r) => (r.topSongs?.song ?? []) as Song[]) : Promise.resolve([] as Song[])),
     [data?.name],
   );
   if (!data) return <div className="page"><Loading error={error} /></div>;
   const albums = [...(data.album ?? [])].sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
   const playAll = async (shuffle: boolean) => {
-    const all = (await Promise.all(albums.map((a) => sub("getAlbum", { id: a.id })))).flatMap((r) => r.album.song as Song[]);
+    const all = (await Promise.all(albums.map((a) => getAlbum(a.id)))).flatMap((al) => (al.song ?? []) as Song[]);
     if (shuffle) all.sort(() => Math.random() - 0.5);
     cmd.playQueue(all, 0);
   };
@@ -235,7 +236,7 @@ function DownloadButton({ songs }: { songs: Song[] }) {
 
 export function AlbumView({ id }: { id: string }) {
   const go = useApp((s) => s.go);
-  const { data, error } = useAsync(() => sub("getAlbum", { id }).then((r) => r.album as Album), [id]);
+  const { data, error } = useAsync(() => getAlbum(id), [id]);
   if (!data) return <div className="page"><Loading error={error} /></div>;
   const songs = data.song ?? [];
   return (
@@ -253,7 +254,7 @@ export function AlbumView({ id }: { id: string }) {
             <button className="btn accent" onClick={() => cmd.playQueue(songs, 0)}><IPlay size={14} /> Play</button>
             <button className="btn" onClick={() => cmd.playQueue([...songs].sort(() => Math.random() - 0.5), 0)}><IShuffle size={14} /> Shuffle</button>
             <button className="btn" onClick={() => cmd.queueAdd(songs)}>Add to queue</button>
-            <DownloadButton songs={songs} />
+            {!isLocal(id) && <DownloadButton songs={songs} />}
           </div>
         </div>
       </div>
@@ -332,10 +333,17 @@ export function Favorites() {
 }
 
 export function Search({ q }: { q: string }) {
-  const { data, error } = useAsync(
-    () => (q.trim() ? sub("search3", { query: q, artistCount: 12, albumCount: 24, songCount: 80 }).then((r) => r.searchResult3 ?? {}) : Promise.resolve({})),
-    [q],
-  );
+  const hasServer = useApp((s) => !!s.session);
+  const { data, error } = useAsync(async () => {
+    if (!q.trim()) return {};
+    // Search the server and the local library together.
+    const [srv, loc] = await Promise.all([
+      hasServer ? sub("search3", { query: q, artistCount: 12, albumCount: 24, songCount: 80 }).then((r) => r.searchResult3 ?? {}).catch(() => ({})) : Promise.resolve({}),
+      local.search(q).catch(() => ({ artist: [], album: [], song: [] })),
+    ]);
+    const s = srv as { artist?: Artist[]; album?: Album[]; song?: Song[] };
+    return { artist: [...(s.artist ?? []), ...loc.artist], album: [...(s.album ?? []), ...loc.album], song: [...(s.song ?? []), ...loc.song] };
+  }, [q, hasServer]);
   const go = useApp((s) => s.go);
   if (!data) return <div className="page"><Loading error={error} /></div>;
   const { artist = [], album = [], song = [] } = data as { artist?: Artist[]; album?: Album[]; song?: Song[] };

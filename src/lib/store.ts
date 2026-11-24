@@ -22,7 +22,8 @@ export type Route =
   | { name: "search"; q: string }
   | { name: "downloads" }
   | { name: "dj" }
-  | { name: "settings" };
+  | { name: "settings" }
+  | { name: "local" };
 
 interface AppState {
   session: SessionInfo | null;
@@ -37,6 +38,11 @@ interface AppState {
   progress: DownloadProgress[];
   toasts: { id: number; text: string }[];
   menu: { x: number; y: number; songs: Song[]; queueIndex?: number } | null;
+  /** Running without a Navidrome server. */
+  localOnly: boolean;
+  localStatus: import("./source").LocalStatus | null;
+  /** Bumped when the local index changes, so views refetch. */
+  localVersion: number;
 
   go: (r: Route) => void;
   back: () => void;
@@ -58,6 +64,9 @@ export const useApp = create<AppState>((set, get) => ({
   progress: [],
   toasts: [],
   menu: null,
+  localOnly: localStorage.getItem("deckify-local-only") === "1",
+  localStatus: null,
+  localVersion: 0,
 
   go: (r) => {
     const cur = get().route;
@@ -116,6 +125,17 @@ export async function initStore() {
   await listen<string>("toast", (e) => useApp.getState().toast(e.payload));
   await listen<DownloadProgress[]>("downloads", (e) => useApp.setState({ progress: e.payload }));
   await listen("downloads-changed", () => useApp.getState().refreshDownloads());
+  const { local } = await import("./source");
+  const refreshLocal = () => local.status().then((localStatus) => useApp.setState({ localStatus }));
+  refreshLocal();
+  await listen<{ done: number; total: number }>("local-scan", (e) => {
+    const st = useApp.getState().localStatus;
+    useApp.setState({ localStatus: st ? { ...st, scanning: e.payload.done < e.payload.total, done: e.payload.done, total: e.payload.total } : st });
+  });
+  await listen("local-changed", () => {
+    refreshLocal();
+    useApp.setState({ localVersion: useApp.getState().localVersion + 1 });
+  });
   await listen<{ deck: number; loadId: number }>("deck-analysis", (e) => fetchWave(e.payload.deck, e.payload.loadId));
 }
 

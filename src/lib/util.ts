@@ -23,7 +23,13 @@ export function fmtBytes(n: number): string {
   return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
+const WINDOWS = navigator.userAgent.includes("Windows");
+
 export function coverUrl(id: string | undefined, size = 300): string | undefined {
+  if (id?.startsWith("la-")) {
+    // Local album art via the app's custom protocol (Windows webviews use http://<scheme>.localhost).
+    return WINDOWS ? `http://deckify-cover.localhost/${id}` : `deckify-cover://localhost/${id}`;
+  }
   const s = useApp.getState().session;
   if (!id || !s) return undefined;
   return `${s.url}/rest/getCoverArt?id=${encodeURIComponent(id)}&size=${size}&${s.auth}`;

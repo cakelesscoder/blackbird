@@ -53,3 +53,4 @@ export const IMix = mk(<><path d="M4 18c4 0 6-12 10-12h6" /><path d="M4 6c4 0 6 
 export const ILock = mk(<><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>);
 export const IUnlock = mk(<><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 7.5-2" /></>);
 export const IFloat = mk(<><rect x="3" y="7" width="13" height="13" rx="2" /><path d="M8 3h11a2 2 0 0 1 2 2v11" /></>);
+export const IFolder = mk(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />);

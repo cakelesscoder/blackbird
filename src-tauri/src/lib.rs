@@ -2,6 +2,7 @@ pub mod audio;
 mod commands;
 mod config;
 mod downloads;
+mod library;
 mod player;
 mod subsonic;
 
@@ -37,6 +38,24 @@ fn dev_ctl(app: tauri::AppHandle) {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        // Local album art: deckify-cover://localhost/<album id>
+        .register_asynchronous_uri_scheme_protocol("deckify-cover", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let id = request.uri().path().trim_start_matches('/').to_string();
+            std::thread::spawn(move || {
+                let core = app.state::<Arc<Core>>();
+                let resp = match core.local.cover(&id) {
+                    Some((bytes, mime)) => tauri::http::Response::builder()
+                        .header(tauri::http::header::CONTENT_TYPE, mime)
+                        .header(tauri::http::header::CACHE_CONTROL, "max-age=86400")
+                        .header(tauri::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .body(bytes),
+                    None => tauri::http::Response::builder().status(404).body(Vec::new()),
+                };
+                responder.respond(resp.expect("valid response"));
+            });
+        })
         .setup(|app| {
             let engine = Arc::new(Mutex::new(Engine::new(48000)));
             if let Err(e) = audio::output::start(engine.clone()) {
@@ -96,6 +115,15 @@ pub fn run() {
             commands::delete_download,
             commands::downloads_dir,
             commands::read_pywal,
+            commands::local_status,
+            commands::local_set_folders,
+            commands::local_rescan,
+            commands::local_albums,
+            commands::local_album,
+            commands::local_artists,
+            commands::local_artist,
+            commands::local_tracks,
+            commands::local_search,
             commands::pywal_wallpaper,
             commands::dev_log,
         ])

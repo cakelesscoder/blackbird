@@ -48,6 +48,7 @@ export function ContextMenu() {
     close();
   };
   const allDownloaded = songs.every((s) => downloads.has(s.id));
+  const anyServer = songs.some((s) => !s.id.startsWith("lt-"));
   const starred = one?.starred;
 
   return (
@@ -65,7 +66,7 @@ export function ContextMenu() {
         </>
       )}
       <div className="sep" />
-      {!allDownloaded ? (
+      {!anyServer ? null : !allDownloaded ? (
         <button onClick={act(() => cmd.downloadSongs(songs).then(() => toast(`Downloading ${songs.length > 1 ? songs.length + " tracks" : `"${songs[0].title}"`}`)))}>
           Download{songs.length > 1 ? ` ${songs.length}` : ""}
         </button>
@@ -74,7 +75,7 @@ export function ContextMenu() {
           Remove download
         </button>
       )}
-      {one && (
+      {one && anyServer && (
         <button onClick={act(() => sub(starred ? "unstar" : "star", { id: one.id }).then(() => toast(starred ? "Removed from favourites" : "Added to favourites")))}>
           {starred ? "Unfavourite" : "Favourite"}
         </button>

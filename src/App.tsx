@@ -13,14 +13,16 @@ import { Login } from "./views/Login";
 import { Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search } from "./views/Library";
 import { DjView } from "./views/Dj";
 import { Settings } from "./views/Settings";
+import { LocalView } from "./views/Local";
 
 export default function App() {
   const ready = useApp((s) => s.ready);
   const session = useApp((s) => s.session);
+  const localOnly = useApp((s) => s.localOnly);
   useWindowSize();
   useKeys();
   if (!ready) return null;
-  if (!session) return <Login />;
+  if (!session && !localOnly) return <Login />;
   return (
     <>
       <Shell main={<Main />} render={renderPanel} />
@@ -57,7 +59,11 @@ function Main() {
 
 function RouteView() {
   const r = useApp((s) => s.route);
+  const server = useApp((s) => !!s.session);
+  // Without a server, the server-backed pages fall back to the local library.
+  if (!server && ["home", "albums", "artists", "playlists", "playlist", "favorites", "downloads"].includes(r.name)) return <LocalView />;
   switch (r.name) {
+    case "local": return <LocalView />;
     case "home": return <Home />;
     case "albums": return <Albums />;
     case "artists": return <Artists />;

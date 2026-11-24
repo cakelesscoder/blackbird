@@ -2,6 +2,7 @@ import { cmd } from "../lib/api";
 import { PANEL_TITLES, PanelId, useLayout } from "../lib/layout";
 import { useApp } from "../lib/store";
 import { palette, PRESETS, useTheme } from "../lib/theme";
+import { LocalFolders } from "./Local";
 
 export function Settings() {
   const t = useTheme();
@@ -30,7 +31,7 @@ export function Settings() {
           <span>Colours from</span>
           <div className="seg">
             <button className={t.source === "preset" ? "on" : ""} onClick={() => t.set({ source: "preset" })}>Theme</button>
-            <button className={t.source === "pywal" ? "on" : ""} onClick={() => t.set({ source: "pywal" })}>Pywal</button>
+            {!navigator.userAgent.includes("Windows") && <button className={t.source === "pywal" ? "on" : ""} onClick={() => t.set({ source: "pywal" })}>Pywal</button>}
           </div>
         </div>
 
@@ -125,9 +126,21 @@ export function Settings() {
       )}
 
       <section className="set-card">
+        <h2>Local music</h2>
+        <p className="dim small">Folders on this computer. Local tracks show up under Local Files and in search, and work in DJ mode.</p>
+        <LocalFolders />
+      </section>
+
+      <section className="set-card">
         <h2>Server</h2>
-        <div className="set-row"><span>Connected to</span><span>{session?.name ? `${session.name} · ` : ""}{session?.url} as <b>{session?.user}</b></span></div>
-        <div className="set-row"><span /><button className="btn danger small" onClick={async () => { await cmd.logout(); useApp.setState({ session: null }); }}>Sign out</button></div>
+        {session ? (
+          <>
+            <div className="set-row"><span>Connected to</span><span>{session.name ? `${session.name} · ` : ""}{session.url} as <b>{session.user}</b></span></div>
+            <div className="set-row"><span /><button className="btn danger small" onClick={async () => { await cmd.logout(); useApp.setState({ session: null }); }}>Sign out</button></div>
+          </>
+        ) : (
+          <div className="set-row"><span>Not connected</span><button className="btn small accent" onClick={() => { localStorage.removeItem("deckify-local-only"); useApp.setState({ localOnly: false }); }}>Connect to a Navidrome server…</button></div>
+        )}
       </section>
     </div>
   );

@@ -526,3 +526,11 @@ button.deck-bpm.corrected span { color: var(--accent); }
 
 .playerbar { grid-template-columns: minmax(150px, 1fr) minmax(260px, 1.7fr) minmax(170px, auto); }
 .pb-right { min-width: 0; }
+
+/* local library */
+.local-folders { display: flex; flex-direction: column; gap: 6px; }
+.folder-row { display: flex; align-items: center; gap: 8px; background: var(--panel-3); border-radius: 8px; padding: 4px 4px 4px 10px; }
+.folder-path { flex: 1; font-family: ui-monospace, monospace; font-size: .85em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folders-details summary { cursor: pointer; margin-bottom: 6px; }
+.or { display: flex; align-items: center; gap: 8px; color: var(--text-faint); font-size: .85em; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }

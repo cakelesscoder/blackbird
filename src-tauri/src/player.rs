@@ -24,6 +24,7 @@ use crate::audio::engine::{Engine, EngineSnapshot};
 use crate::audio::net;
 use crate::config::{self, Settings};
 use crate::downloads::Downloads;
+use crate::library::Library;
 use crate::subsonic::Subsonic;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -223,6 +224,7 @@ pub struct Core {
     pub player: Mutex<Player>,
     pub api: RwLock<Option<Subsonic>>,
     pub downloads: Arc<Downloads>,
+    pub local: Arc<Library>,
     bpm_overrides: Mutex<std::collections::HashMap<String, f64>>,
 }
 
@@ -244,6 +246,7 @@ impl Core {
             player: Mutex::new(Player::new(settings)),
             api: RwLock::new(None),
             downloads: Downloads::new(),
+            local: Library::new(),
             bpm_overrides: Mutex::new(config::load(&config::bpm_overrides_path()).unwrap_or_default()),
         })
     }
@@ -294,7 +297,10 @@ impl Core {
 
     fn load_thread(self: Arc<Self>, deck: usize, song: Song, load_id: u64, cancel: Arc<AtomicBool>) {
         let result = (|| -> anyhow::Result<()> {
-            let local = self.downloads.local_path(&song.id);
+            let local = self.local.path_of(&song.id).or_else(|| self.downloads.local_path(&song.id));
+            if song.id.starts_with("lt-") && local.is_none() {
+                anyhow::bail!("file is missing from your local library (moved or deleted?)");
+            }
             let (source, ext): (Box<dyn MediaSource>, Option<String>) = match &local {
                 Some(path) => (
                     Box::new(std::fs::File::open(path)?),
@@ -928,6 +934,9 @@ impl Core {
                 let Some(song) = p.deck_song[d].clone() else { continue };
                 let (playing, len) = (e.decks[d].playing, e.decks[d].length_secs());
                 let st = &mut p.scrobble[d];
+                if song.id.starts_with("lt-") {
+                    continue; // local files aren't on the server
+                }
                 if playing && !st.now_playing_sent && st.played > 2.0 {
                     st.now_playing_sent = true;
                     scrobbles.push((song.id.clone(), false));

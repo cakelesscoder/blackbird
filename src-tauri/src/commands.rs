@@ -305,6 +305,80 @@ pub fn downloads_dir(core: S<'_>) -> String {
     core.downloads.root.display().to_string()
 }
 
+// ---------- local library ----------
+
+#[derive(Serialize)]
+pub struct LocalStatus {
+    folders: Vec<String>,
+    scanning: bool,
+    done: usize,
+    total: usize,
+    tracks: usize,
+}
+
+#[tauri::command]
+pub fn local_status(core: S<'_>) -> LocalStatus {
+    let l = &core.local;
+    LocalStatus {
+        folders: l.folders().iter().map(|p| p.display().to_string()).collect(),
+        scanning: l.scanning.load(std::sync::atomic::Ordering::Relaxed),
+        done: l.done.load(std::sync::atomic::Ordering::Relaxed),
+        total: l.total.load(std::sync::atomic::Ordering::Relaxed),
+        tracks: l.track_count(),
+    }
+}
+
+/// Replace the folder list and rescan in the background.
+#[tauri::command]
+pub fn local_set_folders(core: S<'_>, folders: Vec<String>) {
+    core.local.set_folders(folders.into_iter().map(std::path::PathBuf::from).collect());
+    local_rescan(core);
+}
+
+#[tauri::command]
+pub fn local_rescan(core: S<'_>) {
+    let core = core.inner().clone();
+    std::thread::spawn(move || {
+        let app = core.app.clone();
+        core.local.scan(|done, total| {
+            use tauri::Emitter;
+            let _ = app.emit("local-scan", serde_json::json!({ "done": done, "total": total }));
+        });
+        use tauri::Emitter;
+        let _ = core.app.emit("local-changed", ());
+    });
+}
+
+#[tauri::command]
+pub fn local_albums(core: S<'_>, sort: Option<String>) -> Value {
+    core.local.albums(sort.as_deref().unwrap_or("alphabeticalByName"))
+}
+
+#[tauri::command]
+pub fn local_album(core: S<'_>, id: String) -> R<Value> {
+    core.local.album(&id).ok_or_else(|| "album not found".into())
+}
+
+#[tauri::command]
+pub fn local_artists(core: S<'_>) -> Value {
+    core.local.artists()
+}
+
+#[tauri::command]
+pub fn local_artist(core: S<'_>, id: String) -> R<Value> {
+    core.local.artist(&id).ok_or_else(|| "artist not found".into())
+}
+
+#[tauri::command]
+pub fn local_tracks(core: S<'_>) -> Value {
+    core.local.tracks()
+}
+
+#[tauri::command]
+pub fn local_search(core: S<'_>, q: String) -> Value {
+    core.local.search(&q)
+}
+
 // ---------- theming ----------
 
 fn wal_dir() -> std::path::PathBuf {
