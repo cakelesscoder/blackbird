@@ -269,8 +269,10 @@ function DeckPanel({ deck }: { deck: number }) {
           <div className="deck-title">{song?.title ?? "Empty deck"}</div>
           <div className="deck-artist">{song?.artist ?? "Drag a track here"}</div>
         </div>
-        <KeyReadout deck={deck} />
-        <BpmReadout deck={deck} />
+        <div className="deck-stats">
+          <BpmReadout deck={deck} />
+          <KeyReadout deck={deck} />
+        </div>
       </div>
       <Overview deck={deck} />
       <div className="deck-times">

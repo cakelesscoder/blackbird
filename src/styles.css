@@ -510,3 +510,14 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .phrase .dots i { height: 5px; border-radius: 1px; background: var(--panel-3); }
 .phrase.deck-0 .dots i.on { background: var(--accent); }
 .phrase.deck-1 .dots i.on { background: var(--accent2); }
+
+/* deck header: title gets the room, BPM + key stack on the right */
+.deck-stats { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; flex: none; }
+.deck-stats .deck-bpm b { font-size: 1.35em; }
+.deck-stats .deck-key { flex-direction: row; gap: 4px; align-items: baseline; padding: 0 4px; }
+.deck-stats .deck-key b { font-size: .9em; }
+.deck-stats .deck-key span { font-size: .72em; }
+.deck-title { font-size: .95em; }
+.loops button { flex: 1 1 0; min-width: 0; padding: 0 2px; }
+.loops .loop-label { flex: none; }
+.loops button.exit { flex: none; padding: 0 5px; }
