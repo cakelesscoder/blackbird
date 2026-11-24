@@ -243,6 +243,19 @@ pub fn deck_loop(core: S<'_>, deck: usize, action: String, beats: Option<f64>) -
     Ok(())
 }
 
+/// Vinyl-style scratching: action = "start" | "move" | "end".
+#[tauri::command]
+pub fn deck_scratch(core: S<'_>, deck: usize, action: String, delta: Option<f64>) -> R<()> {
+    let deck = check_deck(deck)?;
+    let mut e = core.engine.lock();
+    match action.as_str() {
+        "start" => e.scratch_start(deck),
+        "move" => e.scratch_move(deck, delta.unwrap_or(0.0)),
+        _ => e.scratch_end(deck),
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn deck_hotcue(core: S<'_>, deck: usize, n: usize, action: Option<String>) -> R<()> {
     core.hotcue(check_deck(deck)?, n, action.as_deref().unwrap_or("press"));

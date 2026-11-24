@@ -61,6 +61,20 @@ pub struct Deck {
     pub echo_beats: f64,
     /// Pre-fader listen: send this deck to the headphone (cue) side.
     pub pfl: bool,
+    /// Hand on the platter: playhead follows `target` (vinyl-style scratching).
+    pub scratch: Option<Scratch>,
+    /// After releasing a scratch: blend from the hand's speed back to tempo.
+    spin_up: Option<(f64, f64)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Scratch {
+    /// Where the hand has moved the record to (source frames).
+    pub target: f64,
+    /// Current platter speed (source frames per output sample, signed).
+    pub vel: f64,
+    /// Was the deck playing when touched? Then it spins back up on release.
+    pub resume: bool,
 }
 
 impl Deck {
@@ -99,6 +113,8 @@ impl Deck {
             reverb: Reverb::new(rate_u),
             echo_beats: 0.75,
             pfl: false,
+            scratch: None,
+            spin_up: None,
         }
     }
 
@@ -226,6 +242,9 @@ impl Deck {
         let l = herm(xm1.0, x0.0, x1.0, x2.0);
         let r = herm(xm1.1, x0.1, x1.1, x2.1);
         self.pos += step;
+        if self.pos < 0.0 {
+            self.pos = 0.0;
+        }
         if let Some((ls, le)) = self.loop_ {
             if self.pos >= le && le > ls {
                 self.pos -= le - ls;
@@ -419,6 +438,48 @@ impl Engine {
         match d.loop_in.take() {
             Some(i) if d.pos > i + d.src_rate() * 0.01 => d.loop_ = Some((i, d.pos)),
             _ => d.loop_in = Some(d.pos),
+        }
+    }
+
+    /// Hand down on the platter. Playing decks stop under the hand.
+    pub fn scratch_start(&mut self, deck: usize) {
+        let d = &mut self.decks[deck];
+        if d.track.is_none() {
+            return;
+        }
+        let resume = d.playing && !d.pause_when_silent;
+        let vel = if resume { d.rate() * d.src_rate() / self.out_rate as f64 } else { 0.0 };
+        d.scratch = Some(Scratch { target: d.pos, vel, resume });
+        d.spin_up = None;
+        d.pending_seek = None;
+        d.pause_when_silent = false;
+        d.playing = true;
+        d.ended = false;
+        d.env = 1.0;
+        d.env_target = 1.0;
+    }
+
+    /// Move the record by `delta_secs` (positive = forward).
+    pub fn scratch_move(&mut self, deck: usize, delta_secs: f64) {
+        let d = &mut self.decks[deck];
+        let rate = d.src_rate();
+        let max = d.track.as_ref().map_or(0.0, |t| t.decoded_frames() as f64 - 2.0).max(0.0);
+        if let Some(sc) = d.scratch.as_mut() {
+            sc.target = (sc.target + delta_secs * rate).clamp(0.0, max);
+        }
+    }
+
+    /// Hand off: spin back up to tempo if it was playing, otherwise stop.
+    pub fn scratch_end(&mut self, deck: usize) {
+        let d = &mut self.decks[deck];
+        if let Some(sc) = d.scratch.take() {
+            if sc.resume {
+                d.spin_up = Some((sc.vel, 0.0));
+            } else {
+                d.playing = false;
+                d.env = 0.0;
+                d.env_target = 0.0;
+            }
         }
     }
 
@@ -765,7 +826,27 @@ impl Engine {
                     d.level *= self.meter_decay;
                     continue;
                 }
-                let step = d.rate() * d.src_rate() / out_rate;
+                let normal = d.rate() * d.src_rate() / out_rate;
+                let (dpos, src_rate) = (d.pos, d.src_rate());
+                let step = if let Some(sc) = d.scratch.as_mut() {
+                    // Critically damped follower: the platter chases the hand smoothly,
+                    // so 60 Hz pointer updates become continuous sample-level motion.
+                    let want = (sc.target - dpos) / (0.012 * out_rate);
+                    let max = 8.0 * src_rate / out_rate;
+                    sc.vel += (want.clamp(-max, max) - sc.vel) * (1.0 / (0.004 * out_rate));
+                    sc.vel
+                } else if let Some((v0, t)) = d.spin_up.as_mut() {
+                    *t += 1.0 / (0.08 * out_rate);
+                    if *t >= 1.0 {
+                        let v = normal;
+                        d.spin_up = None;
+                        v
+                    } else {
+                        *v0 + (normal - *v0) * *t
+                    }
+                } else {
+                    normal
+                };
                 let (l, r) = d.next_frame(step);
                 // Isolator EQ costs nothing until a knob leaves unity.
                 let flat = d.eq == [1.0; 3] && d.smooth_eq.iter().all(|g| (g - 1.0).abs() < 1e-4);
@@ -880,6 +961,7 @@ impl Engine {
             reverb: d.reverb.wet,
             echo_beats: d.echo_beats,
             pfl: d.pfl,
+            scratching: d.scratch.is_some(),
         }
     }
 }
@@ -922,6 +1004,7 @@ pub struct DeckSnapshot {
     pub reverb: f32,
     pub echo_beats: f64,
     pub pfl: bool,
+    pub scratching: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -1060,6 +1143,36 @@ mod tests {
         }
         assert!(l < 1e-3, "deck B leaked to master: {l}");
         assert!(r > 0.1, "cue ear silent: {r}");
+    }
+
+    #[test]
+    fn scratch_follows_hand_smoothly_and_spins_back_up() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(10.0, 48000), 1);
+        e.seek(0, 5.0);
+        e.play(0);
+        run(&mut e, 0.1);
+        e.scratch_start(0);
+        // Drag back 0.5 s in 10 ms steps (like 100 Hz pointer events), recording the speed.
+        let mut speeds = Vec::new();
+        for _ in 0..25 {
+            e.scratch_move(0, -0.02);
+            let before = e.decks[0].pos;
+            run(&mut e, 0.01);
+            speeds.push((e.decks[0].pos - before) / 480.0);
+        }
+        run(&mut e, 0.1);
+        let p = e.decks[0].pos_secs();
+        assert!((p - 4.6).abs() < 0.02, "should land ~0.5 s back, at {p}");
+        // Smooth: no sample-to-sample jumps in speed bigger than the hand allows.
+        for w in speeds.windows(2) {
+            assert!((w[1] - w[0]).abs() < 1.5, "jerky scratch: {:?}", speeds);
+        }
+        assert!(speeds[10..20].iter().all(|v| *v < 0.0), "should be moving backwards");
+        e.scratch_end(0);
+        run(&mut e, 0.2);
+        let p2 = e.decks[0].pos_secs();
+        assert!(e.decks[0].playing && p2 > p + 0.1, "should spin back up: {p} -> {p2}");
     }
 
     #[test]

@@ -116,6 +116,7 @@ export interface DeckSnapshot {
   reverb: number;
   echo_beats: number;
   pfl: boolean;
+  scratching: boolean;
 }
 
 export interface EngineSnapshot {
@@ -185,6 +186,7 @@ export const cmd = {
   deckSync: (deck: number) => invoke<boolean>("deck_sync", { deck }),
   deckSetBpm: (deck: number, bpm: number | null) => invoke("deck_set_bpm", { deck, bpm }),
   deckLoop: (deck: number, action: "beats" | "halve" | "double" | "mark" | "exit", beats?: number) => invoke("deck_loop", { deck, action, beats }),
+  deckScratch: (deck: number, action: "start" | "move" | "end", delta?: number) => invoke("deck_scratch", { deck, action, delta }),
   deckHotcue: (deck: number, n: number, action?: "press" | "clear") => invoke("deck_hotcue", { deck, n, action }),
   setCueMode: (split: boolean, volume: number) => invoke("set_cue_mode", { split, volume }),
   setCrossfader: (x: number) => invoke("set_crossfader", { x }),

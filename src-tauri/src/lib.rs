@@ -132,6 +132,7 @@ pub fn run() {
             commands::deck_set_bpm,
             commands::deck_loop,
             commands::deck_hotcue,
+            commands::deck_scratch,
             commands::set_cue_mode,
             commands::set_crossfader,
             commands::get_waveform,

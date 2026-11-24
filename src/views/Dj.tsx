@@ -4,6 +4,7 @@ import { livePos, useApp, useEngine, useWaves } from "../lib/store";
 import { coverUrl, fmtTime, gainToKnob, knobToGain } from "../lib/util";
 import { Knob } from "../components/Panels";
 import { Fader } from "../components/Fader";
+import { JogWheel, useScratch } from "../components/JogWheel";
 import { TrackTable } from "../components/TrackTable";
 import { IPause, IPlay, ISearch } from "../components/Icons";
 import { camelot, compatibility, compatibleKeys, keyName, shiftedKey } from "../lib/music";
@@ -162,18 +163,29 @@ function ScrollingWave({ deck }: { deck: number }) {
     return () => cancelAnimationFrame(raf);
   }, [deck, wave, span]);
 
-  // Drag on the waveform to scrub (like jogging a platter).
+  // Grab the waveform to scratch it, like a hand on the record.
+  const scratch = useScratch(deck);
   const onDown = (e: React.PointerEvent) => {
     const snap = useEngine.getState().snap?.decks[deck];
-    if (!snap?.loaded) return;
+    if (!snap?.loaded || e.button !== 0) return;
     const c = ref.current!;
-    c.setPointerCapture(e.pointerId);
-    const sx = e.clientX;
-    const start = livePos(deck);
-    const mv = (ev: PointerEvent) => cmd.deckSeek(deck, Math.max(0, start - ((ev.clientX - sx) / c.clientWidth) * span));
-    const up = () => { c.removeEventListener("pointermove", mv); c.removeEventListener("pointerup", up); };
+    try { c.setPointerCapture(e.pointerId); } catch { /* synthetic pointers */ }
+    let lastX = e.clientX;
+    scratch.start();
+    const mv = (ev: PointerEvent) => {
+      const dx = ev.clientX - lastX;
+      lastX = ev.clientX;
+      scratch.move((-dx / c.clientWidth) * span); // drag right = pull the record back
+    };
+    const up = () => {
+      c.removeEventListener("pointermove", mv);
+      c.removeEventListener("pointerup", up);
+      c.removeEventListener("pointercancel", up);
+      scratch.end();
+    };
     c.addEventListener("pointermove", mv);
     c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", up);
   };
 
   return (
@@ -295,6 +307,7 @@ function DeckPanel({ deck }: { deck: number }) {
             <button onPointerDown={() => nudge(0.04)} onPointerUp={() => nudge(0)} onPointerLeave={() => nudge(0)} title="Hold to speed up briefly (pitch bend)">››</button>
           </div>
         </div>
+        <JogWheel deck={deck} cover={song?.coverArt} />
         <div className="tempo">
           <span className="tempo-val">{tempoPct >= 0 ? "+" : ""}{tempoPct.toFixed(2)}%</span>
           <Fader
