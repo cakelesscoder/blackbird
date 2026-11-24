@@ -130,6 +130,29 @@ export function Settings() {
         </section>
       )}
 
+      {player && !navigator.userAgent.includes("Windows") && (
+        <section className="set-card">
+          <h2>Other apps & your desktop</h2>
+          <p className="dim small">Deckify announces what it's playing to your desktop (media keys, now-playing widgets) and plays nicely with other media apps.</p>
+          <div className="set-row">
+            <span>When another app plays</span>
+            <div className="seg">
+              {([["pause", "Pause Deckify"], ["duck", "Lower volume"], ["ignore", "Keep playing"]] as const).map(([k, l]) => (
+                <button key={k} className={player.other_media === k ? "on" : ""} onClick={() => cmd.setMediaBehaviour(k, player.pause_others, player.inhibit_idle)}>{l}</button>
+              ))}
+            </div>
+          </div>
+          <label className="set-row check">
+            <input type="checkbox" checked={player.pause_others} onChange={(e) => cmd.setMediaBehaviour(player.other_media, e.target.checked, player.inhibit_idle)} />
+            <span>Pause other players when Deckify starts</span>
+          </label>
+          <label className="set-row check">
+            <input type="checkbox" checked={player.inhibit_idle} onChange={(e) => cmd.setMediaBehaviour(player.other_media, player.pause_others, e.target.checked)} />
+            <span>Keep the screen awake while music plays</span>
+          </label>
+        </section>
+      )}
+
       <section className="set-card">
         <h2>Local music</h2>
         <p className="dim small">Folders on this computer. Local tracks show up under Local Files and in search, and work in DJ mode.</p>

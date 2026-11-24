@@ -82,6 +82,9 @@ export interface PlayerView {
   sync_mix: boolean;
   volume: number;
   dj_mode: boolean;
+  other_media: "pause" | "duck" | "ignore";
+  pause_others: boolean;
+  inhibit_idle: boolean;
   eq: EqSettings;
   hotcues: [(number | null)[], (number | null)[]];
 }
@@ -177,6 +180,8 @@ export const cmd = {
   setAuto: (on: boolean) => invoke("set_auto", { on }),
   setEq: (eq: EqSettings) => invoke("set_eq", { eq }),
   setDjMode: (on: boolean) => invoke("set_dj_mode", { on }),
+  setMediaBehaviour: (otherMedia: string, pauseOthers: boolean, inhibitIdle: boolean) =>
+    invoke("set_media_behaviour", { otherMedia, pauseOthers, inhibitIdle }),
 
   deckLoad: (deck: number, song: Song) => invoke("deck_load", { deck, song }),
   deckToggle: (deck: number) => invoke("deck_toggle", { deck }),
