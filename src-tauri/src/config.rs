@@ -58,6 +58,12 @@ pub fn bpm_overrides_path() -> PathBuf {
     config_dir().join("bpm.json")
 }
 
+/// Cached detection results per song id (BPM, first beat, key) so a track that
+/// has been analysed once gets its beat grid the moment it loads.
+pub fn track_info_path() -> PathBuf {
+    data_dir().join("trackinfo.json")
+}
+
 pub fn settings_path() -> PathBuf {
     config_dir().join("settings.json")
 }

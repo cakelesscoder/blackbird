@@ -103,6 +103,12 @@ function ScrollingWave({ deck }: { deck: number }) {
           ctx.fillRect(x, mid - hH, step, hH * 2);
         }
         ctx.globalAlpha = 1;
+        // Loaded but not analysed yet (the waveform fills in as the track streams).
+        const analysedEnd = nbins / WAVE_BINS_PER_SEC;
+        if (snap.decoded > analysedEnd + 0.05) {
+          const xa = Math.max(0, (analysedEnd - t0) / secPerPx), xd = Math.min(W, (snap.decoded - t0) / secPerPx);
+          if (xd > xa) { ctx.fillStyle = colors.dim; ctx.fillRect(xa, mid - 1, xd - xa, 2); }
+        }
       } else {
         // still decoding/analysing: show buffered extent
         ctx.fillStyle = colors.dim;
@@ -214,15 +220,18 @@ function Overview({ deck }: { deck: number }) {
       ctx.clearRect(0, 0, W, H);
       if (!snap?.loaded) return;
       const dur = snap.duration || 1;
-      const key = `${W}x${H}:${wave?.loadId}`;
+      const key = `${W}x${H}:${wave?.loadId}:${wave?.bytes.length}:${Math.round(dur)}`;
       if (wave && built !== key) {
         const off = document.createElement("canvas");
         off.width = W; off.height = H;
         const o = off.getContext("2d")!;
         const n = wave.bytes.length / 4;
+        // Map by time, not by bin count: while loading, the waveform covers only part of the track.
+        const total = Math.max(n, dur * WAVE_BINS_PER_SEC);
         o.fillStyle = deckColor(deck);
         for (let x = 0; x < W; x++) {
-          const a = Math.floor((x / W) * n), b = Math.max(a + 1, Math.floor(((x + 1) / W) * n));
+          const a = Math.floor((x / W) * total), b = Math.min(n, Math.max(a + 1, Math.floor(((x + 1) / W) * total)));
+          if (a >= n) break;
           let p = 0;
           for (let k = a; k < b; k++) p = Math.max(p, wave.bytes[k * 4]);
           const h = (p / 255) * H * 0.9;
@@ -231,10 +240,12 @@ function Overview({ deck }: { deck: number }) {
         base.current = off;
         built = key;
       }
+      const waveEnd = wave ? wave.bytes.length / 4 / WAVE_BINS_PER_SEC : 0;
       if (base.current && wave) ctx.drawImage(base.current, 0, 0);
-      else {
+      if (snap.decoded > waveEnd + 0.05) {
         ctx.fillStyle = cssVar("--text-faint");
-        ctx.fillRect(0, H / 2 - 1, (snap.decoded / dur) * W, 2);
+        const x0 = (waveEnd / dur) * W;
+        ctx.fillRect(x0, H / 2 - 1, Math.max(0, (snap.decoded / dur) * W - x0), 2);
       }
       const px = (livePos(deck) / dur) * W;
       ctx.fillStyle = "rgba(0,0,0,0.45)";
@@ -352,8 +363,8 @@ function DeckPanel({ deck }: { deck: number }) {
           <button className={`deck-btn play ${d.playing ? "on" : ""}`} onClick={() => cmd.deckToggle(deck)} title="Play/Pause">
             {d.playing ? <IPause size={18} /> : <IPlay size={18} />}
           </button>
-          <button className="deck-btn sync" disabled={!d.analyzed} onClick={async () => { if (!(await cmd.deckSync(deck))) useApp.getState().toast("Can't sync: both decks need a detected BPM within range"); }}
-            title="Match this deck's tempo and beat phase to the other deck">SYNC</button>
+          <button className={`deck-btn sync ${d.synced ? "on" : ""}`} disabled={!d.bpm} onClick={async () => { if (!(await cmd.deckSync(deck))) useApp.getState().toast("Can't sync: both decks need a detected BPM within range"); }}
+            title={d.synced ? "Synced: following the other deck's tempo and beats. Move the tempo fader to release." : "Match this deck's tempo and beat phase to the other deck, and keep following it"}>SYNC</button>
           <div className="nudge">
             <button onPointerDown={() => nudge(-0.04)} onPointerUp={() => nudge(0)} onPointerLeave={() => nudge(0)} title="Hold to slow down briefly (pitch bend)">‹‹</button>
             <button onPointerDown={() => nudge(0.04)} onPointerUp={() => nudge(0)} onPointerLeave={() => nudge(0)} title="Hold to speed up briefly (pitch bend)">››</button>
@@ -369,7 +380,7 @@ function DeckPanel({ deck }: { deck: number }) {
 function KeyReadout({ deck }: { deck: number }) {
   const d = useEngine((s) => s.snap?.decks[deck]);
   const other = useEngine((s) => s.snap?.decks[1 - deck]);
-  if (!d?.key) return d?.loaded && !d.analyzed ? <div className="deck-key dim">…</div> : null;
+  if (!d?.key) return d?.loaded && (!d.analyzed || d.analysis_partial) ? <div className="deck-key dim" title="Key is detected once the whole track has loaded">…</div> : null;
   const { key, semis } = shiftedKey(d.key, d.keylock ? 1 : d.rate);
   let compat: string | null = null;
   if (other?.key && other.loaded) compat = compatibility(key, shiftedKey(other.key, other.keylock ? 1 : other.rate).key);
@@ -476,8 +487,8 @@ function BpmReadout({ deck }: { deck: number }) {
   return (
     <div className="pop-anchor">
       <button className={`deck-bpm ${corrected ? "corrected" : ""}`} disabled={!d.analyzed} onClick={() => setOpen(!open)}
-        title={d.bpm ? `Track BPM ${d.bpm.toFixed(2)}${corrected ? " (corrected)" : ""}. Click to fix a wrong tempo.` : "Analysing…"}>
-        <b>{d.bpm ? (d.bpm * d.rate).toFixed(1) : d.loaded ? "…" : "-"}</b>
+        title={d.bpm ? `Track BPM ${d.bpm.toFixed(2)}${corrected ? " (corrected)" : ""}${d.analysis_partial ? ` - provisional, from the first ${Math.round(d.analyzed_secs)} s; refines as the track loads` : ""}. Click to fix a wrong tempo.` : "Analysing…"}>
+        <b className={d.analysis_partial ? "provisional" : ""}>{d.bpm ? (d.bpm * d.rate).toFixed(1) : d.loaded ? "…" : "-"}</b>
         <span>BPM{corrected ? " ✎" : ""}</span>
       </button>
       {open && d.bpm && (

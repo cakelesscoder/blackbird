@@ -218,7 +218,7 @@ impl Deck {
         let mut end = self.length_secs();
         if trim_outro {
             if let (Some(a), Some(t)) = (&self.analysis, &self.track) {
-                if t.is_done() && a.outro_end > 1.0 {
+                if t.is_done() && !a.partial && a.outro_end > 1.0 {
                     end = end.min(a.outro_end);
                 }
             }
@@ -1314,6 +1314,9 @@ impl Engine {
             key: d.analysis.as_ref().and_then(|a| a.key).map(|k| KeyInfo { tonic: k.tonic, minor: k.minor, camelot: k.camelot() }),
             beat_offset: d.analysis.as_ref().map_or(0.0, |a| a.beat_offset),
             analyzed: d.analysis.is_some(),
+            analysis_partial: d.analysis.as_ref().is_some_and(|a| a.partial),
+            analyzed_secs: d.analysis.as_ref().map_or(0.0, |a| a.covered),
+            synced: d.synced,
             level: d.level,
             loop_start: d.loop_.map(|l| l.0 / d.src_rate()),
             loop_end: d.loop_.map(|l| l.1 / d.src_rate()),
@@ -1361,6 +1364,11 @@ pub struct DeckSnapshot {
     pub key: Option<KeyInfo>,
     pub beat_offset: f64,
     pub analyzed: bool,
+    /// Analysis so far only covers part of the track (still loading): BPM is provisional.
+    pub analysis_partial: bool,
+    pub analyzed_secs: f64,
+    /// Beat-synced to the other deck (follows its tempo and phase).
+    pub synced: bool,
     pub level: f32,
     pub loop_start: Option<f64>,
     pub loop_end: Option<f64>,
@@ -1481,7 +1489,7 @@ mod tests {
         let mut e = Engine::new(48000);
         e.load(0, tone_track(20.0, 48000), 1);
         e.load(1, tone_track(20.0, 48000), 2);
-        let an = |bpm: f64, off: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), detected_offset: off, key: None, onset: vec![], beat_offset: off, waveform: vec![], intro_start: 0.0, outro_end: 20.0 });
+        let an = |bpm: f64, off: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), detected_offset: off, key: None, onset: vec![], beat_offset: off, waveform: vec![], intro_start: 0.0, outro_end: 20.0, partial: false, covered: 20.0 });
         e.set_analysis(0, 1, an(128.0, 0.10));
         e.set_analysis(1, 2, an(123.0, 0.37));
         e.play(0);
@@ -1502,7 +1510,7 @@ mod tests {
         use super::super::analysis::Analysis;
         let mut e = Engine::new(48000);
         e.load(0, tone_track(20.0, 48000), 1);
-        e.set_analysis(0, 1, Arc::new(Analysis { bpm: Some(120.0), detected_bpm: Some(120.0), detected_offset: 0.1, key: None, onset: vec![], beat_offset: 0.1, waveform: vec![], intro_start: 0.0, outro_end: 20.0 }));
+        e.set_analysis(0, 1, Arc::new(Analysis { bpm: Some(120.0), detected_bpm: Some(120.0), detected_offset: 0.1, key: None, onset: vec![], beat_offset: 0.1, waveform: vec![], intro_start: 0.0, outro_end: 20.0, partial: false, covered: 20.0 }));
         e.seek(0, 2.33);
         e.loop_beats(0, 2.0); // 1 s loop starting on the beat at/before 2.33 s -> 2.1 s
         let (s, en) = e.decks[0].loop_.unwrap();
@@ -1587,7 +1595,7 @@ mod tests {
         let mut e = Engine::new(48000);
         e.load(0, tone_track(30.0, 48000), 1);
         e.load(1, tone_track(30.0, 48000), 2);
-        let an = |bpm: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), detected_offset: 0.0, key: None, onset: vec![], beat_offset: 0.0, waveform: vec![], intro_start: 0.0, outro_end: 30.0 });
+        let an = |bpm: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), detected_offset: 0.0, key: None, onset: vec![], beat_offset: 0.0, waveform: vec![], intro_start: 0.0, outro_end: 30.0, partial: false, covered: 30.0 });
         e.set_analysis(0, 1, an(120.0));
         e.set_analysis(1, 2, an(125.0));
         e.play(0);

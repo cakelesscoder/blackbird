@@ -24,75 +24,171 @@ pub struct Analysis {
     /// First / last audible moment, for trimming silence when auto-mixing.
     pub intro_start: f64,
     pub outro_end: f64,
+    /// Only part of the track has been analysed so far (it's still loading).
+    /// BPM/grid are provisional, the key is unknown and `outro_end` isn't real yet.
+    pub partial: bool,
+    /// Seconds of audio covered by this analysis.
+    pub covered: f64,
 }
 
 /// `genre` (from tags) only nudges the octave choice where convention is clear.
 pub fn analyze(track: &TrackBuffer, genre: Option<&str>) -> Analysis {
-    let fs = track.sample_rate as f32;
-    let frames = track.decoded_frames();
-    let sr = track.sample_rate as u64;
-    // Exact rational bin mapping so the bin rates hold at any sample rate (44100/200 isn't an integer).
-    let wave_of = |i: usize| (i as u64 * WAVE_BINS_PER_SEC as u64 / sr) as usize;
+    let mut a = Analyzer::new(track.sample_rate);
+    while !a.feed(track, usize::MAX) {}
+    a.result(track, genre, true)
+}
 
-    let mut lp = Biquad::new(Coeffs::lowpass(fs, 180.0, 0.707));
-    let mut hp = Biquad::new(Coeffs::highpass(fs, 3500.0, 0.707));
+/// A previous complete detection for the same track (cached per song).
+#[derive(Debug, Clone, Copy)]
+pub struct Known {
+    pub bpm: Option<f64>,
+    pub offset: f64,
+    pub key: Option<super::key::Key>,
+}
 
-    let n_wave = if frames == 0 { 0 } else { wave_of(frames - 1) + 1 };
-    let wave_bin = sr as f32 / WAVE_BINS_PER_SEC as f32;
-    let mut peak = vec![0f32; n_wave];
-    let mut e_low = vec![0f32; n_wave];
-    let mut e_mid = vec![0f32; n_wave];
-    let mut e_high = vec![0f32; n_wave];
+/// Streaming analysis: feed it as the decoder fills the buffer and take
+/// provisional results at any point. The final result (after the whole track
+/// has been fed) is identical to [`analyze`].
+pub struct Analyzer {
+    sr: u64,
+    lp: Biquad,
+    hp: Biquad,
+    /// Source frames consumed by the waveform pass.
+    wave_frames: usize,
+    peak: Vec<f32>,
+    e_low: Vec<f32>,
+    e_mid: Vec<f32>,
+    e_high: Vec<f32>,
+    onset: tempo::OnsetStream,
+}
 
-
-    for i in 0..frames {
-        let x = track.mono(i);
-        let l = lp.process(0, x);
-        let h = hp.process(0, x);
-        let m = x - l - h;
-        let w = wave_of(i);
-        peak[w] = peak[w].max(x.abs());
-        e_low[w] += l * l;
-        e_mid[w] += m * m;
-        e_high[w] += h * h;
-    }
-
-    // --- waveform bytes ---
-    let rms = |v: &mut Vec<f32>| {
-        for e in v.iter_mut() {
-            *e = (*e / wave_bin).sqrt();
+impl Analyzer {
+    pub fn new(sample_rate: u32) -> Self {
+        let fs = sample_rate as f32;
+        Self {
+            sr: sample_rate as u64,
+            lp: Biquad::new(Coeffs::lowpass(fs, 180.0, 0.707)),
+            hp: Biquad::new(Coeffs::highpass(fs, 3500.0, 0.707)),
+            wave_frames: 0,
+            peak: Vec::new(),
+            e_low: Vec::new(),
+            e_mid: Vec::new(),
+            e_high: Vec::new(),
+            onset: tempo::OnsetStream::new(sample_rate),
         }
-    };
-    rms(&mut e_low);
-    rms(&mut e_mid);
-    rms(&mut e_high);
-    let norm = |v: &[f32]| {
-        let m = percentile(v, 0.995).max(1e-6);
-        1.0 / m
-    };
-    let (np, nl, nm, nh) = (norm(&peak), norm(&e_low), norm(&e_mid), norm(&e_high));
-    let mut waveform = Vec::with_capacity(n_wave * 4);
-    for i in 0..n_wave {
-        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
-        waveform.extend_from_slice(&[q(peak[i] * np), q(e_low[i] * nl), q(e_mid[i] * nm), q(e_high[i] * nh)]);
     }
 
-    // --- silence trim ---
-    let threshold = 0.02; // ~ -34 dBFS
-    let first = peak.iter().position(|&p| p > threshold).unwrap_or(0);
-    let last = peak.iter().rposition(|&p| p > threshold).map(|i| i + 1).unwrap_or(n_wave);
-    let intro_start = first as f64 / WAVE_BINS_PER_SEC as f64;
-    let outro_end = (last as f64 / WAVE_BINS_PER_SEC as f64).min(frames as f64 / fs as f64);
+    /// Seconds of audio fully analysed (both passes).
+    pub fn covered_secs(&self) -> f64 {
+        let w = self.wave_frames as f64 / self.sr as f64;
+        let o = self.onset.len() as f64 / ONSET_FPS as f64;
+        w.min(o)
+    }
 
-    // --- tempo ---
-    let onset = tempo::onset_strength(track);
-    let (bpm, beat_offset) = match tempo::estimate(&onset).map(|(b, p)| tempo::genre_octave(&onset, b, p, genre)) {
-        Some((bpm, phase_frames)) => (Some(bpm), phase_frames / ONSET_FPS as f64),
-        None => (None, 0.0),
-    };
+    /// Everything decoded so far has been analysed and the track is finished.
+    pub fn complete(&self, track: &TrackBuffer) -> bool {
+        self.onset.is_complete() && track.is_done() && self.wave_frames >= track.decoded_frames()
+    }
 
-    let key = super::key::detect(track);
-    Analysis { bpm, detected_bpm: bpm, detected_offset: beat_offset, key, onset, beat_offset, waveform, intro_start, outro_end }
+    /// Analyse up to `max_frames` more source frames of the decoded audio.
+    /// Returns true once caught up with the decoder.
+    pub fn feed(&mut self, track: &TrackBuffer, max_frames: usize) -> bool {
+        let frames = track.decoded_frames();
+        let sr = self.sr;
+        let wave_of = |i: usize| (i as u64 * WAVE_BINS_PER_SEC as u64 / sr) as usize;
+        let end = frames.min(self.wave_frames.saturating_add(max_frames));
+        if end > self.wave_frames {
+            let need = wave_of(end - 1) + 1;
+            for v in [&mut self.peak, &mut self.e_low, &mut self.e_mid, &mut self.e_high] {
+                if v.len() < need {
+                    v.resize(need, 0.0);
+                }
+            }
+            for i in self.wave_frames..end {
+                let x = track.mono(i);
+                let l = self.lp.process(0, x);
+                let h = self.hp.process(0, x);
+                let m = x - l - h;
+                let w = wave_of(i);
+                self.peak[w] = self.peak[w].max(x.abs());
+                self.e_low[w] += l * l;
+                self.e_mid[w] += m * m;
+                self.e_high[w] += h * h;
+            }
+            self.wave_frames = end;
+        }
+        // Onset frames are 1/ONSET_FPS s apart: budget the same amount of audio.
+        let onset_budget = (max_frames as u64).saturating_mul(ONSET_FPS as u64) / sr;
+        let onset_caught_up = self.onset.feed(track, onset_budget.max(1) as usize);
+        onset_caught_up && self.wave_frames >= track.decoded_frames()
+    }
+
+    /// Current results. `with_key` runs key detection (needs the whole track to be
+    /// meaningful and costs a second or so, so only do it at the end). `known`
+    /// is a cached detection for this exact track: tempo/key estimation is skipped.
+    pub fn result(&self, track: &TrackBuffer, genre: Option<&str>, with_key: bool) -> Analysis {
+        self.result_known(track, genre, with_key, None)
+    }
+
+    pub fn result_known(&self, track: &TrackBuffer, genre: Option<&str>, with_key: bool, known: Option<&Known>) -> Analysis {
+        let frames = self.wave_frames;
+        let fs = self.sr as f32;
+        let n_wave = if frames == 0 { 0 } else { ((frames as u64 - 1) * WAVE_BINS_PER_SEC as u64 / self.sr) as usize + 1 };
+        let wave_bin = self.sr as f32 / WAVE_BINS_PER_SEC as f32;
+        let peak = &self.peak[..n_wave];
+        let rms = |v: &[f32]| -> Vec<f32> { v[..n_wave].iter().map(|e| (e / wave_bin).sqrt()).collect() };
+        let (e_low, e_mid, e_high) = (rms(&self.e_low), rms(&self.e_mid), rms(&self.e_high));
+
+        // --- waveform bytes ---
+        let norm = |v: &[f32]| {
+            let m = percentile(v, 0.995).max(1e-6);
+            1.0 / m
+        };
+        let (np, nl, nm, nh) = (norm(peak), norm(&e_low), norm(&e_mid), norm(&e_high));
+        let mut waveform = Vec::with_capacity(n_wave * 4);
+        for i in 0..n_wave {
+            let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+            waveform.extend_from_slice(&[q(peak[i] * np), q(e_low[i] * nl), q(e_mid[i] * nm), q(e_high[i] * nh)]);
+        }
+
+        // --- silence trim ---
+        let partial = !self.complete(track);
+        let threshold = 0.02; // ~ -34 dBFS
+        let first = peak.iter().position(|&p| p > threshold).unwrap_or(0);
+        let last = peak.iter().rposition(|&p| p > threshold).map(|i| i + 1).unwrap_or(n_wave);
+        let intro_start = first as f64 / WAVE_BINS_PER_SEC as f64;
+        let covered = frames as f64 / fs as f64;
+        let outro_end = if partial { covered } else { (last as f64 / WAVE_BINS_PER_SEC as f64).min(covered) };
+
+        // --- tempo ---
+        let onset = self.onset.envelope();
+        let (bpm, beat_offset) = match known {
+            Some(k) => (k.bpm, k.offset),
+            None => match tempo::estimate(&onset).map(|(b, p)| tempo::genre_octave(&onset, b, p, genre)) {
+            Some((bpm, phase_frames)) => (Some(bpm), phase_frames / ONSET_FPS as f64),
+            None => (None, 0.0),
+            },
+        };
+
+        let key = match known {
+            Some(k) => k.key,
+            None if with_key => super::key::detect(track),
+            None => None,
+        };
+        Analysis {
+            bpm,
+            detected_bpm: bpm,
+            detected_offset: beat_offset,
+            key,
+            onset,
+            beat_offset,
+            waveform,
+            intro_start,
+            outro_end,
+            partial,
+            covered: self.covered_secs(),
+        }
+    }
 }
 
 fn percentile(v: &[f32], p: f32) -> f32 {
@@ -139,6 +235,7 @@ mod tests {
         for &bpm in &[90.0, 120.0, 128.0, 140.0, 174.0] {
             let tb = synth_track(bpm, 60.0, 0.3);
             let a = analyze(&tb, None);
+            assert!(!a.partial);
             let got = a.bpm.expect("no bpm");
             assert!((got - bpm).abs() < 0.2, "expected {bpm}, got {got}");
             // beat offset should land on a kick (mod period)
@@ -147,5 +244,49 @@ mod tests {
             let d = d.min(1.0 - d) * period;
             assert!(d < 0.02, "beat phase off by {d}s at {bpm}");
         }
+    }
+
+    /// Feeding a track in small pieces while it "decodes" ends up exactly where
+    /// a one-shot analysis does, and gives a usable BPM long before the end.
+    #[test]
+    fn streaming_matches_one_shot() {
+        let full = synth_track(126.0, 45.0, 0.2);
+        let once = analyze(&full, None);
+        let sr = full.sample_rate as usize;
+        let n = full.decoded_frames();
+        let tb = TrackBuffer::new(full.sample_rate, n, n, Arc::new(AtomicBool::new(false)));
+        let mut az = Analyzer::new(full.sample_rate);
+        let mut early = None;
+        let chunk = sr / 3;
+        let mut i = 0;
+        while i < n {
+            let j = (i + chunk).min(n);
+            let mut v = Vec::with_capacity((j - i) * 2);
+            for k in i..j {
+                let (l, r) = full.frame(k);
+                v.push((l * 32768.0).round() as i16);
+                v.push((r * 32768.0).round() as i16);
+            }
+            tb.push(&v);
+            i = j;
+            if i == n {
+                tb.finish();
+            }
+            az.feed(&tb, sr / 2);
+            if early.is_none() && az.covered_secs() >= 10.0 {
+                early = Some(az.result(&tb, None, false));
+            }
+        }
+        while !az.feed(&tb, usize::MAX) {}
+        let early = early.unwrap();
+        assert!(early.partial);
+        assert!((early.bpm.unwrap() - 126.0).abs() < 0.3, "early bpm {:?}", early.bpm);
+        let fin = az.result(&tb, None, true);
+        assert!(!fin.partial);
+        assert_eq!(fin.bpm, once.bpm);
+        assert_eq!(fin.beat_offset, once.beat_offset);
+        assert_eq!(fin.waveform, once.waveform);
+        assert_eq!(fin.onset, once.onset);
+        assert_eq!(fin.outro_end, once.outro_end);
     }
 }

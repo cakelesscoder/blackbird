@@ -18,7 +18,8 @@ use serde_json::{Map, Value};
 use symphonia::core::io::MediaSource;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::audio::analysis::analyze;
+use crate::audio::analysis::{Analyzer, Known};
+use crate::audio::track::TrackBuffer;
 use crate::audio::decode::decode_progressive;
 use crate::audio::engine::{Engine, EngineSnapshot};
 use crate::audio::net;
@@ -246,6 +247,30 @@ pub struct Core {
     bpm_overrides: Mutex<std::collections::HashMap<String, f64>>,
     loudness: Mutex<std::collections::HashMap<String, crate::audio::loudness::Loudness>>,
     grids: Mutex<std::collections::HashMap<String, (f64, f64)>>,
+    pub track_info: Mutex<std::collections::HashMap<String, TrackInfo>>,
+}
+
+/// Bump when the detectors change so cached results are recomputed.
+const TRACK_INFO_VERSION: u32 = 1;
+
+/// What we remember about a song after analysing it once.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TrackInfo {
+    pub v: u32,
+    pub bpm: Option<f64>,
+    pub offset: f64,
+    /// (tonic pitch class, minor)
+    pub key: Option<(u8, bool)>,
+}
+
+impl TrackInfo {
+    fn from_analysis(a: &crate::audio::analysis::Analysis) -> Self {
+        Self { v: TRACK_INFO_VERSION, bpm: a.detected_bpm, offset: a.detected_offset, key: a.key.map(|k| (k.tonic, k.minor)) }
+    }
+
+    fn known(&self) -> Known {
+        Known { bpm: self.bpm, offset: self.offset, key: self.key.map(|(tonic, minor)| crate::audio::key::Key { tonic, minor }) }
+    }
 }
 
 const TAKEOVER_BUFFER_SECS: f64 = 1.0;
@@ -278,6 +303,7 @@ impl Core {
             bpm_overrides: Mutex::new(config::load(&config::bpm_overrides_path()).unwrap_or_default()),
             loudness: Mutex::new(config::load(&config::loudness_path()).unwrap_or_default()),
             grids: Mutex::new(config::load(&config::grids_path()).unwrap_or_default()),
+            track_info: Mutex::new(config::load(&config::track_info_path()).unwrap_or_default()),
         })
     }
 
@@ -1249,34 +1275,19 @@ impl Core {
                 }
             }
 
-            // 4. On-demand analysis of fully decoded decks.
+            // 4. On-demand analysis, started as soon as a deck has audio: the
+            //    waveform and a provisional BPM arrive while the track streams in.
             if p.wants_analysis() {
                 for d in 0..2 {
                     let deck = &e.decks[d];
                     let Some(t) = deck.track.clone() else { continue };
-                    if deck.analysis.is_none() && t.is_done() && p.analyzing[d] != deck.load_id {
+                    if p.analyzing[d] != deck.load_id && deck.analysis.is_none() {
                         p.analyzing[d] = deck.load_id;
                         let (me, load_id) = (self.clone(), deck.load_id);
-                        let fixed = p.deck_song[d].as_ref().and_then(|s| self.bpm_overrides.lock().get(&s.id).copied());
-                        let grid = p.deck_song[d].as_ref().and_then(|s| self.grids.lock().get(&s.id).copied());
-                        let genre = p.deck_song[d].as_ref().and_then(|s| s.extra.get("genre").and_then(|g| g.as_str()).map(str::to_string));
+                        let song = p.deck_song[d].clone();
                         std::thread::Builder::new()
                             .name(format!("analyze-{d}"))
-                            .spawn(move || {
-                                let mut a = analyze(&t, genre.as_deref());
-                                if let Some((bpm, off)) = grid {
-                                    a.bpm = Some(bpm);
-                                    a.beat_offset = off;
-                                } else if let Some(bpm) = fixed {
-                                    a.bpm = Some(bpm);
-                                    a.beat_offset = crate::audio::tempo::phase_for(&a.onset, bpm);
-                                }
-                                let a = Arc::new(a);
-                                drop(t);
-                                let old = me.engine.lock().set_analysis(d, load_id, a);
-                                drop(old);
-                                let _ = me.app.emit("deck-analysis", serde_json::json!({ "deck": d, "loadId": load_id }));
-                            })
+                            .spawn(move || me.analysis_thread(d, load_id, t, song))
                             .ok();
                     }
                 }
@@ -1333,6 +1344,73 @@ impl Core {
             }
         }
         busy
+    }
+
+    /// Analyse `t` progressively while it decodes, publishing provisional results
+    /// (waveform so far, BPM/grid once there are ~8 s of audio) and a final one.
+    fn analysis_thread(self: Arc<Self>, d: usize, load_id: u64, t: Arc<TrackBuffer>, song: Option<Song>) {
+        let id = song.as_ref().map(|s| s.id.clone());
+        let genre = song.as_ref().and_then(|s| s.extra.get("genre").and_then(|g| g.as_str()).map(str::to_string));
+        let known = id.as_ref().and_then(|id| self.track_info.lock().get(id).filter(|i| i.v == TRACK_INFO_VERSION).map(|i| i.known()));
+        let sr = t.sample_rate as usize;
+        let mut az = Analyzer::new(t.sample_rate);
+        let mut published_secs = -1.0f64;
+        let mut last_pub = Instant::now() - Duration::from_secs(10);
+        let stale = |me: &Self| t.cancelled.load(Ordering::Relaxed) || me.engine.lock().decks[d].load_id != load_id;
+        loop {
+            if stale(&self) {
+                return;
+            }
+            // Small slices keep the first results quick even for a local file that decodes in a blink.
+            let caught_up = az.feed(&t, sr * 4);
+            let finished = az.complete(&t);
+            let covered = az.covered_secs();
+            let due = if published_secs < 0.0 {
+                // First look: as soon as there's a cached grid or a couple of seconds of waveform.
+                known.is_some() || covered >= 2.0
+            } else {
+                let grown = covered - published_secs;
+                let need = if published_secs < 8.0 { 8.0 - published_secs } else { (published_secs * 0.15).max(5.0) };
+                grown >= need && last_pub.elapsed() >= Duration::from_millis(900)
+            };
+            if finished || due {
+                let mut a = az.result_known(&t, genre.as_deref(), finished, known.as_ref());
+                self.apply_user_grid(id.as_deref(), &mut a);
+                if finished && known.is_none() {
+                    if let Some(id) = &id {
+                        let info = TrackInfo::from_analysis(&a);
+                        let mut cache = self.track_info.lock();
+                        cache.insert(id.clone(), info);
+                        let _ = config::save(&config::track_info_path(), &*cache);
+                    }
+                }
+                let a = Arc::new(a);
+                let old = self.engine.lock().set_analysis(d, load_id, a);
+                drop(old);
+                let _ = self.app.emit("deck-analysis", serde_json::json!({ "deck": d, "loadId": load_id, "partial": !finished }));
+                if finished {
+                    self.emit_player();
+                    return;
+                }
+                published_secs = covered;
+                last_pub = Instant::now();
+            }
+            if caught_up {
+                std::thread::sleep(Duration::from_millis(120));
+            }
+        }
+    }
+
+    /// Hand edits win over detection: a saved grid, else a BPM correction re-phased to the onsets.
+    fn apply_user_grid(&self, id: Option<&str>, a: &mut crate::audio::analysis::Analysis) {
+        let Some(id) = id else { return };
+        if let Some(&(bpm, off)) = self.grids.lock().get(id) {
+            a.bpm = Some(bpm);
+            a.beat_offset = off;
+        } else if let Some(&bpm) = self.bpm_overrides.lock().get(id) {
+            a.bpm = Some(bpm);
+            a.beat_offset = crate::audio::tempo::phase_for(&a.onset, bpm);
+        }
     }
 
     /// Set up the incoming deck for an auto-mix. Returns whether to start on the beat.

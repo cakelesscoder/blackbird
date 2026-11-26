@@ -113,6 +113,11 @@ export interface DeckSnapshot {
   bpm_detected: number | null;
   beat_offset: number;
   analyzed: boolean;
+  /** Analysis covers only what has loaded so far: BPM/grid are provisional. */
+  analysis_partial: boolean;
+  analyzed_secs: number;
+  /** Beat-synced to the other deck (follows its tempo and phase). */
+  synced: boolean;
   level: number;
   key: { tonic: number; minor: boolean; camelot: number } | null;
   loop_start: number | null;

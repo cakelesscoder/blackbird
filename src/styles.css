@@ -750,3 +750,8 @@ body.dnd-active .padgrid [data-drop^="pad-"] { outline: 2px dashed color-mix(in 
 }
 
 .restore-tempo { font-size: .78em; color: var(--text-dim); gap: 4px; }
+
+/* Provisional BPM while a track is still loading/analysing */
+.deck-bpm b.provisional { opacity: 0.6; font-style: italic; }
+.deck-btn.sync.on { background: var(--accent); color: var(--accent-text); }
+.deck-1 .deck-btn.sync.on { background: var(--accent2); }

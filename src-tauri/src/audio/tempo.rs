@@ -22,67 +22,133 @@ const FOLD_HI: f64 = 180.0;
 
 /// Spectral-flux onset strength at exactly ONSET_FPS frames per second.
 pub fn onset_strength(track: &TrackBuffer) -> Vec<f32> {
-    let sr = track.sample_rate as usize;
-    let frames = track.decoded_frames();
-    let n_out = (frames as u64 * ONSET_FPS as u64 / sr as u64) as usize;
-    if n_out < 2 {
-        return Vec::new();
+    let mut s = OnsetStream::new(track.sample_rate);
+    s.feed(track, usize::MAX);
+    s.envelope()
+}
+
+/// Incremental onset detector: computes spectral flux as audio arrives, so a
+/// track can be analysed while it is still downloading. Once the track is fully
+/// decoded and fed, [`OnsetStream::envelope`] is identical to a one-shot pass.
+pub struct OnsetStream {
+    sr: usize,
+    fft: std::sync::Arc<dyn realfft::RealToComplex<f32>>,
+    input: Vec<f32>,
+    spec: Vec<realfft::num_complex::Complex<f32>>,
+    scratch: Vec<realfft::num_complex::Complex<f32>>,
+    window: Vec<f32>,
+    max_bin: usize,
+    prev: Vec<f32>,
+    /// Raw flux per onset frame computed so far.
+    raw: Vec<f32>,
+    /// All frames computed (track finished and fed to the end).
+    complete: bool,
+}
+
+impl OnsetStream {
+    pub fn new(sample_rate: u32) -> Self {
+        let sr = sample_rate as usize;
+        let mut planner = RealFftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(FFT_N);
+        let input = fft.make_input_vec();
+        let spec = fft.make_output_vec();
+        let scratch = fft.make_scratch_vec();
+        let window: Vec<f32> = (0..FFT_N)
+            .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / FFT_N as f32).cos())
+            .collect();
+        // Ignore the very top of the spectrum (noise, encoder lowpass shelf).
+        let max_bin = ((11000.0 / (sr as f32 / 2.0)) * (FFT_N / 2) as f32).min((FFT_N / 2) as f32) as usize;
+        Self { sr, fft, input, spec, scratch, window, max_bin, prev: vec![0f32; max_bin], raw: Vec::new(), complete: false }
     }
-    let mut planner = RealFftPlanner::<f32>::new();
-    let fft = planner.plan_fft_forward(FFT_N);
-    let mut input = fft.make_input_vec();
-    let mut spec = fft.make_output_vec();
-    let mut scratch = fft.make_scratch_vec();
-    let window: Vec<f32> = (0..FFT_N)
-        .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / FFT_N as f32).cos())
-        .collect();
-    // Ignore the very top of the spectrum (noise, encoder lowpass shelf).
-    let max_bin = ((11000.0 / (sr as f32 / 2.0)) * (FFT_N / 2) as f32).min((FFT_N / 2) as f32) as usize;
-    let mut prev = vec![0f32; max_bin];
-    let mut out = vec![0f32; n_out];
-    let norm = 2.0 / FFT_N as f32;
-    for k in 0..n_out {
-        let centre = (k as u64 * sr as u64 / ONSET_FPS as u64) as isize;
-        let start = centre - (FFT_N / 2) as isize;
-        for i in 0..FFT_N {
-            let j = start + i as isize;
-            input[i] = if j >= 0 && (j as usize) < frames { track.mono(j as usize) * window[i] } else { 0.0 };
+
+    /// Onset frames computed so far.
+    pub fn len(&self) -> usize {
+        self.raw.len()
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
+
+    /// Compute up to `max_new` more onset frames from whatever has been decoded.
+    /// Returns true when it has caught up with the decoder.
+    pub fn feed(&mut self, track: &TrackBuffer, max_new: usize) -> bool {
+        if self.complete {
+            return true;
         }
-        if fft.process_with_scratch(&mut input, &mut spec, &mut scratch).is_err() {
-            continue;
-        }
-        let mut flux = 0f32;
-        for b in 1..max_bin {
-            let m = spec[b].norm() * norm;
-            let c = (1.0 + 1000.0 * m).ln();
-            let d = c - prev[b];
-            if d > 0.0 {
-                flux += d;
+        let sr = self.sr;
+        // Snapshot `done` before `decoded` so a frame count read after it is final.
+        let done = track.is_done();
+        let frames = track.decoded_frames();
+        let n_total = (frames as u64 * ONSET_FPS as u64 / sr as u64) as usize;
+        let norm = 2.0 / FFT_N as f32;
+        let mut budget = max_new;
+        loop {
+            let k = self.raw.len();
+            if k >= n_total {
+                if done {
+                    self.complete = true;
+                }
+                return true;
             }
-            prev[b] = c;
+            let centre = (k as u64 * sr as u64 / ONSET_FPS as u64) as isize;
+            let start = centre - (FFT_N / 2) as isize;
+            // Every sample this window reads must be decoded (or past the true end).
+            if !done && start + FFT_N as isize > frames as isize {
+                return true;
+            }
+            if budget == 0 {
+                return false;
+            }
+            budget -= 1;
+            for i in 0..FFT_N {
+                let j = start + i as isize;
+                self.input[i] = if j >= 0 && (j as usize) < frames { track.mono(j as usize) * self.window[i] } else { 0.0 };
+            }
+            let mut flux = 0f32;
+            if self.fft.process_with_scratch(&mut self.input, &mut self.spec, &mut self.scratch).is_ok() {
+                for b in 1..self.max_bin {
+                    let m = self.spec[b].norm() * norm;
+                    let c = (1.0 + 1000.0 * m).ln();
+                    let d = c - self.prev[b];
+                    if d > 0.0 {
+                        flux += d;
+                    }
+                    self.prev[b] = c;
+                }
+            }
+            self.raw.push(flux);
         }
-        out[k] = flux;
     }
-    out[0] = 0.0;
-    // Light smoothing, then remove the slowly varying baseline.
-    let mut sm = vec![0f32; n_out];
-    for i in 0..n_out {
-        let a = out[i.saturating_sub(1)];
-        let c = out[(i + 1).min(n_out - 1)];
-        sm[i] = 0.25 * a + 0.5 * out[i] + 0.25 * c;
-    }
-    let win = ONSET_FPS / 2;
-    let mut acc = 0f64;
-    let mut res = vec![0f32; n_out];
-    for i in 0..n_out {
-        acc += sm[i] as f64;
-        if i >= win {
-            acc -= sm[i - win] as f64;
+
+    /// The processed onset envelope (smoothed, baseline removed) for what's been computed.
+    pub fn envelope(&self) -> Vec<f32> {
+        let n_out = self.raw.len();
+        if n_out < 2 {
+            return Vec::new();
         }
-        let mean = acc / win.min(i + 1) as f64;
-        res[i] = (sm[i] as f64 - mean).max(0.0) as f32;
+        let mut out = self.raw.clone();
+        out[0] = 0.0;
+        // Light smoothing, then remove the slowly varying baseline.
+        let mut sm = vec![0f32; n_out];
+        for i in 0..n_out {
+            let a = out[i.saturating_sub(1)];
+            let c = out[(i + 1).min(n_out - 1)];
+            sm[i] = 0.25 * a + 0.5 * out[i] + 0.25 * c;
+        }
+        let win = ONSET_FPS / 2;
+        let mut acc = 0f64;
+        let mut res = vec![0f32; n_out];
+        for i in 0..n_out {
+            acc += sm[i] as f64;
+            if i >= win {
+                acc -= sm[i - win] as f64;
+            }
+            let mean = acc / win.min(i + 1) as f64;
+            res[i] = (sm[i] as f64 - mean).max(0.0) as f32;
+        }
+        res
     }
-    res
 }
 
 /// Returns (bpm, phase in onset frames of the first beat).
