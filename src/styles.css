@@ -777,3 +777,45 @@ body.dnd-active .padgrid [data-drop^="pad-"] { outline: 2px dashed color-mix(in 
 .qlist.compact .q-row { grid-template-columns: 26px 1fr auto auto 24px; padding: 2px 6px; }
 .browser-queue { display: flex; flex-direction: column; min-height: 0; }
 .browser-queue .q-list { overflow-y: auto; }
+
+/* DJ-mode player bar: both decks with a tiny mixer between them */
+.playerbar.djbar { grid-template-columns: minmax(0, 1fr) minmax(190px, 240px) minmax(0, 1fr) auto; gap: 12px; }
+.mdeck { display: flex; align-items: center; gap: 8px; min-width: 0; border-radius: var(--radius-sm); }
+.mdeck-1 { flex-direction: row-reverse; text-align: right; }
+.mdeck-play { width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--panel-3); color: var(--text); }
+.mdeck-0.playing .mdeck-play { background: var(--accent); color: var(--accent-text); }
+.mdeck-1.playing .mdeck-play { background: var(--accent2); color: var(--accent-text); }
+.mdeck-play.buffering { animation: pulse 1s infinite; }
+.mdeck-play:disabled { opacity: .4; }
+.mdeck-art { width: 40px; height: 40px; border-radius: 5px; object-fit: cover; flex: none; background: var(--panel-2); display: grid; place-items: center; font-weight: 800; color: var(--text-faint); }
+.mdeck-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mdeck-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mdeck-1 .mdeck-top { flex-direction: row-reverse; }
+.mdeck-title { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+.mdeck-sub { color: var(--text-dim); font-size: .85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mdeck-bpm { font-variant-numeric: tabular-nums; font-size: .85em; font-weight: 700; flex: none; }
+.mdeck-bpm.provisional { opacity: .6; font-style: italic; }
+.mdeck-sync { font-size: .68em; font-weight: 800; letter-spacing: .05em; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--panel-3); color: var(--text-dim); flex: none; }
+.mdeck-0 .mdeck-sync.on { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+.mdeck-1 .mdeck-sync.on { background: var(--accent2); color: var(--accent-text); border-color: transparent; }
+.mdeck-sync:disabled { opacity: .35; }
+.mdeck-seek { position: relative; height: 12px; border-radius: 3px; background: var(--panel-3); overflow: hidden; cursor: pointer; }
+.mdeck-seek i { position: absolute; top: 0; bottom: 0; left: 0; }
+.mdeck-seek .buf { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.mdeck-0 .mdeck-seek .fill { background: color-mix(in srgb, var(--accent) 70%, transparent); }
+.mdeck-1 .mdeck-seek .fill { background: color-mix(in srgb, var(--accent2) 70%, transparent); }
+.mdeck-time { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); font-size: 9px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--text); text-shadow: 0 0 3px #000; }
+.mdeck-1 .mdeck-time { right: auto; left: 4px; }
+.djb-mid { min-width: 0; }
+.mmixer { display: flex; flex-direction: column; gap: 5px; align-items: stretch; }
+.mm-x { display: flex; align-items: center; gap: 6px; }
+.mm-fader { flex: 1; }
+.mm-row { display: flex; gap: 6px; justify-content: center; align-items: center; }
+.mm-prog { flex: 1; }
+.btn.small.on-soft { background: var(--accent-soft); color: var(--accent); }
+@container (max-width: 760px) {
+  .playerbar.djbar { grid-template-columns: minmax(0, 1fr) 170px minmax(0, 1fr); }
+  .djb-right { display: none; }
+  .mdeck-art { display: none; }
+}
+.djbar .volume .slider { width: 64px; }

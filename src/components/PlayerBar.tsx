@@ -4,11 +4,17 @@ import { useLayout } from "../lib/layout";
 import { livePos, useApp, useEngine } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
 import { Visualizer } from "./Visualizer";
+import { Fader } from "./Fader";
 import {
   IMix, IMute, INext, IPause, IPlay, IPrev, IQueue, IRepeat, IShuffle, ISliders, IVolume,
 } from "./Icons";
 
 export function PlayerBar() {
+  const dj = useApp((s) => s.player?.dj_mode ?? false);
+  return dj ? <DjBar /> : <ListenBar />;
+}
+
+function ListenBar() {
   const player = useApp((s) => s.player);
   const go = useApp((s) => s.go);
   const toggle = useLayout((s) => s.toggle);
@@ -191,6 +197,119 @@ function CrossfadePop({ onClose }: { onClose: () => void }) {
             ? "Tracks within ±8% BPM are tempo-matched and dropped in on the beat. Silence at the ends is trimmed."
             : "Plain crossfade. Silence at the ends is trimmed."}
       </p>
+    </div>
+  );
+}
+
+// ---------------- DJ mode: both decks + a tiny mixer ----------------
+
+const DECK = ["A", "B"];
+
+/** DJ-mode player bar: deck A | crossfader, Mix and Auto DJ | deck B. */
+function DjBar() {
+  const toggle = useLayout((s) => s.toggle);
+  const queueOpen = useLayout((s) => s.panels.queue.open);
+  const auto = useApp((s) => s.player?.auto ?? false);
+  const ambient = useApp((s) => s.ambientViz);
+  return (
+    <div className="playerbar djbar" data-drop="play">
+      {ambient && <Visualizer style="mirror" className="pb-ambient" bands={64} opacity={0.1} />}
+      <MiniDeck deck={0} />
+      <div className="djb-mid">
+        <MiniMixer auto={auto} />
+      </div>
+      <MiniDeck deck={1} />
+      <div className="pb-right djb-right">
+        <button className={`icon-btn ${queueOpen ? "on" : ""}`} title="Queue" onClick={() => toggle("queue")}>
+          <IQueue size={16} />
+        </button>
+        <Volume />
+      </div>
+    </div>
+  );
+}
+
+function MiniDeck({ deck }: { deck: number }) {
+  const song = useApp((s) => s.player?.deck_songs[deck] ?? null);
+  const d = useEngine((s) => s.snap?.decks[deck]);
+  const [pos, setPos] = useState(0);
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const loop = () => { setPos(livePos(deck)); raf = requestAnimationFrame(loop); };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [deck]);
+  if (!d) return <div />;
+  const dur = d.duration || 0;
+  const p = dur ? (pos / dur) * 100 : 0;
+  const buf = dur ? Math.min(100, (d.decoded / dur) * 100) : 0;
+  const seek = (e: React.MouseEvent) => {
+    if (!dur) return;
+    const r = bar.current!.getBoundingClientRect();
+    cmd.deckSeek(deck, Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur);
+  };
+  const live = d.bpm ? d.bpm * d.rate : null;
+  return (
+    <div className={`mdeck mdeck-${deck} ${d.playing ? "playing" : ""}`} data-drop={`deck-${deck}`}>
+      <button className={`mdeck-play ${d.buffering ? "buffering" : ""}`} disabled={!d.loaded} onClick={() => cmd.deckToggle(deck)} title={`Play/pause deck ${DECK[deck]}`}>
+        {d.playing ? <IPause size={14} /> : <IPlay size={14} />}
+      </button>
+      {song?.coverArt ? <img className="mdeck-art" src={coverUrl(song.coverArt, 96)} alt="" /> : <div className="mdeck-art empty">{DECK[deck]}</div>}
+      <div className="mdeck-body">
+        <div className="mdeck-top">
+          <span className="mdeck-title" title={song?.title}>{song?.title ?? `Deck ${DECK[deck]} - drop a track`}</span>
+          {live != null && <span className={`mdeck-bpm ${d.analysis_partial ? "provisional" : ""}`} title={d.tempo !== 1 ? `${(d.tempo * 100 - 100).toFixed(1)} % tempo` : "BPM"}>{live.toFixed(1)}</span>}
+          <button className={`mdeck-sync ${d.synced ? "on" : ""}`} disabled={!d.bpm} title="Sync to the other deck"
+            onClick={async () => { if (!(await cmd.deckSync(deck))) useApp.getState().toast("Can't sync: both decks need a BPM within range"); }}>SYNC</button>
+        </div>
+        <div className="mdeck-sub">{song?.artist ?? ""}</div>
+        <div className="mdeck-seek" ref={bar} onClick={seek}>
+          <i className="buf" style={{ width: `${buf}%` }} />
+          <i className="fill" style={{ width: `${p}%` }} />
+          <span className="mdeck-time">-{fmtTime(Math.max(0, dur - pos))}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MiniMixer({ auto }: { auto: boolean }) {
+  const s = useEngine((st) => st.snap);
+  if (!s) return null;
+  const [a, b] = s.decks;
+  const live = a.playing && !(b.playing && s.crossfader > 0) ? 0 : b.playing ? 1 : null;
+  const to = live == null ? null : 1 - live;
+  const ready = to != null && s.decks[to].loaded;
+  const mixing = s.mix_progress;
+  const bars = Number(localStorage.getItem("deckify-mix-bars") ?? 16);
+  const style = (localStorage.getItem("deckify-mix-style") as "fade" | "bass" | "filter") ?? "bass";
+  return (
+    <div className="mmixer">
+      <div className="mm-x">
+        <span className="deck-chip a">A</span>
+        <Fader className="mm-fader" length="100%" min={-1} max={1} center value={s.crossfader}
+          onChange={(v) => cmd.setCrossfader(v)} onReset={() => cmd.setCrossfader(0)} title="Crossfader (double-click to centre)" />
+        <span className="deck-chip b">B</span>
+      </div>
+      <div className="mm-row">
+        {mixing ? (
+          <>
+            <div className="mix-progress mm-prog"><i style={{ width: `${mixing.progress * 100}%` }} /></div>
+            <button className="text-btn" onClick={() => cmd.mixCancel()} title="Stop the mix where it is">Cancel</button>
+          </>
+        ) : (
+          <button className="btn small accent" disabled={!ready}
+            title={ready ? `Beat-match deck ${DECK[to!]} and mix into it over ${bars} bars (set length and style in the DJ view)` : "Play one deck and load the other to mix"}
+            onClick={async () => { try { await cmd.mixTo(to!, bars, style); } catch (e) { useApp.getState().toast(String(e)); } }}>
+            {to === 0 ? "◂ Mix A" : `Mix ${to != null ? DECK[to] : ""} ▸`}
+          </button>
+        )}
+        <button className={`btn small ${auto ? "on-soft" : ""}`} onClick={() => cmd.setAuto(!auto)}
+          title="Auto DJ: the queue mixes itself (crossfade length and beat-matching in Transitions)">
+          Auto {auto ? "on" : "off"}
+        </button>
+      </div>
     </div>
   );
 }
