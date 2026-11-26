@@ -42,8 +42,15 @@ pub struct Deck {
     pub eq: [f32; 3],
     pub filter: f32,
     pub cue: f64,
-    /// Set by SYNC: on play, snap into beat phase with the other deck (quantised start).
+    /// Set by SYNC (or a beat-matched mix): this deck follows the other deck's
+    /// tempo continuously and a phase-lock loop keeps the beats on top of each other.
     pub synced: bool,
+    /// Phase-lock correction, a small fraction added to the playback rate.
+    pll: f64,
+    /// Beat offset (in this deck's beats) the user chose by nudging while synced.
+    pll_offset: f64,
+    /// Nudging right now: hold the lock and re-learn the offset afterwards.
+    pll_hold: bool,
     // runtime
     eq_dsp: DeckEq,
     filt: SweepFilter,
@@ -114,6 +121,9 @@ impl Deck {
             filter: 0.0,
             cue: 0.0,
             synced: false,
+            pll: 0.0,
+            pll_offset: 0.0,
+            pll_hold: false,
             eq_dsp: DeckEq::new(out_rate),
             filt: SweepFilter::new(out_rate),
             env: 0.0,
@@ -210,7 +220,18 @@ impl Deck {
     }
 
     pub fn rate(&self) -> f64 {
-        (self.tempo + self.nudge).max(0.01)
+        ((self.tempo + self.nudge) * (1.0 + self.pll)).max(0.01)
+    }
+
+    /// Beats since the first beat of the grid (fractional).
+    fn beats(&self) -> Option<f64> {
+        let a = self.analysis.as_ref()?;
+        Some((self.pos_secs() - a.beat_offset) * a.bpm? / 60.0)
+    }
+
+    /// Really audible-and-running (not fading out to a pause).
+    fn running(&self) -> bool {
+        self.playing && !self.pause_when_silent && self.track.is_some()
     }
 
     /// Wall-clock seconds until the end of the track (or the audible end, if trimmed).
@@ -338,8 +359,10 @@ impl Deck {
 pub enum TransitionKind {
     /// Gapless: start `to` the instant `from` runs out.
     Handoff,
-    /// Ramp the crossfader over `frames`. If `on_beat`, wait for `from` to cross a beat first.
-    Fade { frames: f64, elapsed: f64, start_x: f32, started: bool, on_beat: bool, waited: f64, last_beat: Option<i64> },
+    /// Ramp the crossfader over `frames`. If `on_beat`, wait for `from` to cross a
+    /// beat first: one whose index is a multiple of `quantum` (4 = a bar, 32 = a phrase),
+    /// giving up after `max_wait` frames.
+    Fade { frames: f64, elapsed: f64, start_x: f32, started: bool, on_beat: bool, waited: f64, last_beat: Option<i64>, quantum: u32, max_wait: f64 },
 }
 
 /// How a mix transition shapes the sound while the crossfader moves.
@@ -390,6 +413,18 @@ pub struct Engine {
     smooth_k: f32,
     meter_decay: f32,
     pub output_error: Option<String>,
+}
+
+/// Tempo ratio that brings `bpm` to `target`, allowing half/double time,
+/// choosing whichever needs the smallest change.
+pub fn octave_ratio(target: f64, bpm: f64) -> f64 {
+    let mut ratio = target / bpm;
+    for m in [0.5, 2.0] {
+        if ((target * m / bpm).ln()).abs() < ratio.ln().abs() {
+            ratio = target * m / bpm;
+        }
+    }
+    ratio
 }
 
 fn side(deck: usize) -> f32 {
@@ -470,6 +505,9 @@ impl Engine {
         d.tempo_glide = None;
         d.nudge = 0.0;
         d.synced = false;
+        d.pll = 0.0;
+        d.pll_offset = 0.0;
+        d.pll_hold = false;
         d.loop_ = None;
         d.loop_in = None;
         d.norm = 1.0;
@@ -806,9 +844,91 @@ impl Engine {
         }
         d.tempo = ratio;
         d.tempo_glide = None;
-        d.synced = true;
+        self.make_follower(deck);
         self.align_phase(deck);
         true
+    }
+
+    /// `deck` follows the other deck (which becomes the leader).
+    pub fn make_follower(&mut self, deck: usize) {
+        self.decks[deck].synced = true;
+        self.decks[deck].pll = 0.0;
+        self.decks[deck].pll_offset = 0.0;
+        self.decks[deck].pll_hold = false;
+        self.decks[1 - deck].synced = false;
+        self.decks[1 - deck].pll = 0.0;
+    }
+
+    /// Beat sync, once per audio block: a synced deck takes the leader's tempo
+    /// (so it follows tempo moves and glides) and a gentle phase-lock loop trims
+    /// any drift, so the beats stay locked for the whole mix.
+    fn follow_sync(&mut self) {
+        for f in 0..DECKS {
+            let l = 1 - f;
+            let active = self.decks[f].synced
+                && self.decks[f].running()
+                && self.decks[f].scratch.is_none()
+                && self.decks[l].running()
+                && !self.decks[l].synced;
+            let (lb, fb) = match (self.decks[l].bpm(), self.decks[f].bpm()) {
+                (Some(lb), Some(fb)) if active => (lb, fb),
+                _ => {
+                    self.decks[f].pll = 0.0;
+                    continue;
+                }
+            };
+            let l_live = lb * self.decks[l].rate();
+            // Pick the octave (half/double time) nearest to where the follower already is.
+            let cur = self.decks[f].tempo;
+            let mut best = (1.0, l_live / fb);
+            for m in [0.5, 2.0] {
+                let r = l_live * m / fb;
+                if (r - cur).abs() < (best.1 - cur).abs() {
+                    best = (m, r);
+                }
+            }
+            let (m, ratio) = best;
+            if !(0.5..=1.5).contains(&ratio) {
+                self.decks[f].pll = 0.0;
+                continue;
+            }
+            let (Some(lbeats), Some(fbeats)) = (self.decks[l].beats(), self.decks[f].beats()) else { continue };
+            let fd = &mut self.decks[f];
+            if fd.tempo_glide.is_none() {
+                fd.tempo = ratio;
+            }
+            // Phase error in follower beats; positive = follower is behind.
+            // At half time either alternate leader beat is a valid partner.
+            let span = if m < 1.0 { 0.5 } else { 1.0 };
+            let wrap = |x: f64| (x + span / 2.0).rem_euclid(span) - span / 2.0;
+            let raw = wrap(lbeats * m - fbeats);
+            if fd.nudge != 0.0 {
+                fd.pll = 0.0;
+                fd.pll_hold = true;
+                continue;
+            }
+            if fd.pll_hold {
+                // The user pushed it where they want it: keep that offset.
+                fd.pll_hold = false;
+                fd.pll_offset = raw;
+            }
+            let err = wrap(raw - fd.pll_offset);
+            let beat_secs = 60.0 / (fb * fd.tempo.max(0.01));
+            let err_secs = err * beat_secs;
+            if err_secs.abs() > 0.06 && fd.pending_seek.is_none() {
+                // Way off (a jump, or the grid was refined while loading): snap into phase.
+                fd.pll = 0.0;
+                // The seek happens after a declick fade-out, during which the leader moves on.
+                let fade = if fd.env > 0.0 { RAMP_FRAMES as f64 * fd.env as f64 * fd.rate() * fd.src_rate() / fd.out_rate_hint } else { 0.0 };
+                let p = (fd.pos + err * beat_secs * fd.src_rate() + fade).max(0.0);
+                fd.seek_frames(p);
+            } else if err_secs.abs() < 0.001 {
+                fd.pll = 0.0;
+            } else {
+                // Close the gap over ~1.5 s, never bending the pitch by more than 0.8 %.
+                fd.pll = (err_secs / 1.5).clamp(-0.008, 0.008);
+            }
+        }
     }
 
     pub fn set_param(&mut self, deck: usize, name: &str, v: f64) {
@@ -887,11 +1007,15 @@ impl Engine {
     /// Crossfade from `from` to `to` over `secs`. With `on_beat`, the incoming
     /// deck starts on the outgoing deck's next beat.
     pub fn start_fade(&mut self, from: usize, to: usize, secs: f64, on_beat: bool) {
-        self.start_mix(from, to, secs, on_beat, MixStyle::Fade);
+        self.start_mix(from, to, secs, on_beat, MixStyle::Fade, 1);
     }
 
-    pub fn start_mix(&mut self, from: usize, to: usize, secs: f64, on_beat: bool, style: MixStyle) {
+    /// `quantum`: with `on_beat`, start on a beat index that's a multiple of this.
+    pub fn start_mix(&mut self, from: usize, to: usize, secs: f64, on_beat: bool, style: MixStyle, quantum: u32) {
         let frames = (secs * self.out_rate as f64).max(1.0);
+        let quantum = quantum.max(1);
+        let beat_secs = self.decks[from].live_bpm().map_or(0.5, |b| 60.0 / b);
+        let max_wait = ((quantum as f64 * beat_secs).max(1.0) + 0.3) * self.out_rate as f64;
         self.transition = Some(Transition {
             from,
             to,
@@ -904,6 +1028,8 @@ impl Engine {
                 on_beat,
                 waited: 0.0,
                 last_beat: None,
+                quantum,
+                max_wait,
             },
         });
     }
@@ -920,25 +1046,25 @@ impl Engine {
         }
         let live_bpm = self.decks[from].live_bpm();
         let mut on_beat = false;
+        let mut quantum = 1;
         if let (Some(ob), Some(ib)) = (live_bpm, self.decks[to].bpm()) {
-            let mut ratio = ob / ib;
-            for m in [0.5, 2.0] {
-                if ((ob * m) / ib - 1.0).abs() < (ratio - 1.0).abs() {
-                    ratio = ob * m / ib;
-                }
-            }
+            let ratio = octave_ratio(ob, ib);
             if (0.85..=1.15).contains(&ratio) {
                 let d = &mut self.decks[to];
                 d.tempo = ratio;
                 d.tempo_glide = None;
-                d.synced = true;
                 // Start from a beat on the incoming track (its cue point if set, else the nearest beat).
                 if let Some(a) = d.analysis.clone() {
                     let period = 60.0 / ib;
                     let from_secs = if d.cue > 0.0 { d.cue / d.src_rate() } else { d.pos_secs() };
                     let k = ((from_secs - a.beat_offset) / period).round().max(0.0);
                     d.pos = (a.beat_offset + k * period) * d.src_rate();
+                    // Starting on a bar line? Then drop it in on the outgoing track's next bar too.
+                    if (k as i64) % 4 == 0 {
+                        quantum = 4;
+                    }
                 }
+                self.make_follower(to);
                 on_beat = true;
             }
         }
@@ -949,7 +1075,7 @@ impl Engine {
             Some(b) => bars * 4.0 * 60.0 / b,
             None => bars * 2.0,
         };
-        self.start_mix(from, to, secs, on_beat, style);
+        self.start_mix(from, to, secs, on_beat, style, quantum);
         Ok(secs)
     }
 
@@ -997,14 +1123,15 @@ impl Engine {
                     done = true;
                 }
             }
-            TransitionKind::Fade { frames, elapsed, start_x, started, on_beat, waited, last_beat } => {
+            TransitionKind::Fade { frames, elapsed, start_x, started, on_beat, waited, last_beat, quantum, max_wait } => {
                 if !*started {
                     let go = if *on_beat {
                         let b = self.decks[from].beat_index();
-                        let crossed = matches!((b, *last_beat), (Some(now), Some(prev)) if now != prev);
+                        let q = *quantum as i64;
+                        let crossed = matches!((b, *last_beat), (Some(now), Some(prev)) if now != prev && now.rem_euclid(q) == 0);
                         *last_beat = b;
                         *waited += 1.0;
-                        crossed || b.is_none() || !self.decks[from].playing || *waited > 4.0 * self.out_rate as f64
+                        crossed || b.is_none() || !self.decks[from].playing || *waited > *max_wait
                     } else {
                         true
                     };
@@ -1067,6 +1194,7 @@ impl Engine {
     /// Fill an interleaved output buffer.
     pub fn render(&mut self, out: &mut [f32], channels: usize) {
         let channels = channels.max(1);
+        self.follow_sync();
         let out_rate = self.out_rate as f64;
         let k = self.smooth_k;
         let out_rate_u = self.out_rate;
@@ -1422,6 +1550,7 @@ pub struct MixProgress {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::analysis::Analysis;
     use std::sync::atomic::AtomicBool;
 
     fn tone_track(secs: f64, rate: u32) -> Arc<TrackBuffer> {
@@ -1503,6 +1632,95 @@ mod tests {
         d = d.min(1.0 - d);
         assert!(d < 0.01, "phase error {d}");
         assert!((e.decks[1].live_bpm().unwrap() - 128.0).abs() < 1e-6);
+    }
+
+    fn grid(bpm: f64, off: f64, len: f64) -> Arc<Analysis> {
+        Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), detected_offset: off, key: None, onset: vec![], beat_offset: off, waveform: vec![], intro_start: 0.0, outro_end: len, partial: false, covered: len })
+    }
+
+    fn phase_err_secs(e: &Engine, f: usize) -> f64 {
+        let (lb, fb) = (e.decks[1 - f].beats().unwrap(), e.decks[f].beats().unwrap());
+        let mut d = (lb - fb).rem_euclid(1.0);
+        if d > 0.5 {
+            d -= 1.0;
+        }
+        d.abs() * 60.0 / e.decks[f].live_bpm().unwrap()
+    }
+
+    /// A synced deck keeps following when the leader's tempo moves, and the
+    /// phase lock pulls a small drift back in without a jump.
+    #[test]
+    fn sync_follows_tempo_and_locks_phase() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(40.0, 48000), 1);
+        e.load(1, tone_track(40.0, 48000), 2);
+        e.set_analysis(0, 1, grid(128.0, 0.10, 40.0));
+        e.set_analysis(1, 2, grid(124.0, 0.31, 40.0));
+        e.play(0);
+        run(&mut e, 0.4);
+        assert!(e.sync(1));
+        e.play(1);
+        run(&mut e, 1.0);
+        assert!(phase_err_secs(&e, 1) < 0.002);
+        // Leader speeds up 3 % over 2 s: the follower comes along.
+        e.glide_tempo(0, 1.03, 2.0);
+        run(&mut e, 3.0);
+        let (la, lb) = (e.decks[0].live_bpm().unwrap(), e.decks[1].live_bpm().unwrap());
+        assert!((la - 128.0 * 1.03).abs() < 1e-6);
+        assert!((lb - la).abs() < la * 0.009, "follower {lb} vs leader {la}");
+        assert!(phase_err_secs(&e, 1) < 0.003, "err {}", phase_err_secs(&e, 1));
+        // 25 ms of drift (as if the grid were slightly off) is corrected smoothly.
+        e.decks[1].pos -= 0.025 * 48000.0;
+        let before = e.decks[1].pos;
+        run(&mut e, 0.05);
+        assert!(e.decks[1].pos > before, "no jump back");
+        assert!(e.decks[1].pll > 0.0, "speeds up to catch up");
+        run(&mut e, 8.0);
+        assert!(phase_err_secs(&e, 1) < 0.002, "still off by {}", phase_err_secs(&e, 1));
+        assert!(e.decks[1].pll.abs() < 0.002);
+    }
+
+    /// Big phase errors (a jump) snap straight back into phase instead of a long bend.
+    #[test]
+    fn sync_snaps_after_a_jump() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(30.0, 48000), 1);
+        e.load(1, tone_track(30.0, 48000), 2);
+        e.set_analysis(0, 1, grid(120.0, 0.0, 30.0));
+        e.set_analysis(1, 2, grid(120.0, 0.0, 30.0));
+        e.play(0);
+        run(&mut e, 0.2);
+        e.sync(1);
+        e.play(1);
+        run(&mut e, 0.5);
+        e.seek(1, 10.13); // a quarter beat off
+        run(&mut e, 0.3);
+        assert!(phase_err_secs(&e, 1) < 0.002, "err {}", phase_err_secs(&e, 1));
+    }
+
+    /// With a bar quantum the incoming deck waits for the outgoing deck's next bar line.
+    #[test]
+    fn quantised_mix_starts_on_the_bar() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(30.0, 48000), 1);
+        e.load(1, tone_track(30.0, 48000), 2);
+        e.set_analysis(0, 1, grid(120.0, 0.05, 30.0));
+        e.set_analysis(1, 2, grid(120.0, 0.20, 30.0));
+        e.play(0);
+        run(&mut e, 0.9); // mid-bar
+        e.decks[1].pos = 0.20 * 48000.0; // incoming on its first downbeat
+        e.make_follower(1);
+        e.start_mix(0, 1, 4.0, true, MixStyle::Fade, 4);
+        let mut started_at = None;
+        for _ in 0..400 {
+            run(&mut e, 0.01);
+            if e.decks[1].playing && started_at.is_none() {
+                started_at = Some(e.decks[0].beats().unwrap() - e.decks[1].beats().unwrap());
+            }
+        }
+        let d = started_at.expect("never started");
+        let off = d.rem_euclid(4.0).min(4.0 - d.rem_euclid(4.0));
+        assert!(off < 0.01, "incoming landed {d} beats off the bar");
     }
 
     #[test]
@@ -1603,7 +1821,12 @@ mod tests {
         let secs = e.mix_to(1, 1.0, MixStyle::BassSwap).unwrap(); // 1 bar at 120 = 2 s
         assert!((secs - 2.0).abs() < 1e-9);
         assert!((e.decks[1].live_bpm().unwrap() - 120.0).abs() < 1e-6, "tempo-matched");
+        // It waits for the outgoing deck's next bar line (beat 4, at 2.0 s).
         run(&mut e, 1.0);
+        assert!(!e.decks[1].playing, "waits for the bar");
+        run(&mut e, 0.75);
+        assert!(e.decks[1].playing, "started on the bar");
+        run(&mut e, 0.5);
         assert!(e.decks[1].playing && e.decks[1].eq[0] == 0.0, "incoming bass cut in first half");
         run(&mut e, 0.7);
         assert!(e.decks[0].eq[0] == 0.0 && e.decks[1].eq[0] == 1.0, "bass swapped");

@@ -21,7 +21,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::audio::analysis::{Analyzer, Known};
 use crate::audio::track::TrackBuffer;
 use crate::audio::decode::decode_progressive;
-use crate::audio::engine::{Engine, EngineSnapshot};
+use crate::audio::engine::{octave_ratio, Engine, EngineSnapshot, MixStyle};
 use crate::audio::net;
 use crate::config::{self, Settings};
 use crate::downloads::Downloads;
@@ -94,6 +94,10 @@ pub struct Player {
     preload: Option<Pending>,
     takeover: Option<Pending>,
     advancing: Option<Pending>,
+    /// Auto-DJ plan for the upcoming mix (keyed by the incoming load id).
+    plan: Option<(u64, MixPlan)>,
+    /// The outgoing deck's tempo ramp has been started for this incoming load id.
+    ramped: Option<u64>,
     seen_seq: u64,
     bad: HashSet<String>,
     scrobble: [ScrobbleState; 2],
@@ -151,6 +155,8 @@ impl Player {
             preload: None,
             takeover: None,
             advancing: None,
+            plan: None,
+            ramped: None,
             seen_seq: 0,
             bad: HashSet::new(),
             scrobble: [ScrobbleState::default(); 2],
@@ -275,6 +281,9 @@ impl TrackInfo {
 
 const TAKEOVER_BUFFER_SECS: f64 = 1.0;
 const PRELOAD_READY_SECS: f64 = 3.0;
+/// Start loading the next track this long before the current one ends: enough
+/// for a phrase-aligned mix plus a tempo ramp, and for slow connections.
+const PRELOAD_AHEAD_SECS: f64 = 90.0;
 
 impl Core {
     pub fn new(app: AppHandle, engine: Arc<Mutex<Engine>>) -> Arc<Self> {
@@ -1227,7 +1236,7 @@ impl Core {
                             None => {
                                 let cur = &e.decks[a];
                                 let cur_done = cur.track.as_ref().is_some_and(|t| t.is_done());
-                                if (cur_done || cur.remaining_secs(false) < 30.0) && !e.decks[b].playing && e.transition.is_none() {
+                                if (cur_done || cur.remaining_secs(false) < PRELOAD_AHEAD_SECS) && !e.decks[b].playing && e.transition.is_none() {
                                     load = Some((b, next_song, LoadKind::Preload, ni));
                                 }
                             }
@@ -1244,10 +1253,33 @@ impl Core {
                                     let cur_len = e.decks[a].length_secs();
                                     if xf >= 0.5 && cur_len > xf * 2.5 && next_len > xf * 2.5 {
                                         let rem = e.decks[a].remaining_secs(true);
-                                        if rem <= xf && e.decks[a].playing {
-                                            let on_beat = self.prepare_incoming(&mut e, a, b, p.settings.sync_mix);
-                                            e.start_fade(a, b, xf.min(rem.max(1.0)), on_beat);
+                                        // (Re)plan while nothing has been committed yet; the incoming
+                                        // BPM may still be refining while it loads.
+                                        // Re-planned each tick until the ramp has begun (tempos may still be settling).
+                                        let replan = p.ramped != Some(lid) || p.plan.as_ref().map_or(true, |(id, _)| *id != lid);
+                                        if replan {
+                                            p.plan = Some((lid, plan_mix(&e, a, b, xf, p.settings.sync_mix)));
+                                        }
+                                        let plan = p.plan.as_ref().unwrap().1.clone();
+                                        let window = plan.secs + plan.wait_secs;
+                                        if let Some(lead) = plan.lead_tempo {
+                                            if p.ramped != Some(lid) && rem <= window + plan.lead_secs && e.decks[a].playing {
+                                                // Meet in the middle: ease the outgoing track toward the next one's tempo first.
+                                                e.glide_tempo(a, lead, plan.lead_secs.min((rem - window).max(2.0)));
+                                                p.ramped = Some(lid);
+                                            }
+                                        }
+                                        if rem <= window && e.decks[a].playing {
+                                            let mut plan = plan;
+                                            if rem < window - 0.5 {
+                                                // Got here late (slow load): no time to wait for a phrase.
+                                                plan.quantum = if rem > plan.secs + plan.bar_secs { 4 } else { 1 };
+                                                plan.secs = plan.secs.min((rem - 0.2).max(1.0));
+                                            }
+                                            prepare_incoming(&mut e, a, b, &plan);
+                                            e.start_mix(a, b, plan.secs, plan.on_beat, plan.style, plan.quantum);
                                             p.advancing = Some(Pending { deck: b, load_id: lid, index: ni, song_id: next_song.id.clone() });
+                                            p.plan = None;
                                         }
                                     } else {
                                         e.reset_mixer_channel(b);
@@ -1412,37 +1444,182 @@ impl Core {
             a.beat_offset = crate::audio::tempo::phase_for(&a.onset, bpm);
         }
     }
+}
 
-    /// Set up the incoming deck for an auto-mix. Returns whether to start on the beat.
-    fn prepare_incoming(&self, e: &mut Engine, a: usize, b: usize, sync: bool) -> bool {
-        e.reset_mixer_channel(b);
-        let out_bpm = e.decks[a].live_bpm();
-        let nb = &mut e.decks[b];
-        let mut on_beat = false;
-        let mut start_secs = 0.0;
-        if let Some(an) = nb.analysis.clone() {
-            start_secs = an.intro_start.max(0.0);
-            if sync {
-                if let (Some(ob), Some(ib)) = (out_bpm, an.bpm) {
-                    let mut ratio = ob / ib;
-                    for m in [0.5, 2.0] {
-                        if ((ob * m) / ib - 1.0).abs() < (ratio - 1.0).abs() {
-                            ratio = ob * m / ib;
-                        }
-                    }
-                    if (0.92..=1.08).contains(&ratio) {
-                        nb.tempo = ratio;
-                        on_beat = true;
-                        // First beat at/after the audible intro.
-                        let period = 60.0 / ib;
-                        let k = ((start_secs - an.beat_offset) / period).ceil().max(0.0);
-                        start_secs = an.beat_offset + k * period;
-                    }
-                }
-            }
+/// How the Auto DJ will get from one track to the next.
+#[derive(Clone, Debug)]
+pub struct MixPlan {
+    /// Crossfade length (seconds).
+    pub secs: f64,
+    pub on_beat: bool,
+    /// Start on an outgoing beat index that's a multiple of this (16 = every 4 bars).
+    pub quantum: u32,
+    /// Longest wait for that beat.
+    pub wait_secs: f64,
+    pub bar_secs: f64,
+    pub style: MixStyle,
+    /// Beat-match: the incoming deck follows the outgoing one.
+    pub sync: bool,
+    /// Ease the outgoing deck to this tempo before the mix (meet in the middle).
+    pub lead_tempo: Option<f64>,
+    pub lead_secs: f64,
+    /// Where the incoming track starts (seconds).
+    pub start_secs: f64,
+}
+
+/// Up to this tempo difference the incoming track simply follows the outgoing one.
+const FOLLOW_MAX: f64 = 0.03;
+/// Up to this difference both tracks move halfway; beyond it, no beat-matching.
+const MEET_MAX: f64 = 0.16;
+
+/// Decide how to mix from deck `a` into deck `b` given the crossfade length the user set.
+///
+/// - Tempos within 3 %: the incoming track is synced to the outgoing one.
+/// - Within 16 %: they meet in the middle - the outgoing track eases toward the
+///   new tempo over the bars before the mix, so neither is pitched far.
+/// - Further apart (or no BPM): a short filtered fade dropped in on a bar line,
+///   instead of a long blend of two clashing rhythms.
+///
+/// Beat-matched mixes are rounded to whole bars, start on a 4-bar boundary of the
+/// outgoing track and land the incoming one on its first downbeat after any silence.
+pub fn plan_mix(e: &Engine, a: usize, b: usize, xf: f64, sync: bool) -> MixPlan {
+    let (da, db) = (&e.decks[a], &e.decks[b]);
+    let intro = db.analysis.as_ref().map_or(0.0, |an| an.intro_start.max(0.0));
+    let mut plan = MixPlan {
+        secs: xf,
+        on_beat: false,
+        quantum: 1,
+        wait_secs: 0.0,
+        bar_secs: 2.0,
+        style: MixStyle::Fade,
+        sync: false,
+        lead_tempo: None,
+        lead_secs: 0.0,
+        start_secs: intro,
+    };
+    let (Some(ob), Some(ib), Some(an)) = (da.live_bpm(), db.bpm(), db.analysis.as_ref()) else { return plan };
+    if !sync {
+        return plan;
+    }
+    // First downbeat of the incoming track at/after its audible start.
+    let period = 60.0 / ib;
+    let k = ((intro - an.beat_offset) / period - 1e-6).ceil().max(0.0);
+    let k = (k / 4.0).ceil() * 4.0;
+    plan.start_secs = an.beat_offset + k * period;
+    plan.on_beat = true;
+
+    let need = octave_ratio(ob, ib);
+    let dev = need.ln().abs();
+    if dev > (1.0 + MEET_MAX).ln() {
+        // Too far apart to blend: quick filter fade, the new track landing on a bar.
+        plan.style = MixStyle::Filter;
+        plan.secs = xf.min(6.0);
+        plan.quantum = 4;
+        plan.bar_secs = 240.0 / ob;
+        plan.wait_secs = plan.bar_secs + 0.3;
+        return plan;
+    }
+    plan.sync = true;
+    let meet_ratio = if dev > (1.0 + FOLLOW_MAX).ln() {
+        let r = need.sqrt();
+        plan.lead_tempo = Some((da.tempo / r).clamp(0.5, 1.5));
+        // Ramp over ~16 bars at the current tempo.
+        plan.lead_secs = (16.0 * 240.0 / ob).clamp(8.0, 30.0);
+        r
+    } else {
+        need
+    };
+    let meet_bpm = ib * meet_ratio;
+    let bar = 240.0 / meet_bpm;
+    // Whole bars, a power of two, as close to the requested length as possible.
+    let want = (xf / bar).max(1.0);
+    let bars = [2.0f64, 4.0, 8.0, 16.0, 32.0]
+        .into_iter()
+        .min_by(|x, y| (x / want).ln().abs().partial_cmp(&(y / want).ln().abs()).unwrap())
+        .unwrap();
+    plan.secs = bars * bar;
+    plan.bar_secs = bar;
+    plan.style = if bars >= 4.0 { MixStyle::BassSwap } else { MixStyle::Fade };
+    plan.quantum = 16;
+    plan.wait_secs = 4.0 * bar + 0.3;
+    plan
+}
+
+/// Put the incoming deck in position for `plan`.
+pub fn prepare_incoming(e: &mut Engine, a: usize, b: usize, plan: &MixPlan) {
+    e.reset_mixer_channel(b);
+    if plan.sync {
+        if let (Some(ob), Some(ib)) = (e.decks[a].live_bpm(), e.decks[b].bpm()) {
+            e.decks[b].tempo = octave_ratio(ob, ib);
         }
-        let rate = nb.track.as_ref().map_or(44100.0, |t| t.sample_rate as f64);
-        nb.pos = start_secs * rate;
-        on_beat
+        e.make_follower(b);
+    }
+    if plan.style == MixStyle::BassSwap {
+        e.decks[b].eq[0] = 0.0;
+    }
+    let nb = &mut e.decks[b];
+    let rate = nb.track.as_ref().map_or(44100.0, |t| t.sample_rate as f64);
+    nb.pos = plan.start_secs.max(0.0) * rate;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::analysis::Analysis;
+
+    fn engine_with(bpm_a: f64, bpm_b: f64, intro_b: f64) -> Engine {
+        let mut e = Engine::new(48000);
+        for (d, bpm) in [(0, bpm_a), (1, bpm_b)] {
+            let n = 48000 * 60;
+            let t = TrackBuffer::new(48000, n, n, Arc::new(AtomicBool::new(false)));
+            t.push(&vec![0i16; n * 2]);
+            t.finish();
+            e.load(d, Arc::new(t), d as u64 + 1);
+            let intro = if d == 1 { intro_b } else { 0.0 };
+            e.set_analysis(d, d as u64 + 1, Arc::new(Analysis {
+                bpm: Some(bpm), detected_bpm: Some(bpm), detected_offset: 0.1, key: None, onset: vec![], beat_offset: 0.1,
+                waveform: vec![], intro_start: intro, outro_end: 60.0, partial: false, covered: 60.0,
+            }));
+        }
+        e
+    }
+
+    #[test]
+    fn close_tempos_follow_and_round_to_bars() {
+        let e = engine_with(128.0, 126.0, 1.3);
+        let p = plan_mix(&e, 0, 1, 8.0, true);
+        assert!(p.sync && p.on_beat && p.lead_tempo.is_none());
+        // 8 s at ~128 BPM is ~4.3 bars -> 4 bars at the matched tempo (128).
+        assert!((p.secs - 4.0 * 240.0 / 128.0).abs() < 1e-6, "{}", p.secs);
+        assert_eq!(p.style, MixStyle::BassSwap);
+        // Starts on a downbeat (multiple of 4 beats from the grid) after the 1.3 s intro.
+        let beats = (p.start_secs - 0.1) * 126.0 / 60.0;
+        assert!(p.start_secs >= 1.3 && (beats / 4.0 - (beats / 4.0).round()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn wider_gaps_meet_in_the_middle() {
+        let e = engine_with(120.0, 132.0, 0.0); // 10 % apart
+        let p = plan_mix(&e, 0, 1, 16.0, true);
+        let lead = p.lead_tempo.expect("outgoing should ramp");
+        let r = (120.0f64 / 132.0).sqrt();
+        assert!((lead - 1.0 / r).abs() < 1e-9, "outgoing speeds up ~5 %");
+        assert!(p.lead_secs >= 8.0 && p.sync);
+        // Half time counts as close: 87 vs 174 needs no ramp.
+        let e = engine_with(174.0, 88.0, 0.0);
+        let p = plan_mix(&e, 0, 1, 8.0, true);
+        assert!(p.sync && p.lead_tempo.is_none());
+    }
+
+    #[test]
+    fn clashing_tempos_get_a_short_filter_fade() {
+        let e = engine_with(100.0, 128.0, 0.0);
+        let p = plan_mix(&e, 0, 1, 12.0, true);
+        assert!(!p.sync && p.lead_tempo.is_none());
+        assert_eq!(p.style, MixStyle::Filter);
+        assert!(p.secs <= 6.0 && p.on_beat);
+        // Beat-matching off: a plain crossfade of the requested length.
+        let p = plan_mix(&e, 0, 1, 12.0, false);
+        assert!(p.style == MixStyle::Fade && p.secs == 12.0 && !p.on_beat);
     }
 }
