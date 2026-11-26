@@ -6,6 +6,7 @@ import { Knob } from "../components/Panels";
 import { Fader } from "../components/Fader";
 import { JogWheel, useScratch } from "../components/JogWheel";
 import { TrackTable } from "../components/TrackTable";
+import { QueueList } from "../components/QueueList";
 import { IPause, IPlay, ISearch } from "../components/Icons";
 import { camelot, compatibility, compatibleKeys, keyName, shiftedKey } from "../lib/music";
 
@@ -906,7 +907,6 @@ function Coach({ on, toggle }: { on: boolean; toggle: () => void }) {
 function Browser() {
   const [q, setQ] = useState("");
   const [songs, setSongs] = useState<Song[]>([]);
-  const queue = useApp((s) => s.player?.queue ?? []);
   const [tab, setTab] = useState<"queue" | "search">("queue");
   useEffect(() => {
     if (!q.trim()) return;
@@ -929,9 +929,13 @@ function Browser() {
         </div>
         <span className="dim small">Drag onto a deck, or right-click → Load to A/B</span>
       </div>
-      <div className="browser-list scroll">
-        <TrackTable songs={tab === "queue" ? queue : songs} />
-      </div>
+      {tab === "queue" ? (
+        <div className="browser-list browser-queue"><QueueList compact /></div>
+      ) : (
+        <div className="browser-list scroll">
+          <TrackTable songs={songs} />
+        </div>
+      )}
     </div>
   );
 }

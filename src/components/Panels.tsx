@@ -1,64 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { cmd, EqSettings } from "../lib/api";
-import { beginDrag, useDnd } from "../lib/dnd";
 import { Fader } from "./Fader";
 import { Visualizer } from "./Visualizer";
 import { useApp } from "../lib/store";
-import { coverUrl, fmtTime } from "../lib/util";
-import { ITrash } from "./Icons";
+import { coverUrl } from "../lib/util";
+import { QueueList } from "./QueueList";
 
 // ---------------- queue ----------------
 
 export function QueuePanel() {
-  const p = useApp((s) => s.player);
-  const ref = useRef<HTMLDivElement>(null);
-  const over = useDnd((s) => s.drag?.over ?? null);
-  const idx = p?.index ?? -1;
-
-  useEffect(() => {
-    const el = ref.current?.querySelector(".q-row.current") as HTMLElement | null;
-    el?.scrollIntoView({ block: "nearest" });
-  }, [idx]);
-
-  if (!p) return null;
-  const total = p.queue.reduce((a, s) => a + (s.duration ?? 0), 0);
-
   return (
-    <div className="queue" data-drop="queue">
+    <div className="queue">
       <div className="panel-head">
         <span className="panel-title">Queue</span>
-        <span className="dim small">{p.queue.length} tracks · {fmtTime(total)}</span>
-        <span className="spacer" />
-        <button className="text-btn" onClick={() => cmd.queueClear()} title="Clear everything except the current track">Clear</button>
       </div>
-      <div className="q-list scroll" ref={ref}>
-        {p.queue.length === 0 && <div className="empty-note">Queue is empty. Double-click a track to start, or drag tracks here.</div>}
-        {p.queue.map((s, i) => (
-          <div
-            key={`${s.id}-${i}`}
-            data-drop={`queue:${i}`}
-            className={`q-row ${i === idx ? "current" : ""} ${i < idx ? "past" : ""} ${over === `queue:${i}` ? "drop-above" : ""}`}
-            onPointerDown={(e) => beginDrag(e, () => ({ kind: "queue", index: i, song: s }))}
-            onDoubleClick={() => cmd.playIndex(i)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: [s], queueIndex: i !== idx ? i : undefined } });
-            }}
-          >
-            {s.coverArt ? <img src={coverUrl(s.coverArt, 64)} alt="" loading="lazy" draggable={false} /> : <div className="q-art" />}
-            <div className="q-meta">
-              <div className="q-title">{s.title}</div>
-              <div className="q-artist">{s.artist}</div>
-            </div>
-            <span className="q-dur">{fmtTime(s.duration)}</span>
-            {i !== idx && (
-              <button className="icon-btn q-del" title="Remove" onPointerDown={(e) => e.stopPropagation()} onClick={() => cmd.queueRemove(i)}>
-                <ITrash size={13} />
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
+      <QueueList />
     </div>
   );
 }

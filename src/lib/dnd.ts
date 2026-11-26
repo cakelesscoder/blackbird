@@ -11,7 +11,10 @@ import { cmd, Song } from "./api";
  *   queue             append to queue
  *   queue:N           insert before queue position N
  */
-export type Payload = { kind: "songs"; songs: Song[] } | { kind: "queue"; index: number; song: Song };
+export type Payload =
+  | { kind: "songs"; songs: Song[] }
+  /** Queue rows being rearranged: `indices` (sorted) are moved together; `song` is the one grabbed. */
+  | { kind: "queue"; index: number; indices: number[]; song: Song };
 
 interface DndState {
   drag: { payload: Payload; x: number; y: number; over: string | null } | null;
@@ -79,8 +82,10 @@ function targetAt(x: number, y: number): string | null {
 async function drop(target: string, p: Payload) {
   if (p.kind === "queue") {
     if (target.startsWith("queue:")) {
-      const to = Number(target.slice(6));
-      if (to !== p.index) await cmd.queueMove(p.index, to > p.index ? to - 1 : to);
+      await cmd.queueMoveMany(p.indices, Number(target.slice(6)));
+    } else if (target === "queue") {
+      const { useApp } = await import("./store");
+      await cmd.queueMoveMany(p.indices, useApp.getState().player?.queue.length ?? 0);
     } else if (target.startsWith("deck-")) {
       await cmd.deckLoad(Number(target.slice(5)), p.song);
     }
@@ -93,10 +98,6 @@ async function drop(target: string, p: Payload) {
   else if (target === "play") await cmd.playQueue(songs, 0);
   else if (target === "queue") await cmd.queueAdd(songs, false);
   else if (target.startsWith("queue:")) {
-    const at = Number(target.slice(6));
-    const { useApp } = await import("./store");
-    const n = useApp.getState().player?.queue.length ?? 0;
-    await cmd.queueAdd(songs, false);
-    for (let k = 0; k < songs.length; k++) await cmd.queueMove(n + k, at + k);
+    await cmd.queueInsert(songs, Number(target.slice(6)));
   }
 }

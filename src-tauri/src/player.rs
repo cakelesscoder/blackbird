@@ -128,6 +128,15 @@ pub struct PlayerView {
     pub inhibit_idle: bool,
     pub eq: crate::config::EqSettings,
     pub hotcues: [Vec<Option<f64>>; 2],
+    /// What's known (from earlier analysis) about songs in the queue: id -> info.
+    pub track_info: std::collections::HashMap<String, TrackInfoView>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct TrackInfoView {
+    pub bpm: Option<f64>,
+    /// (tonic pitch class, minor)
+    pub key: Option<(u8, bool)>,
 }
 
 pub const HOTCUES: usize = 8;
@@ -192,6 +201,7 @@ impl Player {
                     .and_then(|s| self.hotcues.get(&s.id).cloned())
                     .unwrap_or_else(|| vec![None; HOTCUES])
             }),
+            track_info: Default::default(),
         }
     }
 
@@ -317,8 +327,25 @@ impl Core {
     }
 
     pub fn emit_player(&self) {
-        let v = self.player.lock().view();
-        let _ = self.app.emit("player", v);
+        let _ = self.app.emit("player", self.player_view());
+    }
+
+    /// The player state plus cached BPM/key for queued songs (user corrections win).
+    pub fn player_view(&self) -> PlayerView {
+        let mut v = self.player.lock().view();
+        // Lock order matches edit_grid: grids before bpm_overrides.
+        let info = self.track_info.lock();
+        let grids = self.grids.lock();
+        let over = self.bpm_overrides.lock();
+        for s in v.queue.iter().chain(v.deck_songs.iter().flatten()) {
+            let cached = info.get(&s.id);
+            let bpm = grids.get(&s.id).map(|g| g.0).or_else(|| over.get(&s.id).copied()).or(cached.and_then(|c| c.bpm));
+            let key = cached.and_then(|c| c.key);
+            if bpm.is_some() || key.is_some() {
+                v.track_info.insert(s.id.clone(), TrackInfoView { bpm, key });
+            }
+        }
+        v
     }
 
     pub fn toast(&self, msg: impl Into<String>) {
@@ -876,6 +903,93 @@ impl Core {
                 i
             });
         }
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+    }
+
+    /// Insert songs at a queue position.
+    pub fn queue_insert(self: &Arc<Self>, songs: Vec<Song>, at: usize) {
+        let mut p = self.player.lock();
+        if let Some(orig) = &mut p.unshuffled {
+            orig.extend(songs.iter().cloned());
+        }
+        let at = at.min(p.queue.len());
+        let n = songs.len();
+        p.queue.splice(at..at, songs);
+        if let Some(i) = p.index {
+            if at <= i {
+                p.index = Some(i + n);
+            }
+        }
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+    }
+
+    /// Remove several queue entries (never the one playing).
+    pub fn queue_remove_many(self: &Arc<Self>, mut indices: Vec<usize>) {
+        let mut p = self.player.lock();
+        indices.sort_unstable();
+        indices.dedup();
+        for &k in indices.iter().rev() {
+            if k >= p.queue.len() || Some(k) == p.index {
+                continue;
+            }
+            p.queue.remove(k);
+            if let Some(i) = p.index {
+                if k < i {
+                    p.index = Some(i - 1);
+                }
+            }
+        }
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+    }
+
+    /// Move entries (in their current order) to `to`, the position they should
+    /// start at in the queue as it is now; `None` = right after the current song.
+    pub fn queue_move_many(self: &Arc<Self>, mut indices: Vec<usize>, to: Option<usize>) {
+        let mut p = self.player.lock();
+        let n = p.queue.len();
+        indices.sort_unstable();
+        indices.dedup();
+        indices.retain(|&k| k < n);
+        if indices.is_empty() {
+            return;
+        }
+        let to = to.unwrap_or_else(|| p.index.map_or(0, |i| i + 1)).min(n);
+        let order = reorder(n, &indices, to);
+        let old = std::mem::take(&mut p.queue);
+        let mut slots: Vec<Option<Song>> = old.into_iter().map(Some).collect();
+        p.queue = order.iter().map(|&k| slots[k].take().unwrap()).collect();
+        if let Some(ci) = p.index {
+            p.index = order.iter().position(|&k| k == ci);
+        }
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+    }
+
+    /// Drop everything before the current song.
+    pub fn queue_clear_played(self: &Arc<Self>) {
+        let mut p = self.player.lock();
+        if let Some(i) = p.index {
+            p.queue.drain(..i);
+            p.index = Some(0);
+        }
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+    }
+
+    /// Shuffle only what's still to come (the history and current song stay put).
+    pub fn queue_shuffle_upcoming(self: &Arc<Self>) {
+        use rand::seq::SliceRandom;
+        let mut p = self.player.lock();
+        let start = p.index.map_or(0, |i| i + 1).min(p.queue.len());
+        p.queue[start..].shuffle(&mut rand::thread_rng());
         self.revalidate_next(&mut p);
         drop(p);
         self.emit_player();
@@ -1446,6 +1560,18 @@ impl Core {
     }
 }
 
+/// New order (as old indices) after moving `picked` (sorted, unique, < n) so
+/// they start where position `to` is in the current order.
+fn reorder(n: usize, picked: &[usize], to: usize) -> Vec<usize> {
+    let set: HashSet<usize> = picked.iter().copied().collect();
+    let mut rest: Vec<usize> = (0..n).filter(|k| !set.contains(k)).collect();
+    let at = (to - picked.iter().filter(|&&k| k < to).count()).min(rest.len());
+    let tail = rest.split_off(at);
+    rest.extend_from_slice(picked);
+    rest.extend(tail);
+    rest
+}
+
 /// How the Auto DJ will get from one track to the next.
 #[derive(Clone, Debug)]
 pub struct MixPlan {
@@ -1582,6 +1708,17 @@ mod tests {
             }));
         }
         e
+    }
+
+    #[test]
+    fn reorder_moves_blocks() {
+        // Move 4 and 6 to right after 1 (i.e. to position 2).
+        assert_eq!(reorder(7, &[4, 6], 2), vec![0, 1, 4, 6, 2, 3, 5]);
+        // Move 0 and 1 down to the end.
+        assert_eq!(reorder(5, &[0, 1], 5), vec![2, 3, 4, 0, 1]);
+        // Moving onto its own spot changes nothing.
+        assert_eq!(reorder(4, &[2], 2), vec![0, 1, 2, 3]);
+        assert_eq!(reorder(4, &[1, 3], 2), vec![0, 1, 3, 2]);
     }
 
     #[test]

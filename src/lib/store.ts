@@ -37,7 +37,8 @@ interface AppState {
   downloads: Map<string, DownloadEntry>;
   progress: DownloadProgress[];
   toasts: { id: number; text: string }[];
-  menu: { x: number; y: number; songs: Song[]; queueIndex?: number } | null;
+  /** `queueIndices`: the menu was opened on queue rows (not the playing one). */
+  menu: { x: number; y: number; songs: Song[]; queueIndex?: number; queueIndices?: number[] } | null;
   /** Running without a Navidrome server. */
   localOnly: boolean;
   localStatus: import("./source").LocalStatus | null;

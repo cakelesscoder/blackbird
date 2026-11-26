@@ -54,10 +54,20 @@ export function ContextMenu() {
   return (
     <div className="menu ctx" ref={ref} style={{ left: pos.x, top: pos.y }}>
       {songs.length > 1 && <div className="menu-head">{songs.length} tracks</div>}
-      <button onClick={act(() => cmd.playQueue(songs, 0))}>Play</button>
-      <button onClick={act(() => cmd.queueAdd(songs, true))}>Play next</button>
-      <button onClick={act(() => cmd.queueAdd(songs, false))}>Add to queue</button>
-      {menu.queueIndex != null && <button onClick={act(() => cmd.queueRemove(menu.queueIndex!))}>Remove from queue</button>}
+      {menu.queueIndices?.length ? (
+        <>
+          <button onClick={act(() => cmd.queueMoveMany(menu.queueIndices!, null))}>Play next</button>
+          <button onClick={act(() => cmd.queueMoveMany(menu.queueIndices!, useApp.getState().player?.queue.length ?? 0))}>Move to end</button>
+          <button onClick={act(() => cmd.queueRemoveMany(menu.queueIndices!))}>Remove from queue{menu.queueIndices.length > 1 ? ` (${menu.queueIndices.length})` : ""}</button>
+        </>
+      ) : (
+        <>
+          <button onClick={act(() => cmd.playQueue(songs, 0))}>Play</button>
+          <button onClick={act(() => cmd.queueAdd(songs, true))}>Play next</button>
+          <button onClick={act(() => cmd.queueAdd(songs, false))}>Add to queue</button>
+          {menu.queueIndex != null && <button onClick={act(() => cmd.queueRemove(menu.queueIndex!))}>Remove from queue</button>}
+        </>
+      )}
       {dj && one && (
         <>
           <div className="sep" />

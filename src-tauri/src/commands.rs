@@ -90,7 +90,7 @@ fn value_str(v: &Value) -> String {
 
 #[tauri::command]
 pub fn player_state(core: S<'_>) -> PlayerView {
-    core.player.lock().view()
+    core.player_view()
 }
 
 #[tauri::command]
@@ -121,6 +121,31 @@ pub fn queue_remove(core: S<'_>, index: usize) {
 #[tauri::command]
 pub fn queue_move(core: S<'_>, from: usize, to: usize) {
     core.queue_move(from, to)
+}
+
+#[tauri::command]
+pub fn queue_insert(core: S<'_>, songs: Vec<Song>, at: usize) {
+    core.queue_insert(songs, at)
+}
+
+#[tauri::command]
+pub fn queue_remove_many(core: S<'_>, indices: Vec<usize>) {
+    core.queue_remove_many(indices)
+}
+
+#[tauri::command]
+pub fn queue_move_many(core: S<'_>, indices: Vec<usize>, to: Option<usize>) {
+    core.queue_move_many(indices, to)
+}
+
+#[tauri::command]
+pub fn queue_clear_played(core: S<'_>) {
+    core.queue_clear_played()
+}
+
+#[tauri::command]
+pub fn queue_shuffle_upcoming(core: S<'_>) {
+    core.queue_shuffle_upcoming()
 }
 
 #[tauri::command]

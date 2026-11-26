@@ -89,6 +89,8 @@ export interface PlayerView {
   inhibit_idle: boolean;
   eq: EqSettings;
   hotcues: [(number | null)[], (number | null)[]];
+  /** Cached BPM / key ([tonic, minor]) for queued songs analysed before. */
+  track_info: Record<string, { bpm: number | null; key: [number, boolean] | null }>;
 }
 
 export interface DeckSnapshot {
@@ -182,6 +184,12 @@ export const cmd = {
   queueRemove: (index: number) => invoke("queue_remove", { index }),
   queueMove: (from: number, to: number) => invoke("queue_move", { from, to }),
   queueClear: () => invoke("queue_clear"),
+  queueInsert: (songs: Song[], at: number) => invoke("queue_insert", { songs, at }),
+  queueRemoveMany: (indices: number[]) => invoke("queue_remove_many", { indices }),
+  /** Move entries so they start at `to` (current positions); null = right after the playing song. */
+  queueMoveMany: (indices: number[], to: number | null) => invoke("queue_move_many", { indices, to }),
+  queueClearPlayed: () => invoke("queue_clear_played"),
+  queueShuffleUpcoming: () => invoke("queue_shuffle_upcoming"),
   next: () => invoke("next"),
   prev: () => invoke("prev"),
   togglePlay: () => invoke("toggle_play"),
