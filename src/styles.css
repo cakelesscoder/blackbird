@@ -1004,3 +1004,6 @@ h1.editable:hover { text-decoration: underline dotted var(--text-faint); }
 .stems .stem-auto { flex: none; height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--border); font-size: .74em; font-weight: 750; color: var(--text-faint); }
 .stems .stem-auto.on { background: var(--accent); color: var(--accent-text); border-color: transparent; }
 .stems .stem-start { flex: 1; width: auto; }
+.tr.head .sortable { cursor: pointer; user-select: none; }
+.tr.head .sortable:hover { color: var(--text); }
+.tr.head .sortable.sorted { color: var(--accent); }

@@ -2,6 +2,7 @@ import { memo, useMemo, useRef, useState, useEffect } from "react";
 import { cmd, Song } from "../lib/api";
 import { useApp, useEngine } from "../lib/store";
 import { KeyChip } from "./KeyChip";
+import { camelotNum, compatibility } from "../lib/music";
 import { beginDrag, consumeDragClick } from "../lib/dnd";
 import { fmtTime } from "../lib/util";
 import { ICheck, IPlay } from "./Icons";
@@ -21,7 +22,9 @@ interface Props {
 const ROW_H = 34;
 
 /** Virtualised, compact track list. Double-click plays, right-click for the menu. */
-export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum = true, showArtist: wantArtist = true, numbered = "index", discs, playlistId }: Props) {
+type SortCol = "title" | "artist" | "album" | "bpm" | "key" | "time" | "num";
+
+export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wantAlbum = true, showArtist: wantArtist = true, numbered = "index", discs, playlistId }: Props) {
   let showAlbum = wantAlbum;
   let showArtist = wantArtist;
   const playing = useApp((s) => {
@@ -35,11 +38,11 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum
   // Refetch as background analysis progresses (and when it finishes).
   const analysed = useApp((s) => s.analysing?.done ?? -1);
   useEffect(() => {
-    if (!dj || !songs.length) return;
+    if (!dj || !input.length) return;
     let live = true;
-    cmd.trackInfo(songs.map((s) => s.id)).then((r) => live && setInfo(r)).catch(() => {});
+    cmd.trackInfo(input.map((s) => s.id)).then((r) => live && setInfo(r)).catch(() => {});
     return () => { live = false; };
-  }, [dj, songs, analysed]);
+  }, [dj, input, analysed]);
   const nowKey = useEngine((s) => {
     const p = useApp.getState().player;
     const k = s.snap?.decks[p?.active ?? 0]?.key;
@@ -50,6 +53,46 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum
     const d = s.snap?.decks[p?.active ?? 0];
     return d?.bpm ? Math.round(d.bpm * d.rate * 10) / 10 : 0;
   });
+  // Click a header to sort; again to reverse; a third time for the original order.
+  const [sort, setSort] = useState<{ col: SortCol; dir: 1 | -1 } | null>(null);
+  const nkObj = nowKey ? { tonic: +nowKey.split(",")[0], minor: nowKey.endsWith("true") } : null;
+  const order = useMemo(() => {
+    const idx = input.map((_, i) => i);
+    if (!sort) return idx;
+    const str = (x?: string) => (x ?? "").toLowerCase();
+    const bpmOf = (s: Song) => info[s.id]?.bpm ?? (typeof s.bpm === "number" && s.bpm > 0 ? s.bpm : null);
+    const keyRank = (s: Song) => {
+      const k = info[s.id]?.key;
+      if (!k) return 1e6;
+      const kk = { tonic: k[0], minor: k[1] };
+      // Keys that mix with what's playing first (same key, then compatible), then around the wheel.
+      const fit = nkObj ? ({ perfect: 0, good: 1, clash: 2 } as const)[compatibility(kk, nkObj)] : 0;
+      return fit * 1000 + camelotNum(kk) * 2 + (kk.minor ? 0 : 1);
+    };
+    const cmp: Record<SortCol, (a: Song, b: Song) => number> = {
+      num: (a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.track ?? 0) - (b.track ?? 0),
+      title: (a, b) => str(a.title).localeCompare(str(b.title)),
+      artist: (a, b) => str(a.artist).localeCompare(str(b.artist)) || str(a.album).localeCompare(str(b.album)) || (a.track ?? 0) - (b.track ?? 0),
+      album: (a, b) => str(a.album).localeCompare(str(b.album)) || (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.track ?? 0) - (b.track ?? 0),
+      // Unknown BPMs / keys always last, whichever way round.
+      bpm: (a, b) => { const x = bpmOf(a), y = bpmOf(b); return x == null ? (y == null ? 0 : 1) : y == null ? -1 : (x - y) * sort.dir; },
+      key: (a, b) => { const x = keyRank(a), y = keyRank(b); return x >= 1e6 ? (y >= 1e6 ? 0 : 1) : y >= 1e6 ? -1 : (x - y) * sort.dir; },
+      time: (a, b) => (a.duration ?? 0) - (b.duration ?? 0),
+    };
+    const f = cmp[sort.col];
+    const signed = sort.col === "bpm" || sort.col === "key";
+    return idx.sort((i, j) => (signed ? f(input[i], input[j]) : f(input[i], input[j]) * sort.dir) || i - j);
+  }, [input, sort, info, nowKey]);
+  const songs = useMemo(() => order.map((i) => input[i]), [order, input]);
+  useEffect(() => { setSel(new Set()); }, [sort]);
+  const sortBy = (col: SortCol) =>
+    setSort((s) => (!s || s.col !== col ? { col, dir: 1 } : s.dir === 1 ? { col, dir: -1 } : null));
+  const head = (col: SortCol, label: string, cls = "") => (
+    <span className={`sortable ${cls} ${sort?.col === col ? "sorted" : ""}`} onClick={() => sortBy(col)}
+      title={col === "key" ? (nkObj ? "Sort by key: what mixes with the playing track first" : "Sort by key (Camelot)") : `Sort by ${label.toLowerCase()}`}>
+      {label}{sort?.col === col ? (sort.dir === 1 ? " ▲" : " ▼") : ""}
+    </span>
+  );
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [anchor, setAnchor] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -70,7 +113,7 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum
   // Rows with optional disc headers.
   const rows = useMemo(() => {
     const out: ({ kind: "song"; i: number } | { kind: "disc"; n: number })[] = [];
-    const multi = discs && new Set(songs.map((s) => s.discNumber ?? 1)).size > 1;
+    const multi = discs && !sort && new Set(songs.map((s) => s.discNumber ?? 1)).size > 1;
     let last: number | undefined;
     songs.forEach((s, i) => {
       if (multi && s.discNumber !== last) {
@@ -80,7 +123,7 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum
       out.push({ kind: "song", i });
     });
     return out;
-  }, [songs, discs]);
+  }, [songs, discs, sort]);
 
   useEffect(() => {
     const el = scroller.current?.closest(".scroll") as HTMLElement | null;
@@ -121,7 +164,7 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum
     const idx = sel.has(i) ? [...sel].sort((a, b) => a - b) : [i];
     const picked = idx.map((k) => songs[k]);
     if (!sel.has(i)) setSel(new Set([i]));
-    useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: picked, inPlaylist: playlistId ? { id: playlistId, indices: idx } : undefined } });
+    useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: picked, inPlaylist: playlistId ? { id: playlistId, indices: idx.map((k) => order[k]).sort((a, b) => a - b) } : undefined } });
   };
 
   const dragStart = (e: React.PointerEvent, i: number) =>
@@ -137,14 +180,14 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum
   return (
     <div className="tracks" ref={scroller} style={{ ["--cols" as string]: cols }}>
       <div className="tr head">
-        <span className="num">#</span>
-        <span>Title</span>
-        {showArtist && <span>Artist</span>}
-        {showAlbum && <span>Album</span>}
-        {dj && <span className="bpmcol">BPM</span>}
-        {dj && <span>Key</span>}
+        {head("num", "#", "num")}
+        {head("title", "Title")}
+        {showArtist && head("artist", "Artist")}
+        {showAlbum && head("album", "Album")}
+        {dj && head("bpm", "BPM", "bpmcol")}
+        {dj && head("key", "Key")}
         <span />
-        <span className="dur">Time</span>
+        {head("time", "Time", "dur")}
       </div>
       <div style={{ height: rows.length * ROW_H, position: "relative" }}>
         {rows.slice(a, b).map((r, k) => {
