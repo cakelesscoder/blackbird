@@ -3,6 +3,10 @@ mod commands;
 mod config;
 mod downloads;
 mod library;
+mod cast;
+mod livestream;
+mod lyrics;
+mod share;
 mod media;
 mod midi;
 #[cfg(target_os = "linux")]
@@ -181,6 +185,17 @@ pub fn run() {
             commands::local_search,
             commands::pywal_wallpaper,
             commands::dev_log,
+            commands::lyrics,
+            commands::share_start,
+            commands::share_stop,
+            commands::share_status,
+            commands::share_set_perms,
+            commands::cast_discover,
+            commands::cast_start,
+            commands::cast_stop,
+            commands::cast_status,
+            commands::cast_volume,
+            commands::cast_mute_local,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

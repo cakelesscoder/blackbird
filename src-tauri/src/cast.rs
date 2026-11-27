@@ -1,0 +1,476 @@
+//! Cast the live mix to a Chromecast / Google Cast speaker on the network.
+//!
+//! Discovery is mDNS (`_googlecast._tcp`). Control is a small Cast v2 client:
+//! TLS to port 8009 (the devices use self-signed certs), length-prefixed
+//! protobuf `CastMessage`s with JSON payloads. We launch the Default Media
+//! Receiver and point it at our `/live.wav` stream, so the speaker plays the
+//! exact mix (DJ transitions, EQ, FX) rather than individual songs.
+
+use std::io::{Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, bail, Context};
+use parking_lot::Mutex;
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::Emitter;
+
+use crate::player::Core;
+
+const DEFAULT_MEDIA_RECEIVER: &str = "CC1AD845";
+const NS_CONN: &str = "urn:x-cast:com.google.cast.tp.connection";
+const NS_HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
+const NS_RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
+const NS_MEDIA: &str = "urn:x-cast:com.google.cast.media";
+const SENDER: &str = "sender-deckify";
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub model: String,
+    pub host: String,
+    pub port: u16,
+}
+
+#[derive(Clone, Debug, Serialize, Default)]
+pub struct CastStatus {
+    /// "idle" | "connecting" | "playing" | "error"
+    pub state: String,
+    pub device: Option<Device>,
+    pub error: Option<String>,
+    pub volume: f32,
+    pub mute_local: bool,
+}
+
+enum Ctl {
+    Volume(f32),
+    Stop,
+}
+
+#[derive(Default)]
+pub struct Cast {
+    pub devices: Mutex<Vec<Device>>,
+    status: Mutex<CastStatus>,
+    ctl: Mutex<Option<Sender<Ctl>>>,
+}
+
+impl Cast {
+    pub fn status(&self) -> CastStatus {
+        let mut s = self.status.lock().clone();
+        if s.state.is_empty() {
+            s.state = "idle".into();
+        }
+        s
+    }
+}
+
+fn set_status(core: &Core, f: impl FnOnce(&mut CastStatus)) {
+    let s = {
+        let mut s = core.cast.status.lock();
+        f(&mut s);
+        s.clone()
+    };
+    let _ = core.app.emit("cast", s);
+}
+
+/// Browse for Cast devices for `wait`, merging into the known list.
+pub fn discover(core: &Core, wait: Duration) -> anyhow::Result<Vec<Device>> {
+    use mdns_sd::{ServiceDaemon, ServiceEvent};
+    let mdns = ServiceDaemon::new().context("mDNS unavailable")?;
+    let rx = mdns.browse("_googlecast._tcp.local.").context("mDNS browse failed")?;
+    let end = Instant::now() + wait;
+    let mut found: Vec<Device> = Vec::new();
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(ServiceEvent::ServiceResolved(info)) => {
+                let txt = |k: &str| info.get_property_val_str(k).map(str::to_string);
+                let Some(addr) = info.get_addresses().iter().find(|a| a.is_ipv4()).or(info.get_addresses().iter().next()).cloned() else {
+                    continue;
+                };
+                let host = addr.to_string();
+                let id = txt("id").unwrap_or_else(|| info.get_fullname().to_string());
+                let name = txt("fn").unwrap_or_else(|| info.get_fullname().split('.').next().unwrap_or("Cast device").to_string());
+                let d = Device { id, name, model: txt("md").unwrap_or_default(), host, port: info.get_port() };
+                if !found.iter().any(|f| f.id == d.id) {
+                    found.push(d);
+                }
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let _ = mdns.shutdown();
+    found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    *core.cast.devices.lock() = found.clone();
+    Ok(found)
+}
+
+pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()> {
+    let dev = core.cast.devices.lock().iter().find(|d| d.id == id).cloned().ok_or_else(|| anyhow!("device not found; search again"))?;
+    stop(core);
+    let base = crate::share::ensure_server(core)?;
+    let url = format!("{}/live.wav?k={}", base.origin, base.token);
+    let icon = format!("{}/icon.png", base.origin);
+    let (tx, rx) = channel();
+    *core.cast.ctl.lock() = Some(tx);
+    set_status(core, |s| {
+        *s = CastStatus { state: "connecting".into(), device: Some(dev.clone()), error: None, volume: s.volume, mute_local };
+    });
+    let core = core.clone();
+    std::thread::Builder::new()
+        .name("cast".into())
+        .spawn(move || {
+            let r = session(&core, &dev, &url, &icon, mute_local, rx);
+            core.engine.lock().local_mute = false;
+            set_status(&core, |s| match r {
+                Ok(()) => {
+                    s.state = "idle".into();
+                    s.error = None;
+                }
+                Err(e) => {
+                    s.state = "error".into();
+                    s.error = Some(format!("{e:#}"));
+                }
+            });
+        })?;
+    Ok(())
+}
+
+pub fn stop(core: &Core) {
+    if let Some(tx) = core.cast.ctl.lock().take() {
+        let _ = tx.send(Ctl::Stop);
+    }
+    core.engine.lock().local_mute = false;
+}
+
+pub fn set_volume(core: &Core, v: f32) {
+    if let Some(tx) = core.cast.ctl.lock().as_ref() {
+        let _ = tx.send(Ctl::Volume(v.clamp(0.0, 1.0)));
+    }
+}
+
+pub fn set_mute_local(core: &Core, on: bool) {
+    let casting = core.cast.status.lock().state == "playing";
+    core.engine.lock().local_mute = on && casting;
+    set_status(core, |s| s.mute_local = on);
+}
+
+// ---------------- the session ----------------
+
+fn session(core: &Core, dev: &Device, url: &str, icon: &str, mute_local: bool, ctl: Receiver<Ctl>) -> anyhow::Result<()> {
+    let mut ch = Channel::connect(dev)?;
+    ch.send(NS_CONN, "receiver-0", json!({"type": "CONNECT"}))?;
+    ch.send(NS_RECEIVER, "receiver-0", json!({"type": "LAUNCH", "appId": DEFAULT_MEDIA_RECEIVER, "requestId": ch.next_id()}))?;
+
+    // Wait for the receiver app to come up.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (transport, session_id) = loop {
+        if Instant::now() > deadline {
+            bail!("the device didn't start the media receiver");
+        }
+        if let Some((ns, _, msg)) = ch.recv()? {
+            if ns == NS_RECEIVER && msg["type"] == "RECEIVER_STATUS" {
+                if let Some(v) = msg.pointer("/status/volume/level").and_then(Value::as_f64) {
+                    set_status(core, |s| s.volume = v as f32);
+                }
+                let apps = msg.pointer("/status/applications").and_then(Value::as_array).cloned().unwrap_or_default();
+                if let Some(a) = apps.iter().find(|a| a["appId"] == DEFAULT_MEDIA_RECEIVER) {
+                    if let (Some(t), Some(s)) = (a["transportId"].as_str(), a["sessionId"].as_str()) {
+                        break (t.to_string(), s.to_string());
+                    }
+                }
+            } else if ns == NS_RECEIVER && msg["type"] == "LAUNCH_ERROR" {
+                bail!("the device refused to launch the media receiver: {}", msg["reason"]);
+            }
+        }
+    };
+
+    ch.send(NS_CONN, &transport, json!({"type": "CONNECT"}))?;
+    let host = hostname();
+    ch.send(
+        NS_MEDIA,
+        &transport,
+        json!({
+            "type": "LOAD",
+            "requestId": ch.next_id(),
+            "sessionId": session_id,
+            "autoplay": true,
+            "media": {
+                "contentId": url,
+                "contentType": "audio/wav",
+                "streamType": "LIVE",
+                "metadata": {
+                    "metadataType": 3,
+                    "title": "Deckify",
+                    "artist": format!("Live from {host}"),
+                    "images": [{ "url": icon }],
+                },
+            },
+        }),
+    )?;
+
+    let mut playing = false;
+    let mut last_ping = Instant::now();
+    loop {
+        match ctl.try_recv() {
+            Ok(Ctl::Stop) | Err(TryRecvError::Disconnected) => {
+                let _ = ch.send(NS_RECEIVER, "receiver-0", json!({"type": "STOP", "sessionId": session_id, "requestId": ch.next_id()}));
+                return Ok(());
+            }
+            Ok(Ctl::Volume(v)) => {
+                ch.send(NS_RECEIVER, "receiver-0", json!({"type": "SET_VOLUME", "volume": {"level": v}, "requestId": ch.next_id()}))?;
+                set_status(core, |s| s.volume = v);
+            }
+            Err(TryRecvError::Empty) => {}
+        }
+        if last_ping.elapsed() > Duration::from_secs(5) {
+            ch.send(NS_HEARTBEAT, "receiver-0", json!({"type": "PING"}))?;
+            last_ping = Instant::now();
+        }
+        if ch.last_rx.elapsed() > Duration::from_secs(20) {
+            bail!("lost contact with {}", dev.name);
+        }
+        let Some((ns, src, msg)) = ch.recv()? else { continue };
+        match (ns.as_str(), msg["type"].as_str().unwrap_or("")) {
+            (NS_HEARTBEAT, "PING") => ch.send(NS_HEARTBEAT, &src, json!({"type": "PONG"}))?,
+            (NS_CONN, "CLOSE") if src == transport || src == "receiver-0" => return Ok(()),
+            (NS_RECEIVER, "RECEIVER_STATUS") => {
+                if let Some(v) = msg.pointer("/status/volume/level").and_then(Value::as_f64) {
+                    set_status(core, |s| s.volume = v as f32);
+                }
+                let apps = msg.pointer("/status/applications").and_then(Value::as_array).cloned().unwrap_or_default();
+                if !apps.iter().any(|a| a["sessionId"] == session_id.as_str()) {
+                    return Ok(()); // someone else took over the speaker, or it was stopped from a phone
+                }
+            }
+            (NS_MEDIA, "MEDIA_STATUS") => {
+                let st = msg.pointer("/status/0/playerState").and_then(Value::as_str).unwrap_or("");
+                if !playing && (st == "PLAYING" || st == "BUFFERING") {
+                    playing = true;
+                    let mute = core.cast.status.lock().mute_local && mute_local;
+                    core.engine.lock().local_mute = mute;
+                    set_status(core, |s| s.state = "playing".into());
+                }
+                if st == "IDLE" && playing {
+                    let reason = msg.pointer("/status/0/idleReason").and_then(Value::as_str).unwrap_or("");
+                    if reason == "ERROR" {
+                        bail!("the speaker couldn't play the stream");
+                    }
+                    if reason == "CANCELLED" || reason == "INTERRUPTED" {
+                        return Ok(());
+                    }
+                }
+            }
+            (NS_MEDIA, "LOAD_FAILED") | (NS_MEDIA, "LOAD_CANCELLED") => bail!("the speaker couldn't load the stream"),
+            _ => {}
+        }
+    }
+}
+
+fn hostname() -> String {
+    std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("COMPUTERNAME").ok())
+        .unwrap_or_else(|| "Deckify".into())
+}
+
+// ---------------- wire protocol ----------------
+
+type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
+
+struct Channel {
+    tls: Tls,
+    buf: Vec<u8>,
+    id: std::cell::Cell<u64>,
+    last_rx: Instant,
+}
+
+impl Channel {
+    fn connect(dev: &Device) -> anyhow::Result<Self> {
+        let ip: IpAddr = dev.host.parse().context("bad device address")?;
+        let tcp = TcpStream::connect_timeout(&SocketAddr::new(ip, dev.port), Duration::from_secs(5)).with_context(|| format!("couldn't reach {}", dev.name))?;
+        tcp.set_read_timeout(Some(Duration::from_millis(250)))?;
+        tcp.set_nodelay(true)?;
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AcceptAny(provider)))
+            .with_no_client_auth();
+        let conn = rustls::ClientConnection::new(Arc::new(config), rustls::pki_types::ServerName::IpAddress(ip.into()))?;
+        Ok(Self { tls: rustls::StreamOwned::new(conn, tcp), buf: Vec::new(), id: Default::default(), last_rx: Instant::now() })
+    }
+
+    fn next_id(&self) -> u64 {
+        self.id.set(self.id.get() + 1);
+        self.id.get()
+    }
+
+    fn send(&mut self, ns: &str, dest: &str, payload: Value) -> anyhow::Result<()> {
+        let mut m = Vec::new();
+        pb_varint_field(&mut m, 1, 0); // protocol_version CASTV2_1_0
+        pb_str(&mut m, 2, SENDER);
+        pb_str(&mut m, 3, dest);
+        pb_str(&mut m, 4, ns);
+        pb_varint_field(&mut m, 5, 0); // payload_type STRING
+        pb_str(&mut m, 6, &payload.to_string());
+        let mut frame = (m.len() as u32).to_be_bytes().to_vec();
+        frame.extend_from_slice(&m);
+        self.tls.write_all(&frame)?;
+        self.tls.flush()?;
+        Ok(())
+    }
+
+    /// One message if one arrives within the read timeout: (namespace, source, payload).
+    fn recv(&mut self) -> anyhow::Result<Option<(String, String, Value)>> {
+        loop {
+            if self.buf.len() >= 4 {
+                let n = u32::from_be_bytes(self.buf[..4].try_into().unwrap()) as usize;
+                if n > 1 << 20 {
+                    bail!("bad message from device");
+                }
+                if self.buf.len() >= 4 + n {
+                    let msg: Vec<u8> = self.buf.drain(..4 + n).skip(4).collect();
+                    self.last_rx = Instant::now();
+                    let (src, ns, payload) = pb_parse(&msg);
+                    let v = serde_json::from_str(&payload).unwrap_or(Value::Null);
+                    return Ok(Some((ns, src, v)));
+                }
+            }
+            let mut tmp = [0u8; 4096];
+            match self.tls.read(&mut tmp) {
+                Ok(0) => bail!("the device closed the connection"),
+                Ok(k) => self.buf.extend_from_slice(&tmp[..k]),
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Ok(None),
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+}
+
+fn pb_varint(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push((v as u8) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn pb_varint_field(out: &mut Vec<u8>, field: u64, v: u64) {
+    pb_varint(out, field << 3);
+    pb_varint(out, v);
+}
+
+fn pb_str(out: &mut Vec<u8>, field: u64, s: &str) {
+    pb_varint(out, (field << 3) | 2);
+    pb_varint(out, s.len() as u64);
+    out.extend_from_slice(s.as_bytes());
+}
+
+/// Pull (source_id, namespace, payload_utf8) out of a CastMessage.
+fn pb_parse(mut b: &[u8]) -> (String, String, String) {
+    fn varint(b: &mut &[u8]) -> Option<u64> {
+        let mut v = 0u64;
+        for shift in (0..64).step_by(7) {
+            let (&x, rest) = b.split_first()?;
+            *b = rest;
+            v |= ((x & 0x7f) as u64) << shift;
+            if x & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    }
+    let (mut src, mut ns, mut payload) = (String::new(), String::new(), String::new());
+    while let Some(key) = varint(&mut b) {
+        match key & 7 {
+            0 => {
+                if varint(&mut b).is_none() {
+                    break;
+                }
+            }
+            2 => {
+                let Some(n) = varint(&mut b) else { break };
+                let n = n as usize;
+                if n > b.len() {
+                    break;
+                }
+                let s = String::from_utf8_lossy(&b[..n]).into_owned();
+                b = &b[n..];
+                match key >> 3 {
+                    2 => src = s,
+                    4 => ns = s,
+                    6 => payload = s,
+                    _ => {}
+                }
+            }
+            _ => break,
+        }
+    }
+    (src, ns, payload)
+}
+
+/// Cast devices present certificates signed by Google's device CA, not a web
+/// CA, so ordinary verification can't work; like every Cast sender we skip it.
+/// (The stream itself is plain HTTP on the LAN anyway.)
+#[derive(Debug)]
+struct AcceptAny(Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for AcceptAny {
+    fn verify_server_cert(
+        &self,
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &[rustls::pki_types::CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+    }
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cast_message_round_trip() {
+        let mut m = Vec::new();
+        pb_varint_field(&mut m, 1, 0);
+        pb_str(&mut m, 2, "receiver-0");
+        pb_str(&mut m, 3, SENDER);
+        pb_str(&mut m, 4, NS_HEARTBEAT);
+        pb_varint_field(&mut m, 5, 0);
+        let long = format!("{{\"type\":\"PING\",\"pad\":\"{}\"}}", "x".repeat(300));
+        pb_str(&mut m, 6, &long);
+        let (src, ns, payload) = pb_parse(&m);
+        assert_eq!(src, "receiver-0");
+        assert_eq!(ns, NS_HEARTBEAT);
+        assert_eq!(payload, long);
+    }
+}

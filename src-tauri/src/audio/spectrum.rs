@@ -62,3 +62,25 @@ impl Spectrum {
             .collect()
     }
 }
+
+/// A trigger-aligned oscilloscope trace: starts at a rising zero crossing so the
+/// picture stands still on steady tones, 256 points covering ~21 ms at 48 kHz.
+pub fn scope(samples: &[f32; VIZ_N]) -> Vec<i8> {
+    const SPAN: usize = 1024;
+    const POINTS: usize = 256;
+    let mut start = 0;
+    for i in 1..(VIZ_N - SPAN) {
+        if samples[i - 1] <= 0.0 && samples[i] > 0.0 {
+            start = i;
+            break;
+        }
+    }
+    let peak = samples.iter().fold(0f32, |m, x| m.max(x.abs())).max(0.05);
+    let gain = 0.9 / peak;
+    (0..POINTS)
+        .map(|p| {
+            let i = start + p * SPAN / POINTS;
+            (samples[i] * gain * 127.0).clamp(-127.0, 127.0) as i8
+        })
+        .collect()
+}

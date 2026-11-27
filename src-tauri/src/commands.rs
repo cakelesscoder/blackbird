@@ -593,3 +593,67 @@ pub fn dev_log(msg: String) {
     #[cfg(not(debug_assertions))]
     let _ = msg;
 }
+
+// ---------- lyrics ----------
+
+#[tauri::command]
+pub async fn lyrics(core: S<'_>, song: Song, online: bool, refresh: Option<bool>) -> R<crate::lyrics::Lyrics> {
+    let core = core.inner().clone();
+    Ok(crate::lyrics::get(&core, &song, online, refresh.unwrap_or(false)).await)
+}
+
+// ---------- sharing & casting ----------
+
+#[tauri::command]
+pub fn share_start(core: S<'_>) -> R<crate::share::ShareStatus> {
+    crate::share::start(core.inner()).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn share_stop(core: S<'_>) {
+    crate::share::stop(core.inner())
+}
+
+#[tauri::command]
+pub fn share_status(core: S<'_>) -> crate::share::ShareStatus {
+    crate::share::status(core.inner())
+}
+
+#[tauri::command]
+pub fn share_set_perms(core: S<'_>, perms: crate::share::Perms) {
+    crate::share::set_perms(core.inner(), perms)
+}
+
+#[tauri::command]
+pub async fn cast_discover(core: S<'_>) -> R<Vec<crate::cast::Device>> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || crate::cast::discover(&core, std::time::Duration::from_millis(2500)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn cast_start(core: S<'_>, id: String, mute_local: bool) -> R<()> {
+    crate::cast::start(core.inner(), &id, mute_local).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn cast_stop(core: S<'_>) {
+    crate::cast::stop(core.inner())
+}
+
+#[tauri::command]
+pub fn cast_status(core: S<'_>) -> crate::cast::CastStatus {
+    core.cast.status()
+}
+
+#[tauri::command]
+pub fn cast_volume(core: S<'_>, volume: f32) {
+    crate::cast::set_volume(core.inner(), volume)
+}
+
+#[tauri::command]
+pub fn cast_mute_local(core: S<'_>, on: bool) {
+    crate::cast::set_mute_local(core.inner(), on)
+}

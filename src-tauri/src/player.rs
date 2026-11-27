@@ -264,6 +264,9 @@ pub struct Core {
     loudness: Mutex<std::collections::HashMap<String, crate::audio::loudness::Loudness>>,
     grids: Mutex<std::collections::HashMap<String, (f64, f64)>>,
     pub track_info: Mutex<std::collections::HashMap<String, TrackInfo>>,
+    pub share: crate::share::Share,
+    pub cast: crate::cast::Cast,
+    pub live: crate::livestream::Hub,
 }
 
 /// Bump when the detectors change so cached results are recomputed.
@@ -323,6 +326,9 @@ impl Core {
             loudness: Mutex::new(config::load(&config::loudness_path()).unwrap_or_default()),
             grids: Mutex::new(config::load(&config::grids_path()).unwrap_or_default()),
             track_info: Mutex::new(config::load(&config::track_info_path()).unwrap_or_default()),
+            share: Default::default(),
+            cast: Default::default(),
+            live: Default::default(),
         })
     }
 
@@ -1290,6 +1296,7 @@ impl Core {
                                 spectrum = Some((rate, crate::audio::spectrum::Spectrum::new(rate)));
                             }
                             snap.spectrum = spectrum.as_mut().unwrap().1.compute(&viz_buf);
+                            snap.wave = crate::audio::spectrum::scope(&viz_buf);
                         }
                         let _ = me.app.emit("engine", snap);
                     }

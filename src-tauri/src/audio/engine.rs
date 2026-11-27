@@ -405,6 +405,10 @@ pub struct Engine {
     pub pads: Vec<Pad>,
     /// Mix recorder feed (master output, interleaved stereo).
     pub recorder: Option<rtrb::Producer<f32>>,
+    /// Live stream feed for casting / phone listeners (pre master volume, interleaved stereo).
+    pub broadcast: Option<rtrb::Producer<f32>>,
+    /// Silence the local output (e.g. while casting to a speaker).
+    pub local_mute: bool,
     pub rec_frames: u64,
     pub rec_dropped: u64,
     /// Recent master output (mono) for the visualiser.
@@ -450,6 +454,8 @@ impl Engine {
             cue_volume: 0.8,
             pads: vec![Pad::default(); PADS],
             recorder: None,
+            broadcast: None,
+            local_mute: false,
             rec_frames: 0,
             rec_dropped: 0,
             viz: Box::new([0.0; VIZ_N]),
@@ -1339,6 +1345,12 @@ impl Engine {
             // Visualiser taps the mix before master volume, so it moves even when you're quiet.
             self.viz[self.viz_pos] = (mix.0 + mix.1) * 0.5;
             self.viz_pos = (self.viz_pos + 1) % VIZ_N;
+            if let Some(bc) = self.broadcast.as_mut() {
+                if bc.slots() >= 2 {
+                    let _ = bc.push(soft_clip(mix.0));
+                    let _ = bc.push(soft_clip(mix.1));
+                }
+            }
             let l = soft_clip(mix.0 * self.master);
             let r = soft_clip(mix.1 * self.master);
             if let Some(rec) = self.recorder.as_mut() {
@@ -1352,6 +1364,7 @@ impl Engine {
             }
             let peak = l.abs().max(r.abs());
             self.master_level = if peak > self.master_level { peak } else { self.master_level * self.meter_decay };
+            let (l, r, cue) = if self.local_mute { (0.0, 0.0, (0.0, 0.0)) } else { (l, r, cue) };
             if self.cue_split && channels >= 2 {
                 // Laptop DJ mode: master in the left ear, headphone cue in the right.
                 frame[0] = (l + r) * 0.5;
@@ -1393,6 +1406,7 @@ impl Engine {
             cue_volume: self.cue_volume,
             restore_tempo: self.restore_tempo,
             spectrum: Vec::new(),
+            wave: Vec::new(),
             recording: self.recorder.as_ref().map(|_| self.rec_frames as f64 / self.out_rate as f64),
             pads: self
                 .pads
@@ -1523,6 +1537,8 @@ pub struct EngineSnapshot {
     pub restore_tempo: bool,
     /// Log-spaced spectrum bands (0..255), filled in by the conductor when playing.
     pub spectrum: Vec<u8>,
+    /// Oscilloscope trace of the master output (-127..127), trigger-aligned; filled by the conductor.
+    pub wave: Vec<i8>,
     /// Seconds recorded so far, while recording.
     pub recording: Option<f64>,
     pub pads: Vec<PadSnapshot>,

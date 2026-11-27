@@ -32,6 +32,10 @@ signalsmith-stretch = "0.1"
 hound = "3.5"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 souvlaki = "0.9"
+tiny_http = "0.12"
+qrcode = { version = "0.15", default-features = false, features = ["svg", "std"] }
+mdns-sd = { version = "0.22", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 
 # Decoding/DSP is painfully slow unoptimised; keep deps fast in dev builds.
 [profile.dev.package."*"]
