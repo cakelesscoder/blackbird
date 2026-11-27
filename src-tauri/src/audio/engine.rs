@@ -390,7 +390,21 @@ pub enum TransitionKind {
     /// Ramp the crossfader over `frames`. If `on_beat`, wait for `from` to cross a
     /// beat first: one whose index is a multiple of `quantum` (4 = a bar, 32 = a phrase),
     /// giving up after `max_wait` frames.
-    Fade { frames: f64, elapsed: f64, start_x: f32, started: bool, on_beat: bool, waited: f64, last_beat: Option<i64>, quantum: u32, max_wait: f64 },
+    Fade {
+        frames: f64,
+        elapsed: f64,
+        start_x: f32,
+        started: bool,
+        on_beat: bool,
+        waited: f64,
+        last_beat: Option<i64>,
+        quantum: u32,
+        max_wait: f64,
+        /// The outgoing deck's filter and low EQ when the mix began: styles carry on from
+        /// where the DJ left them instead of snapping them back to neutral first.
+        from_filter: f32,
+        from_low: f32,
+    },
 }
 
 /// How a mix transition shapes the sound while the crossfader moves.
@@ -1110,6 +1124,8 @@ impl Engine {
                 last_beat: None,
                 quantum,
                 max_wait,
+                from_filter: 0.0,
+                from_low: 1.0,
             },
         });
     }
@@ -1203,7 +1219,7 @@ impl Engine {
                     done = true;
                 }
             }
-            TransitionKind::Fade { frames, elapsed, start_x, started, on_beat, waited, last_beat, quantum, max_wait } => {
+            TransitionKind::Fade { frames, elapsed, start_x, started, on_beat, waited, last_beat, quantum, max_wait, from_filter, from_low } => {
                 if !*started {
                     let go = if *on_beat {
                         let b = self.decks[from].beat_index();
@@ -1216,6 +1232,8 @@ impl Engine {
                         true
                     };
                     if go {
+                        *from_filter = self.decks[from].filter;
+                        *from_low = self.decks[from].eq[0];
                         self.decks[to].start(*frames > RAMP_FRAMES as f64 * 4.0 && !*on_beat);
                         if *on_beat {
                             self.decks[to].env = 1.0;
@@ -1231,12 +1249,18 @@ impl Engine {
                         MixStyle::Fade => {}
                         MixStyle::BassSwap => {
                             // Swap the low end exactly halfway (the EQ smoothing makes it a ~10 ms move).
-                            let (lo_in, lo_out) = if t < 0.5 { (0.0, 1.0) } else { (1.0, 0.0) };
+                            // The outgoing low end stays wherever the DJ had it until the swap.
+                            let (lo_in, lo_out) = if t < 0.5 { (0.0, *from_low) } else { (1.0, 0.0) };
                             self.decks[to].eq[0] = lo_in;
                             self.decks[from].eq[0] = lo_out;
                         }
                         MixStyle::Filter => {
-                            let f = (t * 1.15).min(0.92);
+                            // Sweep on from the filter already in use: deeper into a low-pass if one
+                            // is on, otherwise a rising high-pass, never back through neutral.
+                            let start = *from_filter;
+                            let target = if start < -0.02 { -0.92 } else { 0.92 };
+                            let k = (t * 1.15).min(1.0);
+                            let f = start + (target - start) * k;
                             if (self.decks[from].filter - f).abs() > 0.004 {
                                 self.decks[from].filter = f;
                                 self.decks[from].filt.set(f);
@@ -1776,6 +1800,31 @@ mod tests {
         run(&mut e, 8.0);
         assert!(phase_err_secs(&e, 1) < 0.002, "still off by {}", phase_err_secs(&e, 1));
         assert!(e.decks[1].pll.abs() < 0.002);
+    }
+
+    /// A filter the DJ already has on the outgoing deck is carried through a Filter mix,
+    /// never snapped back to neutral first.
+    #[test]
+    fn filter_mix_continues_from_the_current_filter() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(40.0, 48000), 1);
+        e.load(1, tone_track(40.0, 48000), 2);
+        e.set_analysis(0, 1, grid(120.0, 0.0, 40.0));
+        e.set_analysis(1, 2, grid(120.0, 0.0, 40.0));
+        e.play(0);
+        e.set_crossfader(-1.0);
+        e.set_param(0, "filter", -0.5); // low-pass on
+        run(&mut e, 0.5);
+        e.mix_to(1, 2.0, MixStyle::Filter).unwrap();
+        let mut max_f = f32::MIN;
+        for _ in 0..60 {
+            run(&mut e, 0.1);
+            if e.transition.is_none() {
+                break;
+            }
+            max_f = max_f.max(e.decks[0].filter);
+        }
+        assert!(max_f <= -0.5 + 1e-3, "filter jumped back towards neutral: {max_f}");
     }
 
     /// Loading a new track onto the leader while the synced deck plays: the playing deck
