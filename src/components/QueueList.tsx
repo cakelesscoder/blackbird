@@ -5,6 +5,7 @@ import { useApp, useEngine } from "../lib/store";
 import { camelot, compatibility } from "../lib/music";
 import { coverUrl, fmtTime } from "../lib/util";
 import { ITrash } from "./Icons";
+import { playlists, promptText } from "../lib/playlists";
 
 /**
  * The play queue as an editable list: click / Ctrl-click / Shift-click to select,
@@ -17,6 +18,13 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
   const dragging = useDnd((s) => (s.drag?.payload.kind === "queue" ? s.drag.payload.indices : null));
   const mixing = useEngine((s) => s.snap?.mix_progress ?? null);
   const plan = useApp((s) => (s.player?.auto ? s.player.automix : null));
+  const server = useApp((s) => !!s.session);
+  const saveAs = async () => {
+    const name = await promptText("Save queue as playlist", `Queue ${new Date().toLocaleDateString()}`, "Save");
+    if (!name) return;
+    await playlists.create(name, queue);
+    useApp.getState().toast(`Saved ${queue.length} tracks as "${name}"`);
+  };
   const ref = useRef<HTMLDivElement>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const anchor = useRef<number | null>(null);
@@ -97,12 +105,14 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
             <button className="text-btn" onClick={() => { cmd.queueMoveMany(selected(), null); setSel(new Set()); }} title="Move the selection to right after the playing track">Play next</button>
             <button className="text-btn" onClick={() => { cmd.queueMoveMany(selected(), queue.length); setSel(new Set()); }}>To end</button>
             <button className="text-btn danger" onClick={() => { cmd.queueRemoveMany(removable()); setSel(new Set()); }} title="Remove (Delete)">Remove</button>
+            {server && <button className="text-btn" onClick={(e) => useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: selected().map((i) => queue[i]) } })} title="Add to playlist and more">More…</button>}
             <button className="text-btn" onClick={() => setSel(new Set())} title="Esc">✕</button>
           </>
         ) : (
           <>
             <span className="dim small">{queue.length} tracks · {fmtTime(queue.reduce((a, s) => a + (s.duration ?? 0), 0))}</span>
             <span className="spacer" />
+            {server && queue.length > 0 && <button className="text-btn" onClick={saveAs} title="Save the whole queue as a new playlist">Save</button>}
             <button className="text-btn" onClick={() => cmd.queueShuffleUpcoming()} title="Shuffle only the tracks still to come">Shuffle rest</button>
             {idx > 0 && <button className="text-btn" onClick={() => cmd.queueClearPlayed()} title="Remove the tracks before the current one">Clear played</button>}
             <button className="text-btn" onClick={() => cmd.queueClear()} title="Clear everything except the current track">Clear</button>

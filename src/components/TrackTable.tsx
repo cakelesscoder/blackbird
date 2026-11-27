@@ -13,12 +13,14 @@ interface Props {
   numbered?: "track" | "index";
   /** Group album tracks by disc. */
   discs?: boolean;
+  /** These rows are a server playlist (enables "Remove from this playlist"). */
+  playlistId?: string;
 }
 
 const ROW_H = 34;
 
 /** Virtualised, compact track list. Double-click plays, right-click for the menu. */
-export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum = true, showArtist: wantArtist = true, numbered = "index", discs }: Props) {
+export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum = true, showArtist: wantArtist = true, numbered = "index", discs, playlistId }: Props) {
   let showAlbum = wantAlbum;
   let showArtist = wantArtist;
   const playing = useApp((s) => {
@@ -94,9 +96,10 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum
 
   const context = (e: React.MouseEvent, i: number) => {
     e.preventDefault();
-    const picked = sel.has(i) ? [...sel].sort((a, b) => a - b).map((k) => songs[k]) : [songs[i]];
+    const idx = sel.has(i) ? [...sel].sort((a, b) => a - b) : [i];
+    const picked = idx.map((k) => songs[k]);
     if (!sel.has(i)) setSel(new Set([i]));
-    useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: picked } });
+    useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: picked, inPlaylist: playlistId ? { id: playlistId, indices: idx } : undefined } });
   };
 
   const dragStart = (e: React.PointerEvent, i: number) =>

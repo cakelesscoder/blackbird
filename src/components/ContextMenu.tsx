@@ -1,18 +1,54 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { cmd, sub } from "../lib/api";
-import { useApp } from "../lib/store";
+import { cmd, Song, sub } from "../lib/api";
+import { Menu, useApp } from "../lib/store";
+import { getAlbum, getArtist, isLocal } from "../lib/source";
+import { confirmBox, playlists, promptText } from "../lib/playlists";
+import {
+  IAlbum, IArtist, IDownload, IForward, IHeart, IHeartFill, IList, IMix, INext, IPlay, IQueue, IShare, IShuffle, ITrash,
+} from "./Icons";
+
+/** All the songs a menu is about (fetched for albums / artists / playlists). */
+export async function menuSongs(m: Menu): Promise<Song[]> {
+  if (m.songs.length) return m.songs;
+  if (m.album) return (await getAlbum(m.album.id)).song ?? [];
+  if (m.playlist) return ((await sub("getPlaylist", { id: m.playlist.id })).playlist?.entry ?? []) as Song[];
+  if (m.artist) {
+    const a = await getArtist(m.artist.id);
+    const albums = [...(a.album ?? [])].sort((x, y) => (x.year ?? 0) - (y.year ?? 0));
+    return (await Promise.all(albums.map((al) => getAlbum(al.id)))).flatMap((al) => al.song ?? []);
+  }
+  return [];
+}
+
+const shuffle = <T,>(a: T[]) => {
+  const b = [...a];
+  for (let i = b.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [b[i], b[j]] = [b[j], b[i]];
+  }
+  return b;
+};
+
+export const spotifyUrl = (s: { title?: string; name?: string; artist?: string }) =>
+  "https://open.spotify.com/search/" + encodeURIComponent([s.title ?? s.name, s.artist].filter(Boolean).join(" "));
 
 export function ContextMenu() {
   const menu = useApp((s) => s.menu);
   const dj = useApp((s) => s.player?.dj_mode);
+  const radioOn = useApp((s) => s.player?.radio ?? true);
   const downloads = useApp((s) => s.downloads);
+  const server = useApp((s) => !!s.session);
+  const lists = useApp((s) => s.playlists);
   const go = useApp((s) => s.go);
   const toast = useApp((s) => s.toast);
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
+  const [subOpen, setSubOpen] = useState(false);
 
   useEffect(() => {
     if (!menu) return;
+    setSubOpen(false);
+    if (server && !useApp.getState().playlists.length) playlists.refresh().catch(() => {});
     const close = () => useApp.setState({ menu: null });
     const t = setTimeout(() => {
       window.addEventListener("pointerdown", onDown);
@@ -31,67 +67,201 @@ export function ContextMenu() {
       window.removeEventListener("blur", close);
       window.removeEventListener("keydown", onKey);
     };
-  }, [menu]);
+  }, [menu, server]);
 
   useLayoutEffect(() => {
     if (!menu || !ref.current) return;
     const r = ref.current.getBoundingClientRect();
-    setPos({ x: Math.min(menu.x, window.innerWidth - r.width - 8), y: Math.min(menu.y, window.innerHeight - r.height - 8) });
+    setPos({ x: Math.max(8, Math.min(menu.x, window.innerWidth - r.width - 8)), y: Math.max(8, Math.min(menu.y, window.innerHeight - r.height - 8)) });
   }, [menu]);
 
   if (!menu) return null;
-  const songs = menu.songs;
+  const m = menu;
+  const songs = m.songs;
   const one = songs.length === 1 ? songs[0] : null;
   const close = () => useApp.setState({ menu: null });
-  const act = (f: () => unknown) => () => {
-    f();
+  /** Run an action on the menu's songs (fetching them first for albums / artists / playlists). */
+  const withSongs = (f: (s: Song[]) => unknown) => async () => {
     close();
+    try {
+      const s = await menuSongs(m);
+      if (!s.length) return toast("Nothing to play here");
+      await f(s);
+    } catch (e) {
+      toast(String(e));
+    }
   };
-  const allDownloaded = songs.every((s) => downloads.has(s.id));
-  const anyServer = songs.some((s) => !s.id.startsWith("lt-"));
-  const starred = one?.starred;
+  const act = (f: () => unknown) => async () => {
+    close();
+    try {
+      await f();
+    } catch (e) {
+      toast(String(e));
+    }
+  };
+
+  const what = m.album?.name ?? m.artist?.name ?? m.playlist?.name ?? (one ? one.title : `${songs.length} tracks`);
+  const allDownloaded = songs.length > 0 && songs.every((s) => downloads.has(s.id));
+  const serverSongs = m.album ? !isLocal(m.album.id) : m.artist ? !isLocal(m.artist.id) : !!m.playlist || songs.some((s) => !isLocal(s.id));
+  const starredSong = one?.starred;
+  const pickPlaylist = (id: string, name: string) =>
+    withSongs(async (s) => {
+      await playlists.add(id, s);
+      toast(`Added ${s.length > 1 ? `${s.length} tracks` : `"${s[0].title}"`} to ${name}`);
+    });
+  const newPlaylist = withSongs(async (s) => {
+    const name = await promptText("New playlist", m.album?.name ?? m.playlist?.name ?? "");
+    if (!name) return;
+    await playlists.create(name, s);
+    toast(`Created "${name}" with ${s.length} track${s.length === 1 ? "" : "s"}`);
+  });
+  const startRadio = withSongs(async (s) => {
+    const seed = m.artist ? s[Math.floor(Math.random() * s.length)] : s[0];
+    await cmd.playQueue([seed], 0);
+    await cmd.setAuto(true);
+    if (!radioOn) await cmd.setRadio(true);
+    toast(`Radio from "${seed.title}": similar songs follow`);
+  });
 
   return (
-    <div className="menu ctx" ref={ref} style={{ left: pos.x, top: pos.y }}>
-      {songs.length > 1 && <div className="menu-head">{songs.length} tracks</div>}
-      {menu.queueIndices?.length ? (
+    <div className={`menu ctx ${pos.x + 470 > window.innerWidth ? "flip" : ""}`} ref={ref} style={{ left: pos.x, top: pos.y }}>
+      <div className="menu-head" title={what}>
+        {m.album ? <IAlbum size={12} /> : m.artist ? <IArtist size={12} /> : m.playlist ? <IList size={12} /> : null}
+        <span>{what}</span>
+      </div>
+
+      {m.queueIndices?.length ? (
         <>
-          <button onClick={act(() => cmd.queueMoveMany(menu.queueIndices!, null))}>Play next</button>
-          <button onClick={act(() => cmd.queueMoveMany(menu.queueIndices!, useApp.getState().player?.queue.length ?? 0))}>Move to end</button>
-          <button onClick={act(() => cmd.queueRemoveMany(menu.queueIndices!))}>Remove from queue{menu.queueIndices.length > 1 ? ` (${menu.queueIndices.length})` : ""}</button>
+          <Item icon={<INext size={14} />} onClick={act(() => cmd.queueMoveMany(m.queueIndices!, null))}>Play next</Item>
+          <Item icon={<IQueue size={14} />} onClick={act(() => cmd.queueMoveMany(m.queueIndices!, useApp.getState().player?.queue.length ?? 0))}>Move to end</Item>
+          <Item icon={<ITrash size={14} />} onClick={act(() => cmd.queueRemoveMany(m.queueIndices!))}>Remove from queue{m.queueIndices.length > 1 ? ` (${m.queueIndices.length})` : ""}</Item>
         </>
       ) : (
         <>
-          <button onClick={act(() => cmd.playQueue(songs, 0))}>Play</button>
-          <button onClick={act(() => cmd.queueAdd(songs, true))}>Play next</button>
-          <button onClick={act(() => cmd.queueAdd(songs, false))}>Add to queue</button>
-          {menu.queueIndex != null && <button onClick={act(() => cmd.queueRemove(menu.queueIndex!))}>Remove from queue</button>}
+          <Item icon={<IPlay size={14} />} onClick={withSongs((s) => cmd.playQueue(s, 0))}>Play</Item>
+          {(!one || m.album || m.artist || m.playlist) && <Item icon={<IShuffle size={14} />} onClick={withSongs((s) => cmd.playQueue(shuffle(s), 0))}>Shuffle</Item>}
+          <Item icon={<INext size={14} />} onClick={withSongs((s) => cmd.queueAdd(s, true))}>Play next</Item>
+          <Item icon={<IQueue size={14} />} onClick={withSongs((s) => cmd.queueAdd(s, false))}>Add to queue</Item>
+          {m.queueIndex != null && <Item icon={<ITrash size={14} />} onClick={act(() => cmd.queueRemove(m.queueIndex!))}>Remove from queue</Item>}
+          {(one || m.artist) && <Item icon={<IMix size={14} />} onClick={startRadio}>Start radio</Item>}
         </>
       )}
+
+      {server && serverSongs && (
+        <div className="menu-sub-anchor" onPointerEnter={() => setSubOpen(true)} onPointerLeave={() => setSubOpen(false)}>
+          <Item icon={<IList size={14} />} onClick={() => setSubOpen(!subOpen)} more>Add to playlist</Item>
+          {subOpen && (
+            <div className="menu sub">
+              <Item onClick={newPlaylist}>＋ New playlist…</Item>
+              {lists.length > 0 && <div className="sep" />}
+              <div className="menu-scroll">
+                {lists.filter((p) => p.id !== m.playlist?.id && p.id !== m.inPlaylist?.id).map((p) => (
+                  <Item key={p.id} onClick={pickPlaylist(p.id, p.name)}>{p.name}</Item>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {m.inPlaylist && (
+        <Item icon={<ITrash size={14} />} onClick={act(async () => {
+          await playlists.removeIndices(m.inPlaylist!.id, m.inPlaylist!.indices);
+          useApp.setState({ playlistVersion: useApp.getState().playlistVersion + 1 });
+          toast(`Removed ${m.inPlaylist!.indices.length > 1 ? `${m.inPlaylist!.indices.length} tracks` : "track"} from the playlist`);
+        })}>Remove from this playlist</Item>
+      )}
+
       {dj && one && (
         <>
           <div className="sep" />
-          <button onClick={act(() => cmd.deckLoad(0, one))}><span className="deck-chip a">A</span> Load to deck A</button>
-          <button onClick={act(() => cmd.deckLoad(1, one))}><span className="deck-chip b">B</span> Load to deck B</button>
+          <Item icon={<span className="deck-chip a">A</span>} onClick={act(() => cmd.deckLoad(0, one))}>Load to deck A</Item>
+          <Item icon={<span className="deck-chip b">B</span>} onClick={act(() => cmd.deckLoad(1, one))}>Load to deck B</Item>
         </>
       )}
+
       <div className="sep" />
-      {!anyServer ? null : !allDownloaded ? (
-        <button onClick={act(() => cmd.downloadSongs(songs).then(() => toast(`Downloading ${songs.length > 1 ? songs.length + " tracks" : `"${songs[0].title}"`}`)))}>
+      {serverSongs && (m.album || m.playlist || m.artist ? (
+        <Item icon={<IDownload size={14} />} onClick={withSongs((s) => cmd.downloadSongs(s).then(() => toast(`Downloading ${s.length} tracks`)))}>Download</Item>
+      ) : !allDownloaded ? (
+        <Item icon={<IDownload size={14} />} onClick={act(() => cmd.downloadSongs(songs).then(() => toast(`Downloading ${songs.length > 1 ? songs.length + " tracks" : `"${songs[0].title}"`}`)))}>
           Download{songs.length > 1 ? ` ${songs.length}` : ""}
-        </button>
+        </Item>
       ) : (
-        <button onClick={act(async () => { for (const s of songs) await cmd.deleteDownload(s.id); useApp.getState().refreshDownloads(); })}>
-          Remove download
-        </button>
+        <Item icon={<ITrash size={14} />} onClick={act(async () => { for (const s of songs) await cmd.deleteDownload(s.id); useApp.getState().refreshDownloads(); })}>Remove download</Item>
+      ))}
+      {one && serverSongs && !m.album && (
+        <Item icon={starredSong ? <IHeartFill size={14} /> : <IHeart size={14} />} onClick={act(() => sub(starredSong ? "unstar" : "star", { id: one.id }).then(() => toast(starredSong ? "Removed from favourites" : "Added to favourites")))}>
+          {starredSong ? "Unfavourite" : "Favourite"}
+        </Item>
       )}
-      {one && anyServer && (
-        <button onClick={act(() => sub(starred ? "unstar" : "star", { id: one.id }).then(() => toast(starred ? "Removed from favourites" : "Added to favourites")))}>
-          {starred ? "Unfavourite" : "Favourite"}
-        </button>
+      {m.album && !isLocal(m.album.id) && (
+        <Item icon={m.album.starred ? <IHeartFill size={14} /> : <IHeart size={14} />} onClick={act(() => sub(m.album!.starred ? "unstar" : "star", { albumId: m.album!.id }).then(() => toast(m.album!.starred ? "Album removed from favourites" : "Album added to favourites")))}>
+          {m.album.starred ? "Unfavourite album" : "Favourite album"}
+        </Item>
       )}
-      {one?.albumId && <button onClick={act(() => go({ name: "album", id: one.albumId! }))}>Go to album</button>}
-      {one?.artistId && <button onClick={act(() => go({ name: "artist", id: one.artistId! }))}>Go to artist</button>}
+      {(one?.albumId && !m.album) && <Item icon={<IAlbum size={14} />} onClick={act(() => go({ name: "album", id: one.albumId! }))}>Go to album</Item>}
+      {(one?.artistId || m.album?.artistId) && !m.artist && (
+        <Item icon={<IArtist size={14} />} onClick={act(() => go({ name: "artist", id: (one?.artistId ?? m.album?.artistId)! }))}>Go to artist</Item>
+      )}
+      {(one || m.album) && (
+        <Item icon={<IShare size={14} />} onClick={act(() => cmd.openUrl(spotifyUrl(one ?? { name: m.album!.name, artist: undefined })))}>Open in Spotify</Item>
+      )}
+
+      {m.playlist && (
+        <>
+          <div className="sep" />
+          <Item onClick={act(async () => {
+            const name = await promptText("Rename playlist", m.playlist!.name);
+            if (name && name !== m.playlist!.name) await playlists.rename(m.playlist!.id, name);
+          })}>Rename…</Item>
+          <Item icon={<ITrash size={14} />} danger onClick={act(async () => {
+            if (!(await confirmBox(`Delete the playlist "${m.playlist!.name}"?`))) return;
+            await playlists.remove(m.playlist!.id);
+            const r = useApp.getState().route;
+            if (r.name === "playlist" && r.id === m.playlist!.id) go({ name: "playlists" });
+            toast("Playlist deleted");
+          })}>Delete playlist</Item>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Item({ icon, children, onClick, more, danger }: { icon?: React.ReactNode; children: React.ReactNode; onClick: () => void; more?: boolean; danger?: boolean }) {
+  return (
+    <button className={`menu-item ${danger ? "danger" : ""}`} onClick={onClick}>
+      <span className="mi-icon">{icon}</span>
+      <span className="mi-label">{children}</span>
+      {more && <IForward size={12} className="mi-more" />}
+    </button>
+  );
+}
+
+/** A small text / confirm dialog (see promptText / confirmBox). */
+export function PromptDialog() {
+  const p = useApp((s) => s.prompt);
+  const [v, setV] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!p) return;
+    setV(p.value ?? "");
+    setTimeout(() => input.current?.select(), 30);
+  }, [p]);
+  if (!p) return null;
+  const done = (val: string | null) => {
+    useApp.setState({ prompt: null });
+    p.resolve(val);
+  };
+  return (
+    <div className="modal-scrim" onClick={() => done(null)}>
+      <form className="modal panel prompt" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); done(p.confirm ? "yes" : v.trim() || null); }}>
+        <h3>{p.title}</h3>
+        {!p.confirm && <input ref={input} className="input" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Escape" && done(null)} />}
+        <div className="prompt-actions">
+          <button type="button" className="btn" onClick={() => done(null)}>Cancel</button>
+          <button type="submit" className={`btn ${p.confirm ? "danger" : "accent"}`} autoFocus={p.confirm} disabled={!p.confirm && !v.trim()}>{p.ok}</button>
+        </div>
+      </form>
     </div>
   );
 }

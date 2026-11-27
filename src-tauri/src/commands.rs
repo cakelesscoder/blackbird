@@ -667,3 +667,23 @@ pub fn set_radio(core: S<'_>, on: bool) {
 pub fn set_cast_reload(core: S<'_>, on: bool) {
     core.set_cast_reload(on)
 }
+
+#[tauri::command]
+pub fn set_cast_smooth(core: S<'_>, on: bool) {
+    core.set_cast_smooth(on)
+}
+
+/// Open a web page in the default browser (https only).
+#[tauri::command]
+pub fn open_url(url: String) -> R<()> {
+    if !url.starts_with("https://") {
+        return Err("only https links".into());
+    }
+    #[cfg(target_os = "linux")]
+    let r = std::process::Command::new("xdg-open").arg(&url).spawn();
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn();
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(&url).spawn();
+    r.map(|_| ()).map_err(|e| e.to_string())
+}

@@ -5,6 +5,7 @@ import { coverUrl, fmtBytes, fmtDuration } from "../lib/util";
 import { TrackTable } from "../components/TrackTable";
 import { IDownload, IPlay, IShuffle, ITrash } from "../components/Icons";
 import { getAlbum, getArtist, isLocal, local } from "../lib/source";
+import { playlists, promptText } from "../lib/playlists";
 
 function useAsync<T>(f: () => Promise<T>, deps: unknown[]): { data: T | null; error: string | null; loading: boolean } {
   const [st, set] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: true });
@@ -24,6 +25,15 @@ function useAsync<T>(f: () => Promise<T>, deps: unknown[]): { data: T | null; er
 const Loading = ({ error }: { error?: string | null }) =>
   error ? <div className="empty-note error">{error}</div> : <div className="empty-note"><span className="spinner" /> Loading…</div>;
 
+// ---------------- menus ----------------
+
+export const albumMenu = (e: React.MouseEvent, a: Album) =>
+  useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: [], album: { id: a.id, name: a.name, artistId: a.artistId, starred: a.starred } } });
+export const artistMenu = (e: React.MouseEvent, a: { id: string; name: string }) =>
+  useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: [], artist: { id: a.id, name: a.name } } });
+export const playlistMenu = (e: React.MouseEvent, p: { id: string; name: string }) =>
+  useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: [], playlist: { id: p.id, name: p.name } } });
+
 // ---------------- album grid ----------------
 
 export function AlbumCard({ a }: { a: Album }) {
@@ -34,7 +44,8 @@ export function AlbumCard({ a }: { a: Album }) {
     cmd.playQueue(al.song ?? [], 0);
   };
   return (
-    <div className="card" onClick={() => go({ name: "album", id: a.id })}>
+    <div className="card" onClick={() => go({ name: "album", id: a.id })}
+      onContextMenu={(e) => { e.preventDefault(); albumMenu(e, a); }}>
       <div className="card-art">
         {a.coverArt ? <img src={coverUrl(a.coverArt, 300)} alt="" loading="lazy" /> : <div className="art-ph" />}
         <button className="card-play" title="Play" onClick={play}><IPlay size={16} /></button>
@@ -157,7 +168,8 @@ export function Artists() {
             <h3>{idx.name}</h3>
             <div className="artist-list">
               {list.map((a) => (
-                <button key={a.id} className="artist-chip" onClick={() => go({ name: "artist", id: a.id })}>
+                <button key={a.id} className="artist-chip" onClick={() => go({ name: "artist", id: a.id })}
+                  onContextMenu={(e) => { e.preventDefault(); artistMenu(e, a); }}>
                   {a.coverArt ? <img src={coverUrl(a.coverArt, 80)} alt="" loading="lazy" /> : <span className="ph" />}
                   <span className="name">{a.name}</span>
                   <span className="dim small">{a.albumCount}</span>
@@ -177,22 +189,36 @@ export function ArtistView({ id }: { id: string }) {
     () => (data && !isLocal(id) ? sub("getTopSongs", { artist: data.name, count: 10 }).then((r) => (r.topSongs?.song ?? []) as Song[]) : Promise.resolve([] as Song[])),
     [data?.name],
   );
+  const [mode, setMode] = useState<"discography" | "grid">(() => (localStorage.getItem("deckify-artist-view") as "grid" | null) ?? "discography");
+  const [newest, setNewest] = useState(() => localStorage.getItem("deckify-artist-order") === "newest");
+  useEffect(() => { localStorage.setItem("deckify-artist-view", mode); }, [mode]);
+  useEffect(() => { localStorage.setItem("deckify-artist-order", newest ? "newest" : "oldest"); }, [newest]);
+  // Every album's tracks, for the discography view and Play all.
+  const full = useAsync(
+    () => (data ? Promise.all((data.album ?? []).map((a) => getAlbum(a.id))) : Promise.resolve([] as Album[])),
+    [data?.id],
+  );
   if (!data) return <div className="page"><Loading error={error} /></div>;
-  const albums = [...(data.album ?? [])].sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+  const order = (x: Album, y: Album) => ((x.year ?? 9999) - (y.year ?? 9999) || x.name.localeCompare(y.name)) * (newest ? -1 : 1);
+  const albums = [...(data.album ?? [])].sort(order);
+  const fullAlbums = full.data ? [...full.data].sort(order) : null;
   const playAll = async (shuffle: boolean) => {
-    const all = (await Promise.all(albums.map((a) => getAlbum(a.id)))).flatMap((al) => (al.song ?? []) as Song[]);
+    const all = (fullAlbums ?? (await Promise.all(albums.map((a) => getAlbum(a.id))))).flatMap((al) => (al.song ?? []) as Song[]);
     if (shuffle) all.sort(() => Math.random() - 0.5);
     cmd.playQueue(all, 0);
   };
+  const years = albums.map((a) => a.year).filter(Boolean) as number[];
+  const span = years.length ? (Math.min(...years) === Math.max(...years) ? `${years[0]}` : `${Math.min(...years)}–${Math.max(...years)}`) : "";
+  const trackCount = full.data?.reduce((n, a) => n + (a.song?.length ?? 0), 0);
   return (
     <div className="page">
-      <div className="hero">
+      <div className="hero" onContextMenu={(e) => { e.preventDefault(); artistMenu(e, data); }}>
         {data.coverArt && <div className="hero-bg" style={{ backgroundImage: `url(${coverUrl(data.coverArt, 300)})` }} />}
         {data.coverArt ? <img className="hero-art round" src={coverUrl(data.coverArt, 400)} alt="" /> : <div className="hero-art round ph" />}
         <div className="hero-meta">
           <div className="eyebrow">Artist</div>
           <h1>{data.name}</h1>
-          <div className="dim">{albums.length} albums</div>
+          <div className="dim">{albums.length} albums{trackCount ? ` · ${trackCount} tracks` : ""}{span ? ` · ${span}` : ""}</div>
           <div className="hero-actions">
             <button className="btn accent" onClick={() => playAll(false)}><IPlay size={14} /> Play</button>
             <button className="btn" onClick={() => playAll(true)}><IShuffle size={14} /> Shuffle</button>
@@ -206,9 +232,51 @@ export function ArtistView({ id }: { id: string }) {
         </section>
       )}
       <section className="shelf">
-        <div className="shelf-head"><h2>Albums</h2></div>
-        <div className="grid">{albums.map((a) => <AlbumCard key={a.id} a={a} />)}</div>
+        <div className="shelf-head">
+          <h2>{mode === "discography" ? "Discography" : "Albums"}</h2>
+          <div className="shelf-tools">
+            <div className="seg mini">
+              <button className={!newest ? "on" : ""} onClick={() => setNewest(false)}>Oldest first</button>
+              <button className={newest ? "on" : ""} onClick={() => setNewest(true)}>Newest first</button>
+            </div>
+            <div className="seg mini">
+              <button className={mode === "discography" ? "on" : ""} onClick={() => setMode("discography")}>Albums + tracks</button>
+              <button className={mode === "grid" ? "on" : ""} onClick={() => setMode("grid")}>Grid</button>
+            </div>
+          </div>
+        </div>
+        {mode === "grid" ? (
+          <div className="grid">{albums.map((a) => <AlbumCard key={a.id} a={a} />)}</div>
+        ) : !fullAlbums ? (
+          <Loading error={full.error} />
+        ) : (
+          <div className="disco">
+            {fullAlbums.map((a) => <DiscoAlbum key={a.id} a={a} />)}
+          </div>
+        )}
       </section>
+    </div>
+  );
+}
+
+/** One release in an artist's discography: cover and details beside its track list. */
+function DiscoAlbum({ a }: { a: Album }) {
+  const go = useApp((s) => s.go);
+  const songs = a.song ?? [];
+  return (
+    <div className="disco-album">
+      <div className="disco-side" onContextMenu={(e) => { e.preventDefault(); albumMenu(e, a); }}>
+        <div className="disco-art" onClick={() => go({ name: "album", id: a.id })}>
+          {a.coverArt ? <img src={coverUrl(a.coverArt, 300)} alt="" loading="lazy" /> : <div className="art-ph" />}
+          <button className="card-play" title="Play" onClick={(e) => { e.stopPropagation(); cmd.playQueue(songs, 0); }}><IPlay size={16} /></button>
+        </div>
+        <div className="disco-year">{a.year ?? ""}</div>
+        <a className="disco-name" onClick={() => go({ name: "album", id: a.id })}>{a.name}</a>
+        <div className="dim small">{songs.length} tracks · {fmtDuration(a.duration)}</div>
+      </div>
+      <div className="disco-tracks">
+        <TrackTable songs={songs} showAlbum={false} showArtist={songs.some((s) => s.artist && s.artist !== a.artist)} numbered="track" discs />
+      </div>
     </div>
   );
 }
@@ -267,15 +335,35 @@ export function AlbumView({ id }: { id: string }) {
 
 export function Playlists() {
   const go = useApp((s) => s.go);
-  const { data, error } = useAsync(() => sub("getPlaylists").then((r) => (r.playlists?.playlist ?? []) as Playlist[]), []);
-  if (!data) return <div className="page"><Loading error={error} /></div>;
+  const data = useApp((s) => s.playlists);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { playlists.refresh().then(() => setLoaded(true), (e) => setError(String(e))); }, []);
+  if (!loaded && !data.length) return <div className="page"><Loading error={error} /></div>;
+  const create = async () => {
+    const name = await promptText("New playlist", "", "Create");
+    if (!name) return;
+    const id = await playlists.create(name);
+    if (id) go({ name: "playlist", id });
+  };
   return (
     <div className="page">
-      <div className="page-head"><h1>Playlists</h1></div>
+      <div className="page-head">
+        <h1>Playlists</h1>
+        <button className="btn accent" onClick={create}>＋ New playlist</button>
+      </div>
+      {!data.length && <div className="empty-note">No playlists yet. Make one here, or right-click any song, album or artist and choose “Add to playlist”.</div>}
       <div className="grid">
         {data.map((p) => (
-          <div key={p.id} className="card" onClick={() => go({ name: "playlist", id: p.id })}>
-            <div className="card-art">{p.coverArt ? <img src={coverUrl(p.coverArt, 300)} alt="" loading="lazy" /> : <div className="art-ph" />}</div>
+          <div key={p.id} className="card" onClick={() => go({ name: "playlist", id: p.id })} onContextMenu={(e) => { e.preventDefault(); playlistMenu(e, p); }}>
+            <div className="card-art">
+              {p.coverArt ? <img src={coverUrl(p.coverArt, 300)} alt="" loading="lazy" /> : <div className="art-ph" />}
+              <button className="card-play" title="Play" onClick={async (e) => {
+                e.stopPropagation();
+                const r = await sub("getPlaylist", { id: p.id });
+                cmd.playQueue((r.playlist?.entry ?? []) as Song[], 0);
+              }}><IPlay size={16} /></button>
+            </div>
             <div className="card-title">{p.name}</div>
             <div className="card-sub">{p.songCount} tracks</div>
           </div>
@@ -286,26 +374,109 @@ export function Playlists() {
 }
 
 export function PlaylistView({ id }: { id: string }) {
-  const { data, error } = useAsync(() => sub("getPlaylist", { id }).then((r) => r.playlist as Playlist), [id]);
+  const version = useApp((s) => s.playlistVersion);
+  const listed = useApp((s) => s.playlists.find((p) => p.id === id));
+  const { data, error } = useAsync(() => sub("getPlaylist", { id }).then((r) => r.playlist as Playlist), [id, version, listed?.name, listed?.songCount]);
   if (!data) return <div className="page"><Loading error={error} /></div>;
   const songs = data.entry ?? [];
+  const rename = async () => {
+    const name = await promptText("Rename playlist", data.name);
+    if (name && name !== data.name) await playlists.rename(id, name);
+  };
   return (
     <div className="page">
-      <div className="hero">
+      <div className="hero" onContextMenu={(e) => { e.preventDefault(); playlistMenu(e, data); }}>
         {data.coverArt && <div className="hero-bg" style={{ backgroundImage: `url(${coverUrl(data.coverArt, 300)})` }} />}
         {data.coverArt ? <img className="hero-art" src={coverUrl(data.coverArt, 500)} alt="" /> : <div className="hero-art ph" />}
         <div className="hero-meta">
           <div className="eyebrow">Playlist</div>
-          <h1>{data.name}</h1>
+          <h1 className="editable" title="Rename" onClick={rename}>{data.name}</h1>
           <div className="dim">{songs.length} tracks · {fmtDuration(data.duration)}</div>
           <div className="hero-actions">
-            <button className="btn accent" onClick={() => cmd.playQueue(songs, 0)}><IPlay size={14} /> Play</button>
-            <button className="btn" onClick={() => cmd.playQueue([...songs].sort(() => Math.random() - 0.5), 0)}><IShuffle size={14} /> Shuffle</button>
-            <DownloadButton songs={songs} />
+            <button className="btn accent" disabled={!songs.length} onClick={() => cmd.playQueue(songs, 0)}><IPlay size={14} /> Play</button>
+            <button className="btn" disabled={!songs.length} onClick={() => cmd.playQueue([...songs].sort(() => Math.random() - 0.5), 0)}><IShuffle size={14} /> Shuffle</button>
+            {songs.length > 0 && <DownloadButton songs={songs} />}
+            <button className="btn" onClick={(e) => playlistMenu(e, data)}>More…</button>
           </div>
         </div>
       </div>
-      <TrackTable songs={songs} />
+      {songs.length ? (
+        <TrackTable songs={songs} playlistId={id} />
+      ) : (
+        <div className="empty-note">This playlist is empty. Right-click songs, albums or artists anywhere and choose “Add to playlist”, or use “Save as playlist” on the queue.</div>
+      )}
+    </div>
+  );
+}
+
+// ---------------- all songs ----------------
+
+type SongSort = "added" | "title" | "artist" | "album" | "year" | "duration" | "plays" | "bpm";
+const SONG_SORTS: [SongSort, string][] = [["added", "Recently added"], ["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["year", "Year"], ["duration", "Length"], ["plays", "Most played"], ["bpm", "BPM"]];
+
+/** Every song in the library: sortable, filterable, loads in the background. */
+export function Songs() {
+  const [all, setAll] = useState<Song[]>([]);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sort, setSort] = useState<SongSort>(() => (localStorage.getItem("deckify-songs-sort") as SongSort) ?? "added");
+  const [filter, setFilter] = useState("");
+  const bpms = useApp((s) => s.player?.track_info);
+  useEffect(() => { localStorage.setItem("deckify-songs-sort", sort); }, [sort]);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const page = 500;
+      const got: Song[] = [];
+      for (let off = 0; off < 100000; off += page) {
+        const r = await sub("search3", { query: "", songCount: page, songOffset: off, artistCount: 0, albumCount: 0 });
+        const s = (r.searchResult3?.song ?? []) as Song[];
+        got.push(...s);
+        if (!live) return;
+        setAll([...got]);
+        if (s.length < page) break;
+      }
+      if (live) setDone(true);
+    })().catch((e) => live && setError(String(e)));
+    return () => { live = false; };
+  }, []);
+  const view = useMemo(() => {
+    const f = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let v = f.length ? all.filter((s) => {
+      const hay = `${s.title} ${s.artist ?? ""} ${s.album ?? ""} ${s.genre ?? ""}`.toLowerCase();
+      return f.every((w) => hay.includes(w));
+    }) : [...all];
+    const str = (x?: string) => (x ?? "").toLowerCase();
+    const bpm = (s: Song) => (typeof s.bpm === "number" && s.bpm > 0 ? s.bpm : bpms?.[s.id]?.bpm ?? 0);
+    const cmp: Record<SongSort, (a: Song, b: Song) => number> = {
+      added: (a, b) => String(b.created ?? "").localeCompare(String(a.created ?? "")),
+      title: (a, b) => str(a.title).localeCompare(str(b.title)),
+      artist: (a, b) => str(a.artist).localeCompare(str(b.artist)) || str(a.album).localeCompare(str(b.album)) || (a.track ?? 0) - (b.track ?? 0),
+      album: (a, b) => str(a.album).localeCompare(str(b.album)) || (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.track ?? 0) - (b.track ?? 0),
+      year: (a, b) => (b.year ?? 0) - (a.year ?? 0) || str(a.album).localeCompare(str(b.album)) || (a.track ?? 0) - (b.track ?? 0),
+      duration: (a, b) => (b.duration ?? 0) - (a.duration ?? 0),
+      plays: (a, b) => Number(b.playCount ?? 0) - Number(a.playCount ?? 0),
+      bpm: (a, b) => (bpm(a) || 999) - (bpm(b) || 999),
+    };
+    v.sort(cmp[sort]);
+    return v;
+  }, [all, filter, sort, bpms]);
+  if (!all.length) return <div className="page"><Loading error={error} /></div>;
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h1>Songs</h1>
+        <span className="dim">{filter ? `${view.length} of ` : ""}{all.length}{done ? "" : "…"} songs</span>
+        <div className="page-tools">
+          <input className="input" placeholder="Filter by title, artist, album, genre…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <select className="input" value={sort} onChange={(e) => setSort(e.target.value as SongSort)}>
+            {SONG_SORTS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+          </select>
+          <button className="btn accent" disabled={!view.length} onClick={() => cmd.playQueue(view.slice(0, 1000), 0)}><IPlay size={14} /> Play</button>
+          <button className="btn" disabled={!view.length} onClick={() => cmd.playQueue([...view].sort(() => Math.random() - 0.5).slice(0, 500), 0)}><IShuffle size={14} /> Shuffle</button>
+        </div>
+      </div>
+      <TrackTable songs={view} />
     </div>
   );
 }

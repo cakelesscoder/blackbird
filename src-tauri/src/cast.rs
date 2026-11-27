@@ -124,7 +124,10 @@ pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()>
     let dev = core.cast.devices.lock().iter().find(|d| d.id == id).cloned().ok_or_else(|| anyhow!("device not found; search again"))?;
     stop(core);
     let base = crate::share::ensure_server(core)?;
-    let url = format!("{}/live.mp3?k={}", base.origin, base.token);
+    // Low latency: hardly any head start, so the speaker plays close to live (controls feel
+    // responsive). Smooth: a 2 s head start that rides out Wi-Fi hiccups.
+    let backlog = if core.player.lock().settings.cast_smooth { 2.0 } else { 0.25 };
+    let url = format!("{}/live.mp3?k={}&b={backlog}", base.origin, base.token);
     let (tx, rx) = channel();
     *core.cast.ctl.lock() = Some(tx);
     set_status(core, |s| {

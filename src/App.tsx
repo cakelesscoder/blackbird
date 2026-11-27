@@ -6,13 +6,13 @@ import { Shell, useWindowSize } from "./components/Shell";
 import { PlayerBar } from "./components/PlayerBar";
 import { Sidebar } from "./components/Sidebar";
 import { EqPanel, NowPlayingPanel, QueuePanel } from "./components/Panels";
-import { ContextMenu, Toasts } from "./components/ContextMenu";
+import { ContextMenu, PromptDialog, Toasts } from "./components/ContextMenu";
 import { DragGhost } from "./components/DragGhost";
 import { FullscreenPlayer } from "./components/FullscreenPlayer";
 import { ShareDialog } from "./components/Share";
 import { IBack, IDeck, IForward, ISearch } from "./components/Icons";
 import { Login } from "./views/Login";
-import { Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search } from "./views/Library";
+import { Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search, Songs } from "./views/Library";
 import { DjView } from "./views/Dj";
 import { Settings } from "./views/Settings";
 import { LocalView } from "./views/Local";
@@ -29,6 +29,7 @@ export default function App() {
     <>
       <Shell main={<Main />} render={renderPanel} />
       <ContextMenu />
+      <PromptDialog />
       <Toasts />
       <DragGhost />
       <FullscreenPlayer />
@@ -66,11 +67,12 @@ function RouteView() {
   const r = useApp((s) => s.route);
   const server = useApp((s) => !!s.session);
   // Without a server, the server-backed pages fall back to the local library.
-  if (!server && ["home", "albums", "artists", "playlists", "playlist", "favorites", "downloads"].includes(r.name)) return <LocalView />;
+  if (!server && ["home", "albums", "songs", "artists", "playlists", "playlist", "favorites", "downloads"].includes(r.name)) return <LocalView />;
   switch (r.name) {
     case "local": return <LocalView />;
     case "home": return <Home />;
     case "albums": return <Albums />;
+    case "songs": return <Songs />;
     case "artists": return <Artists />;
     case "artist": return <ArtistView id={r.id} />;
     case "album": return <AlbumView id={r.id} />;

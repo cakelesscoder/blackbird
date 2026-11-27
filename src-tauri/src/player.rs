@@ -134,6 +134,7 @@ pub struct PlayerView {
     pub restore_tempo: bool,
     pub radio: bool,
     pub cast_reload: bool,
+    pub cast_smooth: bool,
     pub pause_others: bool,
     pub inhibit_idle: bool,
     pub eq: crate::config::EqSettings,
@@ -223,6 +224,7 @@ impl Player {
             restore_tempo: self.settings.restore_tempo,
             radio: self.settings.radio,
             cast_reload: self.settings.cast_reload,
+            cast_smooth: self.settings.cast_smooth,
             pause_others: self.settings.pause_others,
             inhibit_idle: self.settings.inhibit_idle,
             eq: self.settings.eq.clone(),
@@ -692,6 +694,12 @@ impl Core {
     /// Re-apply normalisation to whatever is loaded (after a settings change).
     pub fn set_radio(&self, on: bool) {
         self.player.lock().settings.radio = on;
+        self.save_settings();
+        self.emit_player();
+    }
+
+    pub fn set_cast_smooth(&self, on: bool) {
+        self.player.lock().settings.cast_smooth = on;
         self.save_settings();
         self.emit_player();
     }

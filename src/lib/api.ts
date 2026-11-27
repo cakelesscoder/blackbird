@@ -89,6 +89,7 @@ export interface PlayerView {
   radio: boolean;
   /** Re-send song details to a Cast speaker on each new track. */
   cast_reload: boolean;
+  cast_smooth: boolean;
   pause_others: boolean;
   inhibit_idle: boolean;
   eq: EqSettings;
@@ -233,6 +234,8 @@ export const cmd = {
   setRestoreTempo: (on: boolean) => invoke("set_restore_tempo", { on }),
   setRadio: (on: boolean) => invoke("set_radio", { on }),
   setCastReload: (on: boolean) => invoke("set_cast_reload", { on }),
+  setCastSmooth: (on: boolean) => invoke("set_cast_smooth", { on }),
+  openUrl: (url: string) => invoke("open_url", { url }),
   setMediaBehaviour: (otherMedia: string, pauseOthers: boolean, inhibitIdle: boolean) =>
     invoke("set_media_behaviour", { otherMedia, pauseOthers, inhibitIdle }),
 

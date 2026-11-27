@@ -105,7 +105,23 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .menu button { text-align: left; padding: 6px 10px; border-radius: 6px; display: flex; align-items: center; gap: 8px; }
 .menu button:hover { background: var(--accent-soft); color: var(--text); }
 .menu .sep { height: 1px; background: var(--border); margin: 4px 2px; }
-.menu-head { padding: 4px 10px; color: var(--text-faint); font-size: .85em; }
+.menu-head { padding: 5px 10px 6px; color: var(--text-faint); font-size: .82em; display: flex; align-items: center; gap: 6px; max-width: 260px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.menu-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu.ctx { min-width: 220px; animation: menuin .12s ease-out; transform-origin: top left; }
+@keyframes menuin { from { opacity: 0; transform: scale(.97); } }
+.menu-item .mi-icon { width: 16px; display: inline-grid; place-items: center; color: var(--text-dim); flex: none; }
+.menu-item:hover .mi-icon { color: var(--accent); }
+.menu-item .mi-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu-item .mi-more { color: var(--text-faint); }
+.menu-item.danger, .menu-item.danger .mi-icon { color: #ff7b7b; }
+.menu-sub-anchor { position: relative; display: flex; flex-direction: column; }
+.menu.sub { position: absolute; left: calc(100% - 4px); top: -5px; max-height: 60vh; }
+.menu-scroll { overflow-y: auto; max-height: 50vh; display: flex; flex-direction: column; }
+.ctx.flip .menu.sub { left: auto; right: calc(100% - 4px); }
+.prompt { width: min(420px, 90vw); }
+.prompt h3 { margin: 0; }
+.prompt-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.btn.danger { background: #c53030; color: #fff; border-color: transparent; }
 .panel-menu { position: absolute; }
 .deck-chip { width: 16px; height: 16px; border-radius: 4px; display: inline-grid; place-items: center; font-size: 10px; font-weight: 800; color: #111; }
 .deck-chip.a { background: var(--accent); } .deck-chip.b { background: var(--accent2); }
@@ -891,3 +907,22 @@ body.dnd-active .padgrid [data-drop^="pad-"] { outline: 2px dashed color-mix(in 
   .mdeck-art { display: none; }
 }
 .djbar .volume .slider { width: 64px; }
+
+/* ---------------- discography ---------------- */
+.shelf-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.page-tools { display: flex; gap: 8px; align-items: center; margin-left: auto; flex-wrap: wrap; }
+.page-tools .input { min-width: 0; }
+.page-tools input.input { width: 260px; }
+.disco { display: flex; flex-direction: column; gap: 26px; }
+.disco-album { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 20px; align-items: start; }
+.disco-side { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.disco-art { position: relative; aspect-ratio: 1; border-radius: var(--radius); overflow: hidden; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.disco-art img, .disco-art .art-ph { width: 100%; height: 100%; object-fit: cover; display: block; }
+.disco-art:hover .card-play { opacity: 1; transform: none; }
+.disco-year { margin-top: 6px; font-size: .78em; font-weight: 800; letter-spacing: .12em; color: var(--accent); }
+.disco-name { font-weight: 750; font-size: 1.05em; cursor: pointer; line-height: 1.25; }
+.disco-name:hover { text-decoration: underline; }
+.disco-tracks { min-width: 0; }
+@container (max-width: 640px) { .disco-album { grid-template-columns: 1fr; } .disco-side { position: static; flex-direction: row; align-items: center; gap: 12px; } .disco-art { width: 72px; flex: none; } }
+h1.editable { cursor: text; }
+h1.editable:hover { text-decoration: underline dotted var(--text-faint); }

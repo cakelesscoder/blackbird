@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import { Playlist, sub } from "../lib/api";
+import { useEffect } from "react";
 import { Route, useApp } from "../lib/store";
+import { playlists as pl } from "../lib/playlists";
+import { playlistMenu } from "../views/Library";
 import { useLayout } from "../lib/layout";
-import { IAlbum, IArtist, IDeck, IDownload, IFolder, IHeart, IHome, IList, ISettings } from "./Icons";
+import { IAlbum, IArtist, IDeck, IDownload, IFolder, IHeart, IHome, IList, IMusic, ISettings } from "./Icons";
 
 export function Sidebar() {
   const route = useApp((s) => s.route);
@@ -10,9 +11,9 @@ export function Sidebar() {
   const dj = useApp((s) => s.player?.dj_mode);
   const active = useApp((s) => s.progress.filter((p) => p.state !== "error").length);
   const server = useApp((s) => !!s.session);
-  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const playlists = useApp((s) => s.playlists);
   useEffect(() => {
-    if (server) sub("getPlaylists").then((r) => setPlaylists(r.playlists?.playlist ?? [])).catch(() => {});
+    if (server) pl.refresh().catch(() => {});
   }, [server]);
 
   const navMode = useLayout((s) => s.navMode);
@@ -43,6 +44,7 @@ export function Sidebar() {
         <>
           {item({ name: "home" }, "Home", <IHome size={16} />)}
           {item({ name: "albums" }, "Albums", <IAlbum size={16} />)}
+          {item({ name: "songs" }, "Songs", <IMusic size={16} />)}
           {item({ name: "artists" }, "Artists", <IArtist size={16} />)}
           {item({ name: "playlists" }, "Playlists", <IList size={16} />)}
           {item({ name: "favorites" }, "Favourites", <IHeart size={16} />)}
@@ -58,6 +60,7 @@ export function Sidebar() {
             key={p.id}
             className={`nav-item small ${route.name === "playlist" && route.id === p.id ? "active" : ""}`}
             onClick={() => go({ name: "playlist", id: p.id })}
+            onContextMenu={(e) => { e.preventDefault(); playlistMenu(e, p); }}
             title={p.name}
           >
             <span>{p.name}</span>

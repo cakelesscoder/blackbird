@@ -121,6 +121,7 @@ export function CastButton({ size = 16, up = true }: { size?: number; up?: boole
 function CastPop({ up }: { up: boolean }) {
   const cast = useApp((s) => s.cast);
   const meta = useApp((s) => s.player?.cast_reload ?? false);
+  const smooth = useApp((s) => s.player?.cast_smooth ?? false);
   const [devices, setDevices] = useState<CastDevice[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -166,11 +167,18 @@ function CastPop({ up }: { up: boolean }) {
         <input type="checkbox" checked={mute} onChange={(e) => { setMute(e.target.checked); localStorage.setItem("deckify-cast-mute", e.target.checked ? "on" : "off"); cmd.castMuteLocal(e.target.checked); }} />
         <span>Mute this computer while casting</span>
       </label>
+      <div className="row">
+        <span title="Low latency: the speaker plays closest to live, so controls feel quicker. Smooth: a bigger head start that rides out shaky Wi-Fi.">Playback</span>
+        <div className="seg mini">
+          <button className={!smooth ? "on" : ""} onClick={() => cmd.setCastSmooth(false)}>Low latency</button>
+          <button className={smooth ? "on" : ""} onClick={() => cmd.setCastSmooth(true)}>Smooth</button>
+        </div>
+      </div>
       <label className="row check" title="The speaker restarts the stream to show each new title, dropping what it had buffered, so you can lose the end of a transition">
         <input type="checkbox" checked={meta} onChange={(e) => cmd.setCastReload(e.target.checked)} />
         <span>Update the song shown on the speaker <span className="dim">(cuts into transitions)</span></span>
       </label>
-      <p className="hint">Sends the whole live mix (transitions, EQ and effects) as a high-quality MP3 stream. Speakers and TVs keep their own buffer, so what you do here is heard a few seconds later; for live mixing, use headphones on this computer to cue.</p>
+      <p className="hint">Sends the whole live mix (transitions, EQ and effects) as a high-quality MP3 stream. Speakers and TVs add their own buffer (usually 1–3 s), so manual moves are heard a moment later; the Mix and Auto DJ transitions are timed to the beat, so they land right regardless. Changing Playback applies the next time you cast.</p>
       {cast?.state === "error" && cast.error && <p className="hint err">Last attempt: {cast.error}</p>}
     </div>
   );

@@ -60,3 +60,4 @@ export const ILyrics = mk(<><path d="M4 6h10" /><path d="M4 11h16" /><path d="M4
 export const IChevronDown = mk(<path d="m6 9 6 6 6-6" />);
 export const ISparkle = mk(<><path d="M12 3v4M12 17v4M3 12h4M17 12h4" /><path d="m5.6 5.6 2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8" /></>);
 export const IRefresh = mk(<><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></>);
+export const IMusic = mk(<><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></>);

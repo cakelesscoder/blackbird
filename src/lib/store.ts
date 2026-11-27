@@ -6,6 +6,7 @@ import {
   DownloadEntry,
   DownloadProgress,
   EngineSnapshot,
+  Playlist,
   PlayerView,
   SessionInfo,
   Song,
@@ -14,6 +15,7 @@ import {
 export type Route =
   | { name: "home" }
   | { name: "albums" }
+  | { name: "songs" }
   | { name: "artists" }
   | { name: "artist"; id: string }
   | { name: "album"; id: string }
@@ -39,7 +41,13 @@ interface AppState {
   progress: DownloadProgress[];
   toasts: { id: number; text: string }[];
   /** `queueIndices`: the menu was opened on queue rows (not the playing one). */
-  menu: { x: number; y: number; songs: Song[]; queueIndex?: number; queueIndices?: number[] } | null;
+  menu: Menu | null;
+  /** Server playlists (for the sidebar and "Add to playlist"). */
+  playlists: Playlist[];
+  /** Bumped when a playlist's contents change, so open views reload. */
+  playlistVersion: number;
+  /** Small text / confirm dialog. */
+  prompt: { title: string; value?: string; ok: string; confirm?: boolean; resolve: (v: string | null) => void } | null;
   /** Running without a Navidrome server. */
   localOnly: boolean;
   localStatus: import("./source").LocalStatus | null;
@@ -63,6 +71,21 @@ interface AppState {
   refreshDownloads: () => Promise<void>;
 }
 
+/** What a right-click menu is about. Songs are given directly, or fetched on demand
+ *  for an album / artist / playlist. */
+export interface Menu {
+  x: number;
+  y: number;
+  songs: Song[];
+  queueIndex?: number;
+  queueIndices?: number[];
+  album?: { id: string; name: string; artistId?: string; starred?: string };
+  artist?: { id: string; name: string };
+  playlist?: { id: string; name: string };
+  /** The songs are rows of this playlist, at these positions. */
+  inPlaylist?: { id: string; indices: number[] };
+}
+
 export const useApp = create<AppState>((set, get) => ({
   session: null,
   ready: false,
@@ -76,6 +99,9 @@ export const useApp = create<AppState>((set, get) => ({
   progress: [],
   toasts: [],
   menu: null,
+  playlists: [],
+  playlistVersion: 0,
+  prompt: null,
   localOnly: localStorage.getItem("deckify-local-only") === "1",
   localStatus: null,
   localVersion: 0,
@@ -92,12 +118,12 @@ export const useApp = create<AppState>((set, get) => ({
   go: (r) => {
     const cur = get().route;
     if (JSON.stringify(cur) === JSON.stringify(r)) return;
-    set({ route: r, history: [...get().history.slice(-50), cur], future: [] });
+    set({ route: r, history: [...get().history.slice(-50), cur], future: [], menu: null });
   },
   back: () => {
     const h = get().history;
     if (!h.length) return;
-    set({ route: h[h.length - 1], history: h.slice(0, -1), future: [get().route, ...get().future] });
+    set({ route: h[h.length - 1], history: h.slice(0, -1), future: [get().route, ...get().future], menu: null });
   },
   forward: () => {
     const f = get().future;

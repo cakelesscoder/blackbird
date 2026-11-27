@@ -19,8 +19,7 @@ use crate::player::Core;
 
 type Chunk = Arc<Vec<u8>>;
 
-/// Seconds of audio a new listener gets straight away, so it starts with a full
-/// buffer and Wi-Fi hiccups don't drain it (the stream only arrives in real time).
+/// Most audio a new listener can be given straight away (see `subscribe`).
 const BACKLOG_SECS: usize = 2;
 const MP3_KBPS: usize = 256;
 
@@ -46,8 +45,10 @@ impl Hub {
         self.listeners.lock().len()
     }
 
-    /// Start receiving the mix. Returns the stream reader (backlog first).
-    pub fn subscribe(core: &Arc<Core>, fmt: Format) -> LiveReader {
+    /// Start receiving the mix. Returns the stream reader. `backlog` seconds of recent
+    /// audio are sent first: more means a full buffer straight away (smooth on shaky
+    /// Wi-Fi), less means the listener runs closer to live (controls feel quicker).
+    pub fn subscribe(core: &Arc<Core>, fmt: Format, backlog: f32) -> LiveReader {
         let rate = core.engine.lock().out_rate;
         // ~10 s of chunks queued per listener before we start dropping.
         let (tx, rx) = sync_channel(512);
@@ -63,8 +64,24 @@ impl Hub {
                 Format::Mp3 => core.live.recent_mp3.lock(),
                 Format::Wav => core.live.recent_wav.lock(),
             };
-            for c in recent.iter() {
-                buf.extend_from_slice(c);
+            let per_sec = match fmt {
+                Format::Mp3 => MP3_KBPS * 1000 / 8,
+                Format::Wav => rate as usize * 4,
+            };
+            let want = (backlog.clamp(0.0, BACKLOG_SECS as f32) * per_sec as f32) as usize;
+            let mut have = 0;
+            let start = recent.iter().rev().position(|c| {
+                have += c.len();
+                have >= want
+            });
+            let skip = match start {
+                Some(k) => recent.len() - 1 - k,
+                None => 0,
+            };
+            if want > 0 {
+                for c in recent.iter().skip(skip) {
+                    buf.extend_from_slice(c);
+                }
             }
             drop(recent);
             l.push((fmt, tx));
