@@ -1007,3 +1007,5 @@ h1.editable:hover { text-decoration: underline dotted var(--text-faint); }
 .tr.head .sortable { cursor: pointer; user-select: none; }
 .tr.head .sortable:hover { color: var(--text); }
 .tr.head .sortable.sorted { color: var(--accent); }
+/* Position bars update 10x a second; glide between updates. */
+.seek-fill, .mdeck-seek .fill { transition: width .1s linear; }

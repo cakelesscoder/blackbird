@@ -109,14 +109,10 @@ export function SeekBar({ deck }: { deck: number }) {
   const [pos, setPos] = useState(0);
   const bar = useRef<HTMLDivElement>(null);
 
+  // 10 updates a second (a CSS transition smooths the bar); every frame cost a lot of CPU.
   useEffect(() => {
-    let raf = 0;
-    const loop = () => {
-      setPos(livePos(deck));
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    const t = setInterval(() => setPos(livePos(deck)), 100);
+    return () => clearInterval(t);
   }, [deck]);
 
   const frac = (clientX: number) => {
@@ -245,10 +241,8 @@ function MiniDeck({ deck }: { deck: number }) {
   const [pos, setPos] = useState(0);
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    let raf = 0;
-    const loop = () => { setPos(livePos(deck)); raf = requestAnimationFrame(loop); };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    const t = setInterval(() => setPos(livePos(deck)), 100);
+    return () => clearInterval(t);
   }, [deck]);
   if (!d) return <div />;
   const dur = d.duration || 0;
