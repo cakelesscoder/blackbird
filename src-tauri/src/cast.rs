@@ -192,12 +192,15 @@ fn media(core: &Core, url: &str, base: &crate::share::Running) -> (Value, Option
         None => json!({ "metadataType": 3, "title": "Deckify", "artist": format!("Live from {host}"), "images": [{ "url": icon }] }),
     };
     (
-        json!({ "contentId": url, "contentType": "audio/wav", "streamType": "LIVE", "metadata": meta }),
+        json!({ "contentId": url, "contentType": "audio/wav", "streamType": "BUFFERED", "metadata": meta }),
         song.map(|s| s.id),
     )
 }
 
-fn session(core: &Core, dev: &Device, url: &str, base: &crate::share::Running, mute_local: bool, ctl: Receiver<Ctl>) -> anyhow::Result<()> {
+fn session(core: &Arc<Core>, dev: &Device, url: &str, base: &crate::share::Running, mute_local: bool, ctl: Receiver<Ctl>) -> anyhow::Result<()> {
+    // Start buffering the mix now, so the speaker gets a few seconds' cushion when it connects
+    // (and again whenever it reconnects for new song details).
+    let _hold = crate::livestream::Hub::hold(core);
     let mut ch = Channel::connect(dev)?;
     ch.send(NS_CONN, "receiver-0", json!({"type": "CONNECT"}))?;
     ch.send(NS_RECEIVER, "receiver-0", json!({"type": "LAUNCH", "appId": DEFAULT_MEDIA_RECEIVER, "requestId": ch.next_id()}))?;

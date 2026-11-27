@@ -17,11 +17,18 @@ use crate::player::Core;
 
 type Chunk = Arc<Vec<u8>>;
 
+/// Seconds of audio a new listener gets straight away.
+const BACKLOG_SECS: usize = 3;
+
 #[derive(Default)]
 pub struct Hub {
     listeners: Mutex<Vec<SyncSender<Chunk>>>,
     pumping: AtomicBool,
-    /// The last ~0.6 s, so a new listener (a speaker reconnecting) starts with a full buffer.
+    /// Keep the stream (and its backlog) running with nobody connected yet, e.g. while a
+    /// speaker is being set up, so it gets a full cushion the moment it connects.
+    holders: std::sync::atomic::AtomicUsize,
+    /// The last ~3 s, sent to a new listener straight away so it starts with a cushion
+    /// and Wi-Fi hiccups don't drain its buffer (the stream only ever arrives in real time).
     recent: Mutex<std::collections::VecDeque<Chunk>>,
 }
 
@@ -34,20 +41,42 @@ impl Hub {
     pub fn subscribe(core: &Arc<Core>) -> LiveReader {
         let rate = core.engine.lock().out_rate;
         // ~2.7 s of 20 ms chunks queued per listener before we start dropping.
-        let (tx, rx) = sync_channel(128);
+        let (tx, rx) = sync_channel(512);
         core.live.listeners.lock().push(tx);
-        if !core.live.pumping.swap(true, Ordering::AcqRel) {
-            let core = core.clone();
-            std::thread::Builder::new()
-                .name("livestream".into())
-                .spawn(move || pump(core, rate))
-                .expect("spawn livestream");
-        }
+        ensure_pump(core, rate);
         let mut buf = wav_header(rate);
         for c in core.live.recent.lock().iter() {
             buf.extend_from_slice(c);
         }
         LiveReader { buf, pos: 0, rx }
+    }
+}
+
+/// Keeps the stream running while alive (see `Hub::holders`).
+pub struct Hold(Arc<Core>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.0.live.holders.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl Hub {
+    pub fn hold(core: &Arc<Core>) -> Hold {
+        core.live.holders.fetch_add(1, Ordering::AcqRel);
+        let rate = core.engine.lock().out_rate;
+        ensure_pump(core, rate);
+        Hold(core.clone())
+    }
+}
+
+fn ensure_pump(core: &Arc<Core>, rate: u32) {
+    if !core.live.pumping.swap(true, Ordering::AcqRel) {
+        let core = core.clone();
+        std::thread::Builder::new()
+            .name("livestream".into())
+            .spawn(move || pump(core, rate))
+            .expect("spawn livestream");
     }
 }
 
@@ -59,6 +88,9 @@ fn pump(core: Arc<Core>, rate: u32) {
         let n = cons.slots() & !1;
         if n > 0 {
             let mut bytes = Vec::with_capacity(n * 2);
+            if cons.slots() >= rate as usize * 2 - 64 {
+                eprintln!("livestream: engine ring overflowed (pump stalled)");
+            }
             if let Ok(chunk) = cons.read_chunk(n) {
                 let (a, b) = chunk.as_slices();
                 for &x in a.iter().chain(b) {
@@ -70,14 +102,27 @@ fn pump(core: Arc<Core>, rate: u32) {
             {
                 let mut r = core.live.recent.lock();
                 r.push_back(chunk.clone());
-                while r.len() > 30 {
-                    r.pop_front();
+                let limit = rate as usize * 4 * BACKLOG_SECS;
+                let mut total: usize = r.iter().map(|c| c.len()).sum();
+                while total > limit {
+                    total -= r.pop_front().map_or(0, |c| c.len());
                 }
             }
-            core.live.listeners.lock().retain(|tx| !matches!(tx.try_send(chunk.clone()), Err(TrySendError::Disconnected(_))));
+            let mut full = 0;
+            core.live.listeners.lock().retain(|tx| match tx.try_send(chunk.clone()) {
+                Err(TrySendError::Disconnected(_)) => false,
+                Err(TrySendError::Full(_)) => {
+                    full += 1;
+                    true
+                }
+                Ok(()) => true,
+            });
+            if full > 0 {
+                eprintln!("livestream: dropped a chunk for {full} slow listener(s)");
+            }
         }
         let l = core.live.listeners.lock();
-        if l.is_empty() {
+        if l.is_empty() && core.live.holders.load(Ordering::Acquire) == 0 {
             core.engine.lock().broadcast = None;
             core.live.recent.lock().clear();
             core.live.pumping.store(false, Ordering::Release);
