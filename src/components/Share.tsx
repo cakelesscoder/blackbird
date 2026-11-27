@@ -120,6 +120,7 @@ export function CastButton({ size = 16, up = true }: { size?: number; up?: boole
 
 function CastPop({ up }: { up: boolean }) {
   const cast = useApp((s) => s.cast);
+  const meta = useApp((s) => s.player?.cast_meta ?? true);
   const [devices, setDevices] = useState<CastDevice[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -164,6 +165,10 @@ function CastPop({ up }: { up: boolean }) {
       <label className="row check">
         <input type="checkbox" checked={mute} onChange={(e) => { setMute(e.target.checked); localStorage.setItem("deckify-cast-mute", e.target.checked ? "on" : "off"); cmd.castMuteLocal(e.target.checked); }} />
         <span>Mute this computer while casting</span>
+      </label>
+      <label className="row check" title="Each new track is sent to the speaker so it shows the title and cover. The speaker re-buffers for a moment, so this never happens mid-mix.">
+        <input type="checkbox" checked={meta} onChange={(e) => cmd.setCastMeta(e.target.checked)} />
+        <span>Show each song on the speaker</span>
       </label>
       <p className="hint">Sends the whole live mix (transitions, EQ and effects), a couple of seconds behind what you hear here.</p>
       {cast?.state === "error" && cast.error && <p className="hint err">Last attempt: {cast.error}</p>}

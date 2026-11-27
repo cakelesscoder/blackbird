@@ -150,6 +150,10 @@ export function Settings() {
             <input type="checkbox" checked={player.restore_tempo} onChange={(e) => cmd.setRestoreTempo(e.target.checked)} />
             <span>Return to original tempo after mixing <span className="dim small">(Auto DJ and the Mix button ease the new track back to its own BPM)</span></span>
           </label>
+          <label className="set-row check">
+            <input type="checkbox" checked={player.radio} onChange={(e) => cmd.setRadio(e.target.checked)} />
+            <span>Radio when the queue runs out <span className="dim small">(Auto DJ keeps going with songs like the one playing: play one song, turn Auto on, done)</span></span>
+          </label>
         </section>
       )}
 

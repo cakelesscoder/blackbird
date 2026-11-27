@@ -193,6 +193,10 @@ function CrossfadePop({ onClose }: { onClose: () => void }) {
         <input type="checkbox" checked={p.restore_tempo} onChange={(e) => cmd.setRestoreTempo(e.target.checked)} />
         <span>Return to original tempo after mixing</span>
       </label>
+      <label className="row check" title="When the queue runs out, Auto DJ adds songs like the one playing">
+        <input type="checkbox" checked={p.radio} onChange={(e) => cmd.setRadio(e.target.checked)} />
+        <span>Radio when the queue ends</span>
+      </label>
       <p className="hint">
         {secs === 0
           ? "Tracks play back to back with no gap, exactly as the album intends."
@@ -318,7 +322,7 @@ function MiniMixer({ auto }: { auto: boolean }) {
           </button>
         )}
         <button className={`btn small ${auto ? "on-soft" : ""}`} onClick={() => cmd.setAuto(!auto)}
-          title="Auto DJ: the queue mixes itself (crossfade length and beat-matching in Transitions)">
+          title="Auto DJ: the queue mixes itself, and carries on with similar songs when it runs out (radio)">
           Auto {auto ? "on" : "off"}
         </button>
       </div>

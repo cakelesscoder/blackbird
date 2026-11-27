@@ -64,6 +64,16 @@ pub fn track_info_path() -> PathBuf {
     data_dir().join("trackinfo.json")
 }
 
+/// What was playing, deck positions and mixer settings (saved every few seconds).
+pub fn resume_path() -> PathBuf {
+    config_dir().join("resume.json")
+}
+
+/// The play queue (saved when it changes).
+pub fn queue_path() -> PathBuf {
+    config_dir().join("queue.json")
+}
+
 pub fn settings_path() -> PathBuf {
     config_dir().join("settings.json")
 }
@@ -88,6 +98,10 @@ pub struct Settings {
     pub normalize: String,
     /// Ease a mixed-in track back to its own BPM after the transition.
     pub restore_tempo: bool,
+    /// Auto DJ keeps going past the end of the queue with similar songs.
+    pub radio: bool,
+    /// Re-send the current song's details to a Cast speaker when the track changes.
+    pub cast_meta: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -108,6 +122,6 @@ impl Default for EqSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true }
+        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true, radio: true, cast_meta: true }
     }
 }

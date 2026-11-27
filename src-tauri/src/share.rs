@@ -323,7 +323,8 @@ fn state(core: &Arc<Core>, rev: Option<u64>) -> Value {
         }
         h.finish() >> 11 // keep it exact in JS numbers
     };
-    let active = view.active;
+    // The deck you're hearing (in DJ mode that isn't always the master deck).
+    let active = core.now_playing().0;
     let decks: Vec<Value> = (0..2)
         .map(|i| {
             let d = &snap.decks[i];

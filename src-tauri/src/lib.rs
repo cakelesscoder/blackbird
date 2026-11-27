@@ -6,6 +6,7 @@ mod library;
 mod cast;
 mod livestream;
 mod lyrics;
+mod radio;
 mod share;
 mod media;
 mod midi;
@@ -89,6 +90,7 @@ pub fn run() {
             }
             core.engine.lock().load_builtin_pads();
             midi::spawn(core.clone(), core.midi.clone());
+            core.restore_session();
             core.spawn_conductor();
             // OS media keys / now-playing widgets.
             #[cfg(windows)]
@@ -196,6 +198,8 @@ pub fn run() {
             commands::cast_status,
             commands::cast_volume,
             commands::cast_mute_local,
+            commands::set_radio,
+            commands::set_cast_meta,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

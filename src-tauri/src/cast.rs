@@ -114,7 +114,6 @@ pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()>
     stop(core);
     let base = crate::share::ensure_server(core)?;
     let url = format!("{}/live.wav?k={}", base.origin, base.token);
-    let icon = format!("{}/icon.png", base.origin);
     let (tx, rx) = channel();
     *core.cast.ctl.lock() = Some(tx);
     set_status(core, |s| {
@@ -124,7 +123,7 @@ pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()>
     std::thread::Builder::new()
         .name("cast".into())
         .spawn(move || {
-            let r = session(&core, &dev, &url, &icon, mute_local, rx);
+            let r = session(&core, &dev, &url, &base, mute_local, rx);
             core.engine.lock().local_mute = false;
             set_status(&core, |s| match r {
                 Ok(()) => {
@@ -161,7 +160,44 @@ pub fn set_mute_local(core: &Core, on: bool) {
 
 // ---------------- the session ----------------
 
-fn session(core: &Core, dev: &Device, url: &str, icon: &str, mute_local: bool, ctl: Receiver<Ctl>) -> anyhow::Result<()> {
+/// The LOAD request's media: the live stream, described as the song that's playing.
+fn media(core: &Core, url: &str, base: &crate::share::Running) -> (Value, Option<String>) {
+    let (_, song) = core.now_playing();
+    let host = hostname();
+    let icon = format!("{}/icon.png", base.origin);
+    let meta = match &song {
+        Some(s) => {
+            let extra = |k: &str| s.extra.get(k).and_then(Value::as_str).map(str::to_string);
+            let cover = extra("coverArt").map(|c| format!("{}/cover/{}?s=600&k={}", base.origin, c, base.token));
+            let mut m = json!({
+                "metadataType": 3,
+                "title": s.title,
+                "artist": s.artist.clone().unwrap_or_default(),
+                "images": [{ "url": cover.unwrap_or(icon) }],
+            });
+            if let Some(a) = &s.album {
+                m["albumName"] = json!(a);
+            }
+            if let Some(a) = extra("albumArtist").or_else(|| extra("displayAlbumArtist")) {
+                m["albumArtist"] = json!(a);
+            }
+            if let Some(y) = s.extra.get("year").and_then(Value::as_u64) {
+                m["releaseDate"] = json!(y.to_string());
+            }
+            if let Some(n) = s.extra.get("track").and_then(Value::as_u64) {
+                m["trackNumber"] = json!(n);
+            }
+            m
+        }
+        None => json!({ "metadataType": 3, "title": "Deckify", "artist": format!("Live from {host}"), "images": [{ "url": icon }] }),
+    };
+    (
+        json!({ "contentId": url, "contentType": "audio/wav", "streamType": "LIVE", "metadata": meta }),
+        song.map(|s| s.id),
+    )
+}
+
+fn session(core: &Core, dev: &Device, url: &str, base: &crate::share::Running, mute_local: bool, ctl: Receiver<Ctl>) -> anyhow::Result<()> {
     let mut ch = Channel::connect(dev)?;
     ch.send(NS_CONN, "receiver-0", json!({"type": "CONNECT"}))?;
     ch.send(NS_RECEIVER, "receiver-0", json!({"type": "LAUNCH", "appId": DEFAULT_MEDIA_RECEIVER, "requestId": ch.next_id()}))?;
@@ -190,32 +226,27 @@ fn session(core: &Core, dev: &Device, url: &str, icon: &str, mute_local: bool, c
     };
 
     ch.send(NS_CONN, &transport, json!({"type": "CONNECT"}))?;
-    let host = hostname();
-    ch.send(
-        NS_MEDIA,
-        &transport,
-        json!({
-            "type": "LOAD",
-            "requestId": ch.next_id(),
-            "sessionId": session_id,
-            "autoplay": true,
-            "media": {
-                "contentId": url,
-                "contentType": "audio/wav",
-                "streamType": "LIVE",
-                "metadata": {
-                    "metadataType": 3,
-                    "title": "Deckify",
-                    "artist": format!("Live from {host}"),
-                    "images": [{ "url": icon }],
-                },
-            },
-        }),
-    )?;
+    let load = |ch: &mut Channel| -> anyhow::Result<Option<String>> {
+        let (m, id) = media(core, url, base);
+        let rid = ch.next_id();
+        ch.send(NS_MEDIA, &transport, json!({ "type": "LOAD", "requestId": rid, "sessionId": session_id, "autoplay": true, "media": m }))?;
+        Ok(id)
+    };
+    let mut loaded_id = load(&mut ch)?;
+    let mut loaded_at = Instant::now();
 
     let mut playing = false;
     let mut last_ping = Instant::now();
     loop {
+        // New song: re-send the details so the speaker (and phones' Cast controls) show it.
+        // The speaker re-buffers the stream for a moment, so never during a mix.
+        if playing && loaded_at.elapsed() > Duration::from_secs(6) && core.player.lock().settings.cast_meta {
+            let now = core.now_playing().1.map(|s| s.id);
+            if now.is_some() && now != loaded_id && core.engine.lock().transition.is_none() {
+                loaded_id = load(&mut ch)?;
+                loaded_at = Instant::now();
+            }
+        }
         match ctl.try_recv() {
             Ok(Ctl::Stop) | Err(TryRecvError::Disconnected) => {
                 let _ = ch.send(NS_RECEIVER, "receiver-0", json!({"type": "STOP", "sessionId": session_id, "requestId": ch.next_id()}));
@@ -260,7 +291,8 @@ fn session(core: &Core, dev: &Device, url: &str, icon: &str, mute_local: bool, c
                     if reason == "ERROR" {
                         bail!("the speaker couldn't play the stream");
                     }
-                    if reason == "CANCELLED" || reason == "INTERRUPTED" {
+                    // A reload for new song details interrupts the previous load: that's us, not a stop.
+                    if (reason == "CANCELLED" || reason == "INTERRUPTED") && loaded_at.elapsed() > Duration::from_secs(8) {
                         return Ok(());
                     }
                 }

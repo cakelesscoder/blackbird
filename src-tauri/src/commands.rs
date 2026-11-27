@@ -657,3 +657,13 @@ pub fn cast_volume(core: S<'_>, volume: f32) {
 pub fn cast_mute_local(core: S<'_>, on: bool) {
     crate::cast::set_mute_local(core.inner(), on)
 }
+
+#[tauri::command]
+pub fn set_radio(core: S<'_>, on: bool) {
+    core.set_radio(on)
+}
+
+#[tauri::command]
+pub fn set_cast_meta(core: S<'_>, on: bool) {
+    core.set_cast_meta(on)
+}

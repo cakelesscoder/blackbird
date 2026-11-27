@@ -21,6 +21,8 @@ type Chunk = Arc<Vec<u8>>;
 pub struct Hub {
     listeners: Mutex<Vec<SyncSender<Chunk>>>,
     pumping: AtomicBool,
+    /// The last ~0.6 s, so a new listener (a speaker reconnecting) starts with a full buffer.
+    recent: Mutex<std::collections::VecDeque<Chunk>>,
 }
 
 impl Hub {
@@ -41,7 +43,11 @@ impl Hub {
                 .spawn(move || pump(core, rate))
                 .expect("spawn livestream");
         }
-        LiveReader { buf: wav_header(rate), pos: 0, rx }
+        let mut buf = wav_header(rate);
+        for c in core.live.recent.lock().iter() {
+            buf.extend_from_slice(c);
+        }
+        LiveReader { buf, pos: 0, rx }
     }
 }
 
@@ -61,11 +67,19 @@ fn pump(core: Arc<Core>, rate: u32) {
                 chunk.commit_all();
             }
             let chunk = Arc::new(bytes);
+            {
+                let mut r = core.live.recent.lock();
+                r.push_back(chunk.clone());
+                while r.len() > 30 {
+                    r.pop_front();
+                }
+            }
             core.live.listeners.lock().retain(|tx| !matches!(tx.try_send(chunk.clone()), Err(TrySendError::Disconnected(_))));
         }
         let l = core.live.listeners.lock();
         if l.is_empty() {
             core.engine.lock().broadcast = None;
+            core.live.recent.lock().clear();
             core.live.pumping.store(false, Ordering::Release);
             return;
         }

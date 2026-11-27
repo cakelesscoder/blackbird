@@ -107,6 +107,11 @@ pub struct Player {
     paused_decks: [bool; 2],
     hotcues: std::collections::HashMap<String, Vec<Option<f64>>>,
     pub settings: Settings,
+    /// Radio: a lookup is running / the song it was last run for.
+    radio_busy: bool,
+    radio_seed: Option<String>,
+    /// Restored decks: position and mixer settings to apply once enough has loaded.
+    restore: [Option<DeckResume>; 2],
 }
 
 #[derive(Serialize, Clone)]
@@ -125,6 +130,8 @@ pub struct PlayerView {
     pub other_media: String,
     pub normalize: String,
     pub restore_tempo: bool,
+    pub radio: bool,
+    pub cast_meta: bool,
     pub pause_others: bool,
     pub inhibit_idle: bool,
     pub eq: crate::config::EqSettings,
@@ -189,6 +196,9 @@ impl Player {
             paused_decks: [false; 2],
             hotcues: config::load(&config::hotcues_path()).unwrap_or_default(),
             settings,
+            radio_busy: false,
+            radio_seed: None,
+            restore: [None, None],
         }
     }
 
@@ -208,6 +218,8 @@ impl Player {
             other_media: self.settings.other_media.clone(),
             normalize: self.settings.normalize.clone(),
             restore_tempo: self.settings.restore_tempo,
+            radio: self.settings.radio,
+            cast_meta: self.settings.cast_meta,
             pause_others: self.settings.pause_others,
             inhibit_idle: self.settings.inhibit_idle,
             eq: self.settings.eq.clone(),
@@ -292,6 +304,30 @@ pub struct Core {
     pub share: crate::share::Share,
     pub cast: crate::cast::Cast,
     pub live: crate::livestream::Hub,
+}
+
+/// Saved between runs: what was loaded where, and how the decks were set.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Resume {
+    index: Option<usize>,
+    active: usize,
+    auto: bool,
+    shuffle: bool,
+    crossfader: f32,
+    decks: [Option<DeckResume>; 2],
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeckResume {
+    song: Song,
+    pos: f64,
+    volume: f32,
+    gain: f32,
+    eq: [f32; 3],
+    filter: f32,
+    tempo: f64,
+    keylock: bool,
 }
 
 /// Bump when the detectors change so cached results are recomputed.
@@ -632,6 +668,131 @@ impl Core {
     }
 
     /// Re-apply normalisation to whatever is loaded (after a settings change).
+    pub fn set_radio(&self, on: bool) {
+        self.player.lock().settings.radio = on;
+        self.save_settings();
+        self.emit_player();
+    }
+
+    pub fn set_cast_meta(&self, on: bool) {
+        self.player.lock().settings.cast_meta = on;
+        self.save_settings();
+        self.emit_player();
+    }
+
+    /// Append radio picks for `seed` to the queue.
+    async fn radio_fill(self: Arc<Self>, seed: Song) {
+        let (queued, bpms) = {
+            let p = self.player.lock();
+            let queued: HashSet<String> = p.queue.iter().map(|s| s.id.clone()).collect();
+            drop(p);
+            let info = self.track_info.lock();
+            let over = self.bpm_overrides.lock();
+            let mut bpms: std::collections::HashMap<String, f64> = info.iter().filter_map(|(k, v)| v.bpm.map(|b| (k.clone(), b))).collect();
+            bpms.extend(over.iter().map(|(k, v)| (k.clone(), *v)));
+            (queued, bpms)
+        };
+        let picks = crate::radio::pick(&self, &seed, &queued, &bpms).await;
+        let n = picks.len();
+        {
+            let mut p = self.player.lock();
+            p.radio_busy = false;
+            if p.auto {
+                p.queue.extend(picks);
+            }
+        }
+        if n > 0 {
+            self.toast(format!("Radio: added {n} songs to follow \"{}\"", seed.title));
+        } else {
+            self.toast("Radio couldn't find any more songs");
+        }
+        self.emit_player();
+    }
+
+    /// Save the queue (if it changed) and the deck state (if it changed).
+    fn save_resume(&self, last: &mut (u64, String)) {
+        let (queue_hash, queue, resume) = {
+            let p = self.player.lock();
+            let e = self.engine.lock();
+            let qh = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                for s in &p.queue {
+                    s.id.hash(&mut h);
+                }
+                h.finish()
+            };
+            let queue = (qh != last.0).then(|| p.queue.clone());
+            let decks = std::array::from_fn(|i| {
+                let d = &e.decks[i];
+                // A restore that hasn't been applied yet keeps its saved state.
+                if let Some(r) = &p.restore[i] {
+                    return Some(r.clone());
+                }
+                let song = p.deck_song[i].clone()?;
+                d.track.as_ref()?;
+                Some(DeckResume {
+                    song,
+                    pos: (d.pos_secs() * 10.0).round() / 10.0,
+                    volume: d.volume,
+                    gain: d.gain,
+                    eq: d.eq,
+                    filter: d.filter,
+                    tempo: d.tempo,
+                    keylock: d.keylock,
+                })
+            });
+            let r = Resume { index: p.index, active: p.active, auto: p.auto, shuffle: p.shuffle, crossfader: e.crossfader, decks };
+            (qh, queue, r)
+        };
+        if let Some(q) = queue {
+            if config::save(&config::queue_path(), &q).is_ok() {
+                last.0 = queue_hash;
+            }
+        }
+        let json = serde_json::to_string(&resume).unwrap_or_default();
+        if json != last.1 {
+            let _ = std::fs::create_dir_all(config::config_dir());
+            if std::fs::write(config::resume_path(), &json).is_ok() {
+                last.1 = json;
+            }
+        }
+    }
+
+    /// Put back what was playing last time: queue, decks (paused, at their positions) and mixer.
+    pub fn restore_session(self: &Arc<Self>) {
+        let queue: Vec<Song> = config::load(&config::queue_path()).unwrap_or_default();
+        let r: Resume = config::load(&config::resume_path()).unwrap_or_default();
+        let mut p = self.player.lock();
+        p.queue = queue;
+        p.index = r.index.filter(|&i| i < p.queue.len());
+        p.active = r.active.min(1);
+        p.auto = r.auto;
+        p.shuffle = r.shuffle;
+        self.engine.lock().set_crossfader(r.crossfader);
+        for (i, d) in r.decks.into_iter().enumerate() {
+            if let Some(d) = d {
+                self.start_load(&mut p, i, d.song.clone(), LoadKind::Manual, None);
+                p.restore[i] = Some(d);
+            }
+        }
+        drop(p);
+        self.emit_player();
+    }
+
+    /// The deck you're hearing and its song: the only deck playing, else the master deck.
+    pub fn now_playing(&self) -> (usize, Option<Song>) {
+        let p = self.player.lock();
+        let e = self.engine.lock();
+        let on = |d: usize| e.decks[d].playing && e.decks[d].track.is_some();
+        let deck = match (on(0), on(1)) {
+            (true, false) => 0,
+            (false, true) => 1,
+            _ => p.active,
+        };
+        (deck, p.deck_song[deck].clone().or_else(|| p.index.and_then(|i| p.queue.get(i).cloned()).filter(|_| deck == p.active)))
+    }
+
     pub fn set_restore_tempo(&self, on: bool) {
         self.player.lock().settings.restore_tempo = on;
         self.engine.lock().restore_tempo = on;
@@ -1300,7 +1461,13 @@ impl Core {
                 let mut last_emit = Instant::now() - Duration::from_secs(1);
                 let mut viz_buf = Box::new([0f32; crate::audio::engine::VIZ_N]);
                 let mut spectrum: Option<(u32, crate::audio::spectrum::Spectrum)> = None;
+                let mut saved = (0u64, String::new());
+                let mut last_save = Instant::now();
                 loop {
+                    if last_save.elapsed() >= Duration::from_secs(3) {
+                        last_save = Instant::now();
+                        me.save_resume(&mut saved);
+                    }
                     std::thread::sleep(Duration::from_millis(33));
                     let now = Instant::now();
                     let dt = (now - last).as_secs_f64();
@@ -1336,6 +1503,7 @@ impl Core {
         let mut changed = false;
         let mut load: Option<(usize, Song, LoadKind, usize)> = None;
         let mut scrobbles: Vec<(String, bool)> = Vec::new();
+        let mut radio: Option<Song> = None;
         let busy;
         {
             let mut e = self.engine.lock();
@@ -1366,6 +1534,42 @@ impl Core {
                         p.preload = None;
                         // (The engine eases the tempo back itself when restore_tempo is on.)
                         changed = true;
+                    }
+                }
+            }
+
+            // Restored decks: once loaded far enough, seek back to where we were and reapply the mixer.
+            for i in 0..2 {
+                let Some(r) = p.restore[i].as_ref() else { continue };
+                let d = &e.decks[i];
+                if d.load_id != p.deck_load[i] {
+                    continue;
+                }
+                let Some(t) = d.track.as_ref() else { continue };
+                let rate = t.sample_rate as f64;
+                if t.is_done() || t.decoded_frames() as f64 >= (r.pos + 2.0) * rate {
+                    let r = p.restore[i].take().unwrap();
+                    e.seek(i, r.pos);
+                    let d = &mut e.decks[i];
+                    d.volume = r.volume;
+                    d.gain = r.gain;
+                    d.eq = r.eq;
+                    d.tempo = r.tempo;
+                    e.set_param(i, "filter", r.filter as f64);
+                    if r.keylock {
+                        let rate = e.out_rate;
+                        e.set_keylock(i, Some(Box::new(signalsmith_stretch::Stretch::preset_default(2, rate))));
+                    }
+                }
+            }
+
+            // Radio: the queue is about to run out, so find more like what's playing.
+            if p.auto && p.settings.radio && p.repeat == Repeat::Off && !p.radio_busy && p.next_index(true).is_none() {
+                if let Some(seed) = p.index.and_then(|i| p.queue.get(i).cloned()) {
+                    if p.radio_seed.as_deref() != Some(seed.id.as_str()) {
+                        p.radio_busy = true;
+                        p.radio_seed = Some(seed.id.clone());
+                        radio = Some(seed);
                     }
                 }
             }
@@ -1402,7 +1606,14 @@ impl Core {
                                         // (Re)plan while nothing has been committed yet; the incoming
                                         // BPM may still be refining while it loads.
                                         // Re-planned each tick until the ramp has begun (tempos may still be settling).
-                                        let replan = p.ramped != Some(lid) || p.plan.as_ref().map_or(true, |(id, _)| *id != lid);
+                                        // Re-planned each tick (tempos may still be settling) until the ramp has
+                                        // begun or the handover is close; then the plan is fixed.
+                                        let close = p.plan.as_ref().filter(|(id, _)| *id == lid).and_then(|(_, m)| {
+                                            let d = &e.decks[a];
+                                            let bar = d.live_bpm().map_or(m.bar_secs, |b| 240.0 / b);
+                                            m.out_at.map(|o| (o - d.pos_secs()) / d.rate() <= m.lead_secs + 2.0 * bar + 1.0)
+                                        }) == Some(true);
+                                        let replan = !close && (p.ramped != Some(lid) || p.plan.as_ref().map_or(true, |(id, _)| *id != lid));
                                         if replan {
                                             let np = plan_mix(&e, a, b, xf, p.settings.sync_mix);
                                             let key = |m: &MixPlan| (m.out_at.map(|o| (o * 4.0).round() as i64), (m.start_secs * 4.0).round() as i64, (m.secs * 4.0).round() as i64);
@@ -1528,6 +1739,10 @@ impl Core {
         self.media_update();
         if changed {
             self.emit_player();
+        }
+        if let Some(seed) = radio {
+            let me = self.clone();
+            tauri::async_runtime::spawn(async move { me.radio_fill(seed).await });
         }
         if !scrobbles.is_empty() {
             if let Some(api) = self.api.read().clone() {
