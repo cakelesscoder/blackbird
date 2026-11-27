@@ -112,6 +112,8 @@ pub struct Player {
     radio_seed: Option<String>,
     /// Next was pressed with Auto on: mix into the next track as soon as it's ready.
     skip_at: Option<Instant>,
+    /// The user's edits to the upcoming Auto DJ transition (simple mixer).
+    mix_override: Option<MixOverride>,
     /// Restored decks: position and mixer settings to apply once enough has loaded.
     restore: [Option<DeckResume>; 2],
 }
@@ -145,6 +147,19 @@ pub struct PlayerView {
     pub automix: Option<AutoMixView>,
 }
 
+/// Manual settings for the next Auto DJ transition into `to_song`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct MixOverride {
+    pub to_song: String,
+    /// Outgoing track position where the mix starts (snapped to a bar).
+    pub out_at: Option<f64>,
+    /// Where the incoming track starts (snapped to a downbeat).
+    pub in_at: Option<f64>,
+    pub bars: Option<f64>,
+    /// "fade" | "bass" | "filter"
+    pub style: Option<String>,
+}
+
 #[derive(Serialize, Clone)]
 pub struct AutoMixView {
     pub to: usize,
@@ -156,6 +171,10 @@ pub struct AutoMixView {
     pub style: String,
     pub sync: bool,
     pub reason: String,
+    /// The user has adjusted this transition.
+    pub custom: bool,
+    /// Bar length (seconds) at the mix tempo.
+    pub bar_secs: f64,
 }
 
 #[derive(Serialize, Clone)]
@@ -202,6 +221,7 @@ impl Player {
             radio_busy: false,
             radio_seed: None,
             skip_at: None,
+            mix_override: None,
             restore: [None, None],
         }
     }
@@ -243,6 +263,8 @@ impl Player {
                 style: format!("{:?}", m.style),
                 sync: m.sync,
                 reason: m.reason.clone(),
+                custom: self.mix_override.is_some(),
+                bar_secs: m.bar_secs,
             }),
         }
     }
@@ -1114,6 +1136,17 @@ impl Core {
         }
     }
 
+    /// Set (or clear) the user's edits to the next Auto DJ transition.
+    pub fn set_mix_override(&self, o: Option<MixOverride>) {
+        {
+            let mut p = self.player.lock();
+            p.mix_override = o;
+            p.plan = None; // re-plan with it on the next tick
+            p.ramped = None;
+        }
+        self.emit_player();
+    }
+
     /// The deck you're hearing and its song: the only deck playing, else the master deck.
     pub fn now_playing(&self) -> (usize, Option<Song>) {
         let p = self.player.lock();
@@ -1954,7 +1987,10 @@ impl Core {
                                         }) == Some(true);
                                         let replan = skipping || !close && (p.ramped != Some(lid) || p.plan.as_ref().map_or(true, |(id, _)| *id != lid));
                                         if replan {
-                                            let np = plan_mix(&e, a, b, xf, p.settings.sync_mix);
+                                            let mut np = plan_mix(&e, a, b, xf, p.settings.sync_mix);
+                                            if let Some(o) = p.mix_override.as_ref().filter(|o| o.to_song == next_song.id) {
+                                                apply_override(&mut np, &e, a, b, o);
+                                            }
                                             let key = |m: &MixPlan| (m.out_at.map(|o| (o * 4.0).round() as i64), (m.start_secs * 4.0).round() as i64, (m.secs * 4.0).round() as i64);
                                             if p.plan.as_ref().map_or(true, |(id, old)| *id != lid || key(old) != key(&np)) {
                                                 changed = true;
@@ -2003,6 +2039,7 @@ impl Core {
                                             p.advancing = Some(Pending { deck: b, load_id: lid, index: ni, song_id: next_song.id.clone() });
                                             p.plan = None;
                                             p.skip_at = None;
+                                            p.mix_override = None;
                                         }
                                     } else {
                                         e.reset_mixer_channel(b);
@@ -2349,6 +2386,45 @@ fn place_out(plan: &mut MixPlan, da: &crate::audio::engine::Deck, ca: Option<&cr
         plan.quantum = 4;
         plan.wait_secs = plan.bar_secs + 0.3;
     }
+}
+
+/// Apply the user's edits to an Auto DJ plan, snapping to the beat grids.
+fn apply_override(plan: &mut MixPlan, e: &Engine, a: usize, b: usize, o: &MixOverride) {
+    let grid = |d: usize| e.decks[d].analysis.as_ref().and_then(|an| Some((an.bpm?, an.beat_offset)));
+    if let Some(style) = o.style.as_deref() {
+        plan.style = match style {
+            "bass" => MixStyle::BassSwap,
+            "filter" => MixStyle::Filter,
+            _ => MixStyle::Fade,
+        };
+    }
+    if let Some(bars) = o.bars {
+        plan.secs = (bars.clamp(1.0, 64.0) * plan.bar_secs).max(1.0);
+    }
+    if let Some(t) = o.out_at {
+        let t = match grid(a) {
+            Some((bpm, off)) => {
+                let bar = 240.0 / bpm;
+                off + ((t - off) / bar).round() * bar
+            }
+            None => t,
+        };
+        plan.out_at = Some(t.max(0.0));
+        plan.quantum = 4;
+        plan.wait_secs = plan.bar_secs + 0.3;
+        plan.lead_tempo = plan.lead_tempo.filter(|_| plan.sync);
+    }
+    if let Some(t) = o.in_at {
+        plan.start_secs = match grid(b) {
+            Some((bpm, off)) => {
+                let beat = 60.0 / bpm;
+                off + (((t - off) / beat / 4.0).round() * 4.0) * beat
+            }
+            None => t,
+        }
+        .max(0.0);
+    }
+    plan.reason = "your settings".into();
 }
 
 /// Put the incoming deck in position for `plan`.

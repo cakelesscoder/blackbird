@@ -9,21 +9,37 @@ import { TrackTable } from "../components/TrackTable";
 import { QueueList } from "../components/QueueList";
 import { IPause, IPlay, ISearch } from "../components/Icons";
 import { confirmBox } from "../lib/playlists";
+import { SimpleMix } from "./SimpleMix";
 import { camelot, compatibility, compatibleKeys, keyName, shiftedKey, keyColor } from "../lib/music";
 
 const DECK_NAMES = ["A", "B"];
 const cssVar = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const deckColor = (d: number) => cssVar(d === 0 ? "--accent" : "--accent2");
 
+export function setDjLayout(l: "full" | "simple") {
+  localStorage.setItem("deckify-dj-layout", l);
+  useApp.setState({ djLayout: l });
+}
+
 export function DjView() {
   const auto = useApp((s) => s.player?.auto ?? false);
+  const layout = useApp((s) => s.djLayout);
   const [coach, setCoach] = useState(() => localStorage.getItem("deckify-coach") !== "off");
   const toggleCoach = () => {
     localStorage.setItem("deckify-coach", coach ? "off" : "on");
     setCoach(!coach);
   };
+  if (layout === "simple")
+    return (
+      <div className="dj simple">
+        <LayoutSwitch />
+        <SimpleMix />
+        <Browser />
+      </div>
+    );
   return (
     <div className="dj">
+      <LayoutSwitch />
       <div className="dj-waves">
         <ScrollingWave deck={0} />
         <ScrollingWave deck={1} />
@@ -35,6 +51,16 @@ export function DjView() {
         <DeckPanel deck={1} />
       </div>
       <Browser />
+    </div>
+  );
+}
+
+function LayoutSwitch() {
+  const layout = useApp((s) => s.djLayout);
+  return (
+    <div className="seg mini dj-layout" title="Full decks, or a simple mixer for transitions and mashups (also in Settings)">
+      <button className={layout === "full" ? "on" : ""} onClick={() => setDjLayout("full")}>Full decks</button>
+      <button className={layout === "simple" ? "on" : ""} onClick={() => setDjLayout("simple")}>Simple mixer</button>
     </div>
   );
 }
@@ -397,7 +423,7 @@ function DeckPanel({ deck }: { deck: number }) {
 const STEMS = ["Vocals", "Drums", "Bass", "Melody"];
 
 /** Separate a track into stems (locally) and mute / solo them. */
-function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
+export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
   const loaded = useEngine((s) => s.snap?.decks[deck].loaded ?? false);
   const has = useEngine((s) => s.snap?.decks[deck].stems ?? false);
   const gains = useEngine((s) => s.snap?.decks[deck].stem_gain ?? [1, 1, 1, 1]);
@@ -467,7 +493,7 @@ function KeyReadout({ deck }: { deck: number }) {
   let compat: string | null = null;
   if (other?.key && other.loaded) compat = compatibility(key, shiftedKey(other.key, other.keylock ? 1 : other.rate).key);
   return (
-    <div className={`deck-key ${compat ?? ""}`} style={{ color: keyColor(key), background: keyColor(key, 0.14), cursor: "pointer" }} onClick={() => useApp.setState({ keyWheel: true })}
+    <div className={`deck-key ${compat ?? ""}`} style={{ color: "#0b0b10", background: keyColor(key), cursor: "pointer" }} onClick={() => useApp.setState({ keyWheel: true })}
       title={`Key ${keyName(d.key)} (${camelot(d.key)})${semis ? `, heard as ${keyName(key)} at this tempo (${semis > 0 ? "+" : ""}${semis} semitone)` : ""}.
 Mixes well with ${compatibleKeys(key).join(", ")}.${compat ? ` Versus the other deck: ${compat}.` : ""}`}>
       <b>{camelot(key)}</b>

@@ -1244,13 +1244,18 @@ impl Engine {
                 if *started {
                     *elapsed += 1.0;
                     let t = (*elapsed / *frames).min(1.0) as f32;
-                    self.crossfader = *start_x + (side(to) - *start_x) * t;
+                    // Eased (smoothstep): the outgoing track glides out with a gentle tail rather
+                    // than still falling steeply when it stops, and the new one eases in.
+                    let ease = t * t * (3.0 - 2.0 * t);
+                    self.crossfader = *start_x + (side(to) - *start_x) * ease;
                     match style {
                         MixStyle::Fade => {}
                         MixStyle::BassSwap => {
                             // Swap the low end exactly halfway (the EQ smoothing makes it a ~10 ms move).
-                            // The outgoing low end stays wherever the DJ had it until the swap.
-                            let (lo_in, lo_out) = if t < 0.5 { (0.0, *from_low) } else { (1.0, 0.0) };
+                            // The basslines trade places across the middle tenth of the mix (about a
+                            // bar of an 8-bar mix); the outgoing low end stays where the DJ had it until then.
+                            let k = ((t - 0.45) / 0.1).clamp(0.0, 1.0);
+                            let (lo_in, lo_out) = (k, *from_low * (1.0 - k));
                             self.decks[to].eq[0] = lo_in;
                             self.decks[from].eq[0] = lo_out;
                         }

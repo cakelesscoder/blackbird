@@ -1,6 +1,7 @@
 import { cmd } from "../lib/api";
 import { PANEL_TITLES, PanelId, useLayout } from "../lib/layout";
 import { useApp } from "../lib/store";
+import { setDjLayout } from "./Dj";
 import { palette, PRESETS, useTheme } from "../lib/theme";
 import { LocalFolders } from "./Local";
 import { MidiSettings } from "./Midi";
@@ -9,6 +10,7 @@ export function Settings() {
   const t = useTheme();
   const layout = useLayout();
   const player = useApp((s) => s.player);
+  const djLayout = useApp((s) => s.djLayout);
   const session = useApp((s) => s.session);
   const ambientViz = useApp((s) => s.ambientViz);
   const p = palette(t);
@@ -150,6 +152,13 @@ export function Settings() {
             <input type="checkbox" checked={player.restore_tempo} onChange={(e) => cmd.setRestoreTempo(e.target.checked)} />
             <span>Return to original tempo after mixing <span className="dim small">(Auto DJ and the Mix button ease the new track back to its own BPM)</span></span>
           </label>
+          <div className="set-row">
+            <span>DJ view <span className="dim small">(full decks, or a simple mixer for transitions and mashups)</span></span>
+            <div className="seg">
+              <button className={djLayout === "full" ? "on" : ""} onClick={() => setDjLayout("full")}>Full decks</button>
+              <button className={djLayout === "simple" ? "on" : ""} onClick={() => setDjLayout("simple")}>Simple mixer</button>
+            </div>
+          </div>
           <label className="set-row check">
             <input type="checkbox" checked={player.radio} onChange={(e) => cmd.setRadio(e.target.checked)} />
             <span>Radio when the queue runs out <span className="dim small">(Auto DJ keeps going with songs like the one playing: play one song, turn Auto on, done)</span></span>

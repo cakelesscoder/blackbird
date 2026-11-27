@@ -764,3 +764,9 @@ pub fn analyse_songs(core: S<'_>, songs: Vec<Song>) {
 pub fn analyse_cancel(core: S<'_>) {
     core.analyse_cancel()
 }
+
+/// Adjust (or with null, reset) the next Auto DJ transition.
+#[tauri::command]
+pub fn automix_override(core: S<'_>, o: Option<crate::player::MixOverride>) {
+    core.set_mix_override(o)
+}

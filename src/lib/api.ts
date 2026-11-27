@@ -110,6 +110,8 @@ export interface AutoMix {
   style: string;
   sync: boolean;
   reason: string;
+  custom: boolean;
+  bar_secs: number;
 }
 
 export interface LyricLine { t: number | null; text: string }
@@ -259,6 +261,7 @@ export const cmd = {
   stemsClearCache: () => invoke("stems_clear_cache"),
   analyseSongs: (songs: Song[]) => invoke("analyse_songs", { songs }),
   analyseCancel: () => invoke("analyse_cancel"),
+  automixOverride: (o: { to_song: string; out_at: number | null; in_at: number; bars: number; style: string } | null) => invoke("automix_override", { o }),
   trackInfo: (ids: string[]) => invoke<Record<string, { bpm: number | null; key: [number, boolean] | null }>>("track_info", { ids }),
   setMediaBehaviour: (otherMedia: string, pauseOthers: boolean, inhibitIdle: boolean) =>
     invoke("set_media_behaviour", { otherMedia, pauseOthers, inhibitIdle }),

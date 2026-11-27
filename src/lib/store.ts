@@ -47,6 +47,8 @@ interface AppState {
   playlists: Playlist[];
   stemJobs: StemJob[];
   keyWheel: boolean;
+  /** DJ view: the full decks or the simple mixer. */
+  djLayout: "full" | "simple";
   /** Background BPM / key analysis of lists. */
   analysing: { running: boolean; done: number; total: number; current: string | null; failed: number } | null;
   /** Stem model download progress [got, total], while downloading. */
@@ -109,6 +111,7 @@ export const useApp = create<AppState>((set, get) => ({
   playlists: [],
   stemJobs: [],
   keyWheel: false,
+  djLayout: (localStorage.getItem("deckify-dj-layout") as "full" | "simple" | null) ?? "full",
   analysing: null,
   stemModel: null,
   playlistVersion: 0,

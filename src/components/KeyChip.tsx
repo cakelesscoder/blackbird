@@ -7,7 +7,7 @@ export function KeyChip({ k, against, big }: { k: KeyLike; against?: KeyLike | n
   return (
     <span
       className={`kchip ${fit ?? ""} ${big ? "big" : ""}`}
-      style={{ color: keyColor(k), background: keyColor(k, 0.16), borderColor: keyColor(k, fit === "perfect" ? 0.9 : 0.28) }}
+      style={{ background: keyColor(k) }}
       title={`${keyName(k)} (${camelot(k)})${fit ? ` · ${fit === "clash" ? "clashes with" : fit === "perfect" ? "same key as" : "mixes well with"} what's playing` : ""}. Click for the key wheel.`}
       onClick={(e) => { e.stopPropagation(); useApp.setState({ keyWheel: true }); }}
     >

@@ -490,9 +490,9 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .deck-top { position: relative; }
 .deck-key { display: flex; flex-direction: column; align-items: flex-end; line-height: 1; padding: 2px 6px; border-radius: 6px; }
 .deck-key b { font-size: 1.15em; }
-.deck-key span { font-size: .7em; color: var(--text-faint); }
-.deck-key.perfect b, .deck-key.good b { color: #6bdc6b; }
-.deck-key.clash b { color: #ff7a59; }
+.deck-key span { font-size: .7em; color: rgba(11, 11, 16, .72); font-weight: 650; }
+.deck-key.good { box-shadow: 0 0 0 1.5px #fff; }
+.deck-key.perfect { box-shadow: 0 0 0 2.5px #fff; }
 .hotcues { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
 .pad { height: 22px; border-radius: 5px; background: var(--panel-3); color: var(--text-faint); font-size: .75em; font-weight: 800; border: 1px solid var(--border); }
 .pad.set { background: color-mix(in srgb, var(--pad) 30%, var(--panel-3)); color: var(--pad); border-color: color-mix(in srgb, var(--pad) 60%, transparent); }
@@ -953,10 +953,11 @@ h1.editable:hover { text-decoration: underline dotted var(--text-faint); }
 .tr .bpmcol.near { color: #6bdc6b; }
 
 /* ---------------- keys ---------------- */
-.kchip { display: inline-block; font-size: .75em; font-weight: 750; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 5px; border: 1px solid; cursor: pointer; line-height: 1.35; }
-.kchip.clash { opacity: .45; }
+.kchip { display: inline-block; min-width: 30px; text-align: center; font-size: .75em; font-weight: 800; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 5px; color: #0b0b10; cursor: pointer; line-height: 1.4; }
+/* Mixes with what's playing: a white ring (same key: a thicker one). */
+.kchip.good { box-shadow: 0 0 0 1.5px #fff; }
+.kchip.perfect { box-shadow: 0 0 0 2.5px #fff; }
 .kchip.big { font-size: 1em; padding: 2px 8px; }
-.deck-key { border-radius: 8px; padding: 2px 6px; }
 .keywheel { width: min(560px, 94vw); align-items: center; }
 .keywheel h2 { margin: 0; align-self: flex-start; }
 .kw-svg { width: min(400px, 80vw); height: auto; }
@@ -968,3 +969,32 @@ h1.editable:hover { text-decoration: underline dotted var(--text-faint); }
 .kw-help { font-size: .9em; line-height: 1.45; }
 .kw-help p { margin: 6px 0; }
 .analyse-pill { display: flex; align-items: center; gap: 8px; font-size: .82em; padding: 3px 6px 3px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); margin-right: 8px; white-space: nowrap; }
+
+/* ---------------- simple mixer ---------------- */
+.dj-layout { align-self: flex-end; margin-bottom: -4px; }
+.dj.simple { gap: 12px; }
+.smix { display: flex; flex-direction: column; gap: 12px; }
+.smix-cards { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; align-items: stretch; }
+.smix-arrow { align-self: center; font-size: 1.6em; color: var(--text-faint); }
+.smix-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.smix-card.deck-0 { border-top: 3px solid var(--accent); }
+.smix-card.deck-1 { border-top: 3px solid var(--accent2); }
+.smix-label { font-size: .78em; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--text-dim); display: flex; align-items: center; gap: 6px; }
+.smix-track { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.smix-track img, .smix-track .art-ph { width: 76px; height: 76px; border-radius: 8px; object-fit: cover; flex: none; }
+.smix-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.smix-title { font-weight: 750; font-size: 1.08em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.smix-meta > .dim { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.smix-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.smix-bpm { font-weight: 750; font-variant-numeric: tabular-nums; }
+.smix-panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.smix-head { display: flex; align-items: baseline; gap: 10px; }
+.smix-timeline { display: flex; flex-direction: column; gap: 4px; }
+.smix-timeline canvas { width: 100%; cursor: ew-resize; border-radius: 8px; background: var(--panel-2); touch-action: none; }
+.smix-lane-labels { display: flex; justify-content: space-between; font-size: .8em; color: var(--text-dim); }
+.smix-controls, .smix-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.btn.big { height: 38px; padding: 0 22px; font-size: 1.02em; }
+.smix-prog { flex: 1; min-width: 120px; height: 8px; border-radius: 4px; background: var(--panel-3); overflow: hidden; }
+.smix-prog i { display: block; height: 100%; background: var(--accent); }
+.smix-xf { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+@container (max-width: 700px) { .smix-cards { grid-template-columns: 1fr; } .smix-arrow { display: none; } }
