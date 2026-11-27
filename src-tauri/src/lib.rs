@@ -91,6 +91,11 @@ pub fn run() {
             core.engine.lock().load_builtin_pads();
             midi::spawn(core.clone(), core.midi.clone());
             core.restore_session();
+            if core.player.lock().settings.share_on {
+                if let Err(e) = share::start(&core) {
+                    eprintln!("couldn't restart sharing: {e:#}");
+                }
+            }
             core.spawn_conductor();
             // OS media keys / now-playing widgets.
             #[cfg(windows)]

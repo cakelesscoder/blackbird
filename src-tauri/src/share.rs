@@ -104,17 +104,31 @@ pub fn status(core: &Core) -> ShareStatus {
 pub fn start(core: &Arc<Core>) -> anyhow::Result<ShareStatus> {
     ensure_server(core)?;
     core.share.guests.store(true, Ordering::Release);
+    remember(core, true);
     Ok(status(core))
 }
 
 pub fn stop(core: &Arc<Core>) {
     core.share.guests.store(false, Ordering::Release);
     core.share.clients.lock().clear();
+    remember(core, false);
     let casting = matches!(core.cast.status().state.as_str(), "connecting" | "playing");
     if !casting {
         if let Some(r) = core.share.running.lock().take() {
             r.server.unblock();
         }
+    }
+}
+
+fn remember(core: &Core, on: bool) {
+    let changed = {
+        let mut p = core.player.lock();
+        let c = p.settings.share_on != on;
+        p.settings.share_on = on;
+        c
+    };
+    if changed {
+        core.save_settings();
     }
 }
 

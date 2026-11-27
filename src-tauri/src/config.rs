@@ -102,6 +102,8 @@ pub struct Settings {
     pub radio: bool,
     /// Re-send the current song's details to a Cast speaker when the track changes.
     pub cast_meta: bool,
+    /// Sharing was on when the app last closed: start it again.
+    pub share_on: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -122,6 +124,6 @@ impl Default for EqSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true, radio: true, cast_meta: true }
+        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true, radio: true, cast_meta: true, share_on: false }
     }
 }
