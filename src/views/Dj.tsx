@@ -422,6 +422,24 @@ function DeckPanel({ deck }: { deck: number }) {
 
 const STEMS = ["Vocals", "Drums", "Bass", "Melody"];
 
+/** Make sure the separation model is downloaded (asking first). */
+async function ensureStemModel(): Promise<boolean> {
+  try {
+    const info = await cmd.stemsInfo();
+    if (info.model_ready) return true;
+    const ok = await confirmBox(`Stem separation runs on this computer and needs a one-time ${Math.round(info.model_bytes / 1e6)} MB download (the HTDemucs model). Separating a song takes a bit over half as long as the song. Download it now?`, "Download");
+    if (!ok) return false;
+    useApp.setState({ stemModel: [0, info.model_bytes] });
+    await cmd.stemsDownloadModel();
+    useApp.setState({ stemModel: null });
+    return true;
+  } catch (e) {
+    useApp.setState({ stemModel: null });
+    useApp.getState().toast(String(e));
+    return false;
+  }
+}
+
 /** Separate a track into stems (locally) and mute / solo them. */
 export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
   const loaded = useEngine((s) => s.snap?.decks[deck].loaded ?? false);
@@ -470,25 +488,20 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
     );
   }
   const start = async () => {
+    if (!(await ensureStemModel())) return;
     try {
-      const info = await cmd.stemsInfo();
-      if (!info.model_ready) {
-        const ok = await confirmBox(`Stem separation runs on this computer and needs a one-time ${Math.round(info.model_bytes / 1e6)} MB download (the HTDemucs model). Separating a song takes about as long as the song. Download it now?`, "Download");
-        if (!ok) return;
-        useApp.setState({ stemModel: [0, info.model_bytes] });
-        await cmd.stemsDownloadModel();
-        useApp.setState({ stemModel: null });
-      }
       await cmd.stemsSeparate(deck);
     } catch (e) {
-      useApp.setState({ stemModel: null });
       useApp.getState().toast(String(e));
     }
   };
   return (
     <div className="stems">
       <button className="stem-start" onClick={start} title="Split this track into vocals, drums, bass and melody (runs locally, cached afterwards)">✦ Separate stems</button>
-      <button className={`stem-auto ${auto ? "on" : ""}`} onClick={() => cmd.setStemsAuto(!auto)}
+      <button className={`stem-auto ${auto ? "on" : ""}`} onClick={async () => {
+        if (!auto && !(await ensureStemModel())) return;
+        cmd.setStemsAuto(!auto);
+      }}
         title={auto ? "Auto: every track loaded onto a deck is separated in the background. Click to turn off." : "Separate every track loaded onto a deck automatically, in the background"}>Auto</button>
     </div>
   );

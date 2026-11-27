@@ -353,9 +353,23 @@ struct BulkAnalysis {
 #[derive(Default)]
 pub struct StemJobs {
     queue: std::collections::VecDeque<(Song, Arc<TrackBuffer>)>,
-    running: bool,
+    /// Workers running (up to two, memory permitting).
+    running: usize,
     pub jobs: Vec<StemJobView>,
-    cancel: Option<(String, Arc<AtomicBool>)>,
+    /// The songs being separated right now, with their cancel flags.
+    cancel: Vec<(String, Arc<AtomicBool>)>,
+}
+
+/// Two separations side by side get through ~30% more audio than one using all the
+/// cores, but each needs ~1 GB: only when there's comfortably enough memory free.
+fn stem_workers_allowed() -> usize {
+    let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let avail_mb = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|m| m.lines().find(|l| l.starts_with("MemAvailable")).and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok()))
+        .map(|kb| kb / 1024)
+        .unwrap_or(0);
+    if cpus >= 6 && avail_mb > 2500 { 2 } else { 1 }
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -674,6 +688,8 @@ impl Core {
                 drop(e);
                 drop(p);
                 drop(old); // free the previous track's memory outside the locks
+                // The song that was on this deck may have been waiting for (or getting) stems.
+                me.prune_stem_jobs();
                 if let Some((song, track)) = stem_job {
                     me.queue_stems(song, track, false);
                 }
@@ -876,10 +892,21 @@ impl Core {
         self.emit_player();
     }
 
-    pub fn set_stems_auto(&self, on: bool) {
+    pub fn set_stems_auto(self: &Arc<Self>, on: bool) {
         self.player.lock().settings.stems_auto = on;
         self.save_settings();
         self.emit_player();
+        if on {
+            // Start on what's loaded right now: the deck you're hearing first.
+            let (first, _) = self.now_playing();
+            for d in [first, 1 - first] {
+                let song = self.player.lock().deck_song[d].clone();
+                let track = self.engine.lock().decks[d].track.clone();
+                if let (Some(song), Some(track)) = (song, track) {
+                    self.queue_stems(song, track, false);
+                }
+            }
+        }
     }
 
     pub fn set_cast_smooth(&self, on: bool) {
@@ -1042,7 +1069,7 @@ impl Core {
         }
         {
             let mut s = self.stems.lock();
-            if s.queue.iter().any(|(q, _)| q.id == song.id) || s.cancel.as_ref().is_some_and(|(id, _)| *id == song.id) {
+            if s.queue.iter().any(|(q, _)| q.id == song.id) || s.cancel.iter().any(|(id, _)| *id == song.id) {
                 return; // already on it
             }
             s.jobs.retain(|j| j.song_id != song.id);
@@ -1055,22 +1082,45 @@ impl Core {
             } else {
                 s.queue.push_back((song, track));
             }
-            if s.running {
+            let idle = s.running - s.cancel.len().min(s.running);
+            if idle > 0 || s.running >= stem_workers_allowed() {
                 drop(s);
                 self.emit_stems();
                 return;
             }
-            s.running = true;
+            s.running += 1;
         }
         self.emit_stems();
         let me = self.clone();
         let _ = std::thread::Builder::new().name("stems".into()).spawn(move || me.stem_worker());
     }
 
+    /// Drop separations for songs that are no longer on a deck (queued ones are removed,
+    /// running ones cancelled) so the next one can get going.
+    fn prune_stem_jobs(&self) {
+        let on_decks: Vec<String> = self.player.lock().deck_song.iter().flatten().map(|s| s.id.clone()).collect();
+        let mut s = self.stems.lock();
+        let before = s.queue.len();
+        s.queue.retain(|(q, _)| on_decks.contains(&q.id));
+        let mut changed = s.queue.len() != before;
+        for (id, c) in &s.cancel {
+            if !on_decks.contains(id) && !c.load(Ordering::Relaxed) {
+                c.store(true, Ordering::Relaxed);
+                changed = true;
+            }
+        }
+        let keep: Vec<String> = s.queue.iter().map(|(q, _)| q.id.clone()).chain(s.cancel.iter().map(|(id, _)| id.clone())).collect();
+        s.jobs.retain(|j| j.state == "done" || j.state == "error" || (keep.contains(&j.song_id) && on_decks.contains(&j.song_id)));
+        drop(s);
+        if changed {
+            self.emit_stems();
+        }
+    }
+
     pub fn stems_cancel(&self, song_id: &str) {
         let mut s = self.stems.lock();
         s.queue.retain(|(q, _)| q.id != song_id);
-        if let Some((id, c)) = &s.cancel {
+        for (id, c) in &s.cancel {
             if id == song_id {
                 c.store(true, Ordering::Relaxed);
             }
@@ -1091,13 +1141,14 @@ impl Core {
                 match s.queue.pop_front() {
                     Some(j) => {
                         let c = Arc::new(AtomicBool::new(false));
-                        s.cancel = Some((j.0.id.clone(), c.clone()));
+                        s.cancel.push((j.0.id.clone(), c.clone()));
                         Some((j, c))
                     }
                     None => {
-                        s.cancel = None;
-                        if idle_since.elapsed() > Duration::from_secs(120) {
-                            s.running = false;
+                        // A second worker gives its memory back quickly; the last one lingers.
+                        let linger = if s.running > 1 { 10 } else { 120 };
+                        if idle_since.elapsed() > Duration::from_secs(linger) {
+                            s.running -= 1;
                             return;
                         }
                         None
@@ -1116,9 +1167,11 @@ impl Core {
             }
             if cancel.load(Ordering::Relaxed) || crate::audio::stems::is_cached(&id) {
                 idle_since = Instant::now();
+                self.stems.lock().cancel.retain(|(i, _)| *i != id);
                 continue;
             }
             if !track.is_done() {
+                self.stems.lock().cancel.retain(|(i, _)| *i != id);
                 self.stem_job(&id, |j| {
                     j.state = "error".into();
                     j.error = Some("the track was unloaded before it finished loading".into());
@@ -1127,9 +1180,12 @@ impl Core {
             }
             if sep.is_none() {
                 self.stem_job(&id, |j| j.state = "loading".into());
-                match crate::audio::stems::Separator::load(crate::audio::stems::default_threads()) {
+                // Two workers share the CPU; one alone takes most of it.
+                let threads = if stem_workers_allowed() > 1 { 4 } else { crate::audio::stems::default_threads() };
+                match crate::audio::stems::Separator::load(threads) {
                     Ok(s) => sep = Some(s),
                     Err(e) => {
+                        self.stems.lock().cancel.retain(|(i, _)| *i != id);
                         let msg = format!("{e:#}");
                         self.stem_job(&id, |j| {
                             j.state = "error".into();
@@ -1169,6 +1225,7 @@ impl Core {
                 },
             );
             idle_since = Instant::now();
+            self.stems.lock().cancel.retain(|(i, _)| *i != id);
             match r {
                 Ok(()) => {
                     self.stem_job(&id, |j| {
