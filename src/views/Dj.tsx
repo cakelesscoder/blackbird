@@ -255,6 +255,20 @@ function Overview({ deck }: { deck: number }) {
       ctx.fillRect(px - dpr / 2, 0, Math.max(1, dpr), H);
       ctx.fillStyle = "#ffb020";
       ctx.fillRect((snap.cue / dur) * W - dpr / 2, 0, Math.max(1, dpr), H * 0.3);
+      // Auto DJ plan: where this track hands over / where the next one comes in.
+      const am = useApp.getState().player?.auto ? useApp.getState().player?.automix : null;
+      if (am) {
+        ctx.fillStyle = "rgba(79, 209, 197, .9)";
+        if (am.to === deck) {
+          ctx.fillRect((am.in_at / dur) * W - dpr, 0, 2 * dpr, H);
+        } else if (am.out_at != null) {
+          const x0 = (am.out_at / dur) * W, x1 = ((am.out_at + am.secs * snap.rate) / dur) * W;
+          ctx.globalAlpha = 0.22;
+          ctx.fillRect(x0, 0, Math.max(2 * dpr, x1 - x0), H);
+          ctx.globalAlpha = 1;
+          ctx.fillRect(x0 - dpr / 2, 0, Math.max(1, dpr), H);
+        }
+      }
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);

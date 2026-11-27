@@ -54,3 +54,9 @@ export const ILock = mk(<><rect x="4" y="11" width="16" height="10" rx="2" /><pa
 export const IUnlock = mk(<><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 7.5-2" /></>);
 export const IFloat = mk(<><rect x="3" y="7" width="13" height="13" rx="2" /><path d="M8 3h11a2 2 0 0 1 2 2v11" /></>);
 export const IFolder = mk(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />);
+export const IShare = mk(<><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="m8.6 13.5 6.8 4" /><path d="m15.4 6.5-6.8 4" /></>);
+export const ICast = mk(<><path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6" /><path d="M2 12a9 9 0 0 1 8 8" /><path d="M2 16a5 5 0 0 1 4 4" /><path d="M2 20h.01" /></>);
+export const ILyrics = mk(<><path d="M4 6h10" /><path d="M4 11h16" /><path d="M4 16h7" /><circle cx="17" cy="17" r="2.5" /><path d="M19.5 17V9" /></>);
+export const IChevronDown = mk(<path d="m6 9 6 6 6-6" />);
+export const ISparkle = mk(<><path d="M12 3v4M12 17v4M3 12h4M17 12h4" /><path d="m5.6 5.6 2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8" /></>);
+export const IRefresh = mk(<><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></>);

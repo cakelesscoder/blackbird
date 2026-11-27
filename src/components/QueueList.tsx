@@ -16,6 +16,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
   const over = useDnd((s) => s.drag?.over ?? null);
   const dragging = useDnd((s) => (s.drag?.payload.kind === "queue" ? s.drag.payload.indices : null));
   const mixing = useEngine((s) => s.snap?.mix_progress ?? null);
+  const plan = useApp((s) => (s.player?.auto ? s.player.automix : null));
   const ref = useRef<HTMLDivElement>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const anchor = useRef<number | null>(null);
@@ -138,7 +139,11 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
               <div className="q-meta">
                 <div className="q-title">
                   {decks.map((d) => <span key={d} className={`deck-chip ${d ? "b" : "a"}`}>{d ? "B" : "A"}</span>)}
-                  {isNext && <span className="q-next">{mixing ? "mixing in" : "next"}</span>}
+                  {isNext && (
+                    <span className="q-next" title={plan ? `Auto DJ: ${plan.sync ? "beat-matched" : "quick"} ${plan.style === "BassSwap" ? "bass swap" : plan.style.toLowerCase()} over ${Math.round(plan.secs)} s${plan.out_at != null ? `, mixing out at ${fmtTime(plan.out_at)}` : ""}, in from ${fmtTime(plan.in_at)}${plan.reason ? ` (${plan.reason})` : ""}` : undefined}>
+                      {mixing ? "mixing in" : plan?.out_at != null ? `mix at ${fmtTime(plan.out_at)}` : "next"}
+                    </span>
+                  )}
                   {s.title}
                 </div>
                 <div className="q-artist">{s.artist}</div>

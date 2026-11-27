@@ -91,7 +91,29 @@ export interface PlayerView {
   hotcues: [(number | null)[], (number | null)[]];
   /** Cached BPM / key ([tonic, minor]) for queued songs analysed before. */
   track_info: Record<string, { bpm: number | null; key: [number, boolean] | null }>;
+  /** The Auto DJ's plan for the next mix. */
+  automix: AutoMix | null;
 }
+
+export interface AutoMix {
+  to: number;
+  /** Outgoing position where the mix starts (null: as late as fits). */
+  out_at: number | null;
+  /** Where the incoming track starts. */
+  in_at: number;
+  secs: number;
+  style: string;
+  sync: boolean;
+  reason: string;
+}
+
+export interface LyricLine { t: number | null; text: string }
+export interface Lyrics { source: string; synced: boolean; instrumental: boolean; lines: LyricLine[] }
+
+export interface SharePerms { queue: boolean; playback: boolean; mix: boolean }
+export interface ShareStatus { on: boolean; url: string | null; qr_svg: string | null; perms: SharePerms; clients: string[]; listeners: number }
+export interface CastDevice { id: string; name: string; model: string; host: string; port: number }
+export interface CastStatus { state: "idle" | "connecting" | "playing" | "error"; device: CastDevice | null; error: string | null; volume: number; mute_local: boolean }
 
 export interface DeckSnapshot {
   load_id: number;
@@ -144,6 +166,8 @@ export interface EngineSnapshot {
   cue_volume: number;
   /** 64 log-spaced bands, 0..255 (empty when nothing is playing). */
   spectrum: number[];
+  /** Oscilloscope trace of the output, -127..127 (empty when idle). */
+  wave: number[];
   mix_progress: { to: number; progress: number } | null;
   /** Seconds recorded, while recording. */
   recording: number | null;
@@ -242,6 +266,18 @@ export const cmd = {
   downloadProgress: () => invoke<DownloadProgress[]>("download_progress"),
   deleteDownload: (id: string) => invoke("delete_download", { id }),
   downloadsDir: () => invoke<string>("downloads_dir"),
+
+  lyrics: (song: Song, online: boolean, refresh = false) => invoke<Lyrics>("lyrics", { song, online, refresh }),
+  shareStart: () => invoke<ShareStatus>("share_start"),
+  shareStop: () => invoke("share_stop"),
+  shareStatus: () => invoke<ShareStatus>("share_status"),
+  shareSetPerms: (perms: SharePerms) => invoke("share_set_perms", { perms }),
+  castDiscover: () => invoke<CastDevice[]>("cast_discover"),
+  castStart: (id: string, muteLocal: boolean) => invoke("cast_start", { id, muteLocal }),
+  castStop: () => invoke("cast_stop"),
+  castStatus: () => invoke<CastStatus>("cast_status"),
+  castVolume: (volume: number) => invoke("cast_volume", { volume }),
+  castMuteLocal: (on: boolean) => invoke("cast_mute_local", { on }),
 };
 
 export const WAVE_BINS_PER_SEC = 100;

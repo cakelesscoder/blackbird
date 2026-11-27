@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 import {
+  CastStatus,
   cmd,
   DownloadEntry,
   DownloadProgress,
@@ -45,6 +46,15 @@ interface AppState {
   /** Bumped when the local index changes, so views refetch. */
   localVersion: number;
   fullscreen: boolean;
+  /** Element the now-playing view grew out of (it shrinks back into it). */
+  npFrom: HTMLElement | null;
+  /** Deck shown (DJ mode: the one whose cover was clicked). */
+  npDeck: number | null;
+  npClosing: boolean;
+  openNowPlaying: (from?: HTMLElement | null, deck?: number) => void;
+  closeNowPlaying: () => void;
+  shareOpen: boolean;
+  cast: CastStatus | null;
   shortcuts: boolean;
   ambientViz: boolean;
 
@@ -72,6 +82,13 @@ export const useApp = create<AppState>((set, get) => ({
   localStatus: null,
   localVersion: 0,
   fullscreen: false,
+  npFrom: null,
+  npDeck: null,
+  npClosing: false,
+  openNowPlaying: (from, deck) => set({ fullscreen: true, npClosing: false, npFrom: from ?? null, npDeck: deck ?? null }),
+  closeNowPlaying: () => get().fullscreen && set({ npClosing: true }),
+  shareOpen: false,
+  cast: null,
   shortcuts: false,
   ambientViz: localStorage.getItem("deckify-ambient") !== "off",
 
@@ -130,6 +147,11 @@ export async function initStore() {
   await listen<PlayerView>("player", (e) => useApp.setState({ player: e.payload }));
   await listen<EngineSnapshot>("engine", (e) => useEngine.setState({ snap: e.payload, at: performance.now() }));
   await listen<string>("toast", (e) => useApp.getState().toast(e.payload));
+  await listen<CastStatus>("cast", (e) => {
+    const prev = useApp.getState().cast;
+    useApp.setState({ cast: e.payload });
+    if (e.payload.state === "error" && prev?.state !== "error") useApp.getState().toast(`Casting stopped: ${e.payload.error}`);
+  });
   await listen<DownloadProgress[]>("downloads", (e) => useApp.setState({ progress: e.payload }));
   await listen("downloads-changed", () => useApp.getState().refreshDownloads());
   const { local } = await import("./source");

@@ -5,6 +5,7 @@ import { livePos, useApp, useEngine } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
 import { Visualizer } from "./Visualizer";
 import { Fader } from "./Fader";
+import { CastButton, ShareButton } from "./Share";
 import {
   IMix, IMute, INext, IPause, IPlay, IPrev, IQueue, IRepeat, IShuffle, ISliders, IVolume,
 } from "./Icons";
@@ -37,7 +38,7 @@ function ListenBar() {
     <div className="playerbar" data-drop="play">
       {ambient && <Visualizer style="mirror" className="pb-ambient" bands={64} opacity={0.13} />}
       <div className="pb-now">
-        <button className="pb-art-btn" title="Full-screen player and visualiser (V)" onClick={() => useApp.setState({ fullscreen: true })}>
+        <button className="pb-art-btn" title="Now playing: lyrics and visualiser (V)" onClick={(e) => useApp.getState().openNowPlaying(e.currentTarget.querySelector<HTMLElement>(".pb-art") ?? e.currentTarget)}>
           {song?.coverArt ? <img className="pb-art" src={coverUrl(song.coverArt, 128)} alt="" /> : <div className="pb-art empty" />}
         </button>
         <div className="pb-meta">
@@ -93,6 +94,8 @@ function ListenBar() {
         <button className={`icon-btn ${queueOpen ? "on" : ""}`} title="Queue" onClick={() => toggle("queue")}>
           <IQueue size={16} />
         </button>
+        <CastButton />
+        <ShareButton />
         <Volume />
       </div>
     </div>
@@ -223,6 +226,8 @@ function DjBar() {
         <button className={`icon-btn ${queueOpen ? "on" : ""}`} title="Queue" onClick={() => toggle("queue")}>
           <IQueue size={16} />
         </button>
+        <CastButton />
+        <ShareButton />
         <Volume />
       </div>
     </div>
@@ -231,6 +236,7 @@ function DjBar() {
 
 function MiniDeck({ deck }: { deck: number }) {
   const song = useApp((s) => s.player?.deck_songs[deck] ?? null);
+  const am = useApp((s) => (s.player?.auto ? s.player.automix : null));
   const d = useEngine((s) => s.snap?.decks[deck]);
   const [pos, setPos] = useState(0);
   const bar = useRef<HTMLDivElement>(null);
@@ -255,7 +261,10 @@ function MiniDeck({ deck }: { deck: number }) {
       <button className={`mdeck-play ${d.buffering ? "buffering" : ""}`} disabled={!d.loaded} onClick={() => cmd.deckToggle(deck)} title={`Play/pause deck ${DECK[deck]}`}>
         {d.playing ? <IPause size={14} /> : <IPlay size={14} />}
       </button>
-      {song?.coverArt ? <img className="mdeck-art" src={coverUrl(song.coverArt, 96)} alt="" /> : <div className="mdeck-art empty">{DECK[deck]}</div>}
+      {song?.coverArt ? (
+        <img className="mdeck-art clickable" src={coverUrl(song.coverArt, 96)} alt="" title="Now playing: lyrics and visualiser"
+          onClick={(e) => useApp.getState().openNowPlaying(e.currentTarget, deck)} />
+      ) : <div className="mdeck-art empty">{DECK[deck]}</div>}
       <div className="mdeck-body">
         <div className="mdeck-top">
           <span className="mdeck-title" title={song?.title}>{song?.title ?? `Deck ${DECK[deck]} - drop a track`}</span>
@@ -267,6 +276,9 @@ function MiniDeck({ deck }: { deck: number }) {
         <div className="mdeck-seek" ref={bar} onClick={seek}>
           <i className="buf" style={{ width: `${buf}%` }} />
           <i className="fill" style={{ width: `${p}%` }} />
+          {am && dur > 0 && (am.to === deck
+            ? <i className="am-in" style={{ left: `${(am.in_at / dur) * 100}%` }} title={`Auto DJ brings this in from ${fmtTime(am.in_at)}${am.reason ? ` (${am.reason})` : ""}`} />
+            : am.out_at != null && <i className="am-out" style={{ left: `${(am.out_at / dur) * 100}%`, width: `${((am.secs * d.rate) / dur) * 100}%` }} title={`Auto DJ mixes out at ${fmtTime(am.out_at)}${am.reason ? ` (${am.reason})` : ""}`} />)}
           <span className="mdeck-time">-{fmtTime(Math.max(0, dur - pos))}</span>
         </div>
       </div>

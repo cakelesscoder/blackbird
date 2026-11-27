@@ -9,6 +9,7 @@ import { EqPanel, NowPlayingPanel, QueuePanel } from "./components/Panels";
 import { ContextMenu, Toasts } from "./components/ContextMenu";
 import { DragGhost } from "./components/DragGhost";
 import { FullscreenPlayer } from "./components/FullscreenPlayer";
+import { ShareDialog } from "./components/Share";
 import { IBack, IDeck, IForward, ISearch } from "./components/Icons";
 import { Login } from "./views/Login";
 import { Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search } from "./views/Library";
@@ -31,6 +32,7 @@ export default function App() {
       <Toasts />
       <DragGhost />
       <FullscreenPlayer />
+      <ShareDialog />
       <Shortcuts />
       <OutputError />
     </>
@@ -165,7 +167,11 @@ function useKeys() {
       else if (e.altKey && e.key === "ArrowRight") useApp.getState().forward();
       else if (e.ctrlKey && e.key === "ArrowRight") cmd.next();
       else if (e.ctrlKey && e.key === "ArrowLeft") cmd.prev();
-      else if (e.key === "v" || e.key === "V") useApp.setState({ fullscreen: !useApp.getState().fullscreen });
+      else if (e.key === "v" || e.key === "V") {
+        const st = useApp.getState();
+        if (st.fullscreen) st.closeNowPlaying();
+        else st.openNowPlaying(document.querySelector<HTMLElement>(".pb-art"));
+      }
       else if (e.key === "?") useApp.setState({ shortcuts: !useApp.getState().shortcuts });
       else if (e.key === "m" || e.key === "M") {
         const v = useApp.getState().player?.volume ?? 0.8;

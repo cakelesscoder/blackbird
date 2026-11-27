@@ -1,0 +1,171 @@
+import { useEffect, useRef, useState } from "react";
+import { CastDevice, cmd, SharePerms, ShareStatus } from "../lib/api";
+import { useApp } from "../lib/store";
+import { ICast, IClose, IRefresh, IShare } from "./Icons";
+
+function useOutside(ref: React.RefObject<HTMLElement | null>, onOut: () => void) {
+  useEffect(() => {
+    const f = (e: PointerEvent) => ref.current && !ref.current.contains(e.target as Node) && onOut();
+    window.addEventListener("pointerdown", f, true);
+    return () => window.removeEventListener("pointerdown", f, true);
+  }, [ref, onOut]);
+}
+
+// ---------------- share ----------------
+
+export function ShareButton({ size = 16 }: { size?: number }) {
+  const [on, setOn] = useState(false);
+  const open = useApp((s) => s.shareOpen);
+  useEffect(() => {
+    cmd.shareStatus().then((s) => setOn(s.on)).catch(() => {});
+  }, [open]);
+  return (
+    <button className={`icon-btn ${on ? "on" : ""}`} title={on ? "Sharing on the network" : "Share: let people on your Wi-Fi see and add to the queue"} onClick={() => useApp.setState({ shareOpen: true })}>
+      <IShare size={size} />
+    </button>
+  );
+}
+
+export function ShareDialog() {
+  const open = useApp((s) => s.shareOpen);
+  const [st, setSt] = useState<ShareStatus | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const poll = () => cmd.shareStatus().then((s) => live && setSt(s)).catch(() => {});
+    poll();
+    const t = setInterval(poll, 2000);
+    return () => { live = false; clearInterval(t); };
+  }, [open]);
+  if (!open) return null;
+  const close = () => useApp.setState({ shareOpen: false });
+  const start = () => cmd.shareStart().then((s) => { setSt(s); setErr(null); }).catch((e) => setErr(String(e)));
+  const stop = () => cmd.shareStop().then(() => cmd.shareStatus().then(setSt));
+  const perm = (k: keyof SharePerms, v: boolean) => {
+    if (!st) return;
+    const perms = { ...st.perms, [k]: v };
+    setSt({ ...st, perms });
+    cmd.shareSetPerms(perms);
+  };
+  const copy = () => {
+    if (!st?.url) return;
+    navigator.clipboard.writeText(st.url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+  };
+  return (
+    <div className="modal-scrim" onClick={close}>
+      <div className="modal panel share-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="share-hd">
+          <h2>Share the party</h2>
+          <button className="icon-btn" onClick={close} title="Close"><IClose size={16} /></button>
+        </div>
+        {!st?.on ? (
+          <>
+            <p className="hint">
+              Starts a small web page on this computer. Anyone on the same Wi-Fi can scan a QR code to see what's playing,
+              open it in Spotify, edit the queue and add songs, and even do some simple mixing from their phone. Nothing is sent outside your network.
+            </p>
+            {err && <p className="hint err">{err}</p>}
+            <button className="btn accent" onClick={start}>Start sharing</button>
+          </>
+        ) : (
+          <div className="share-body">
+            <div className="share-qr" dangerouslySetInnerHTML={{ __html: st.qr_svg ?? "" }} />
+            <div className="share-side">
+              <p className="hint">Scan with a phone camera on the same Wi-Fi, or open:</p>
+              <div className="share-url">
+                <code>{st.url}</code>
+                <button className="btn small" onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+              </div>
+              <div className="pop-title">Guests can</div>
+              <label className="row check"><input type="checkbox" checked={st.perms.queue} onChange={(e) => perm("queue", e.target.checked)} /><span>Edit the queue and add songs</span></label>
+              <label className="row check"><input type="checkbox" checked={st.perms.playback} onChange={(e) => perm("playback", e.target.checked)} /><span>Play, pause, skip and seek</span></label>
+              <label className="row check"><input type="checkbox" checked={st.perms.mix} onChange={(e) => perm("mix", e.target.checked)} /><span>Mix (crossfader, decks, Auto DJ)</span></label>
+              <div className="pop-title">Connected</div>
+              <div className="share-clients">
+                {st.clients.length ? st.clients.map((c) => <span key={c} className="chip">{c}</span>) : <span className="hint">Nobody yet</span>}
+                {st.listeners > 0 && <span className="chip">🎧 {st.listeners} listening</span>}
+              </div>
+              <button className="btn" onClick={stop}>Stop sharing</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------- cast ----------------
+
+export function CastButton({ size = 16, up = true }: { size?: number; up?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const cast = useApp((s) => s.cast);
+  const on = cast?.state === "playing" || cast?.state === "connecting";
+  const ref = useRef<HTMLDivElement>(null);
+  useOutside(ref, () => setOpen(false));
+  useEffect(() => {
+    cmd.castStatus().then((c) => useApp.setState({ cast: c })).catch(() => {});
+  }, []);
+  return (
+    <div className="pop-anchor" ref={ref}>
+      <button className={`icon-btn ${on ? "on" : ""} ${cast?.state === "connecting" ? "pulsing" : ""}`} title={on ? `Casting to ${cast?.device?.name}` : "Cast to a speaker"} onClick={() => setOpen(!open)}>
+        <ICast size={size} />
+      </button>
+      {open && <CastPop up={up} />}
+    </div>
+  );
+}
+
+function CastPop({ up }: { up: boolean }) {
+  const cast = useApp((s) => s.cast);
+  const [devices, setDevices] = useState<CastDevice[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [mute, setMute] = useState(() => localStorage.getItem("deckify-cast-mute") !== "off");
+  const [vol, setVol] = useState(cast?.volume ?? 0.5);
+  useEffect(() => setVol(cast?.volume ?? 0.5), [cast?.volume]);
+  const search = () => {
+    setSearching(true);
+    setErr(null);
+    cmd.castDiscover().then(setDevices).catch((e) => setErr(String(e))).finally(() => setSearching(false));
+  };
+  useEffect(search, []);
+  const active = cast && (cast.state === "playing" || cast.state === "connecting") ? cast : null;
+  return (
+    <div className={`popover cast-pop ${up ? "" : "down"}`}>
+      <div className="row">
+        <span className="pop-title">Cast to a speaker</span>
+        <button className="icon-btn" title="Search again" onClick={search} disabled={searching}><IRefresh size={14} className={searching ? "spin" : ""} /></button>
+      </div>
+      {active && (
+        <div className="cast-now">
+          <div><b>{active.device?.name}</b><div className="hint">{active.state === "connecting" ? "Connecting…" : "Playing the live mix"}</div></div>
+          <button className="btn small" onClick={() => cmd.castStop()}>Stop</button>
+        </div>
+      )}
+      {active && (
+        <label className="row"><span>Speaker volume</span>
+          <input type="range" className="slider" min={0} max={1} step={0.01} value={vol} style={{ ["--p" as string]: `${vol * 100}%` }}
+            onChange={(e) => { setVol(+e.target.value); cmd.castVolume(+e.target.value); }} />
+        </label>
+      )}
+      <div className="cast-list">
+        {devices?.filter((d) => d.id !== active?.device?.id).map((d) => (
+          <button key={d.id} className="cast-dev" onClick={() => cmd.castStart(d.id, mute).catch((e) => setErr(String(e)))}>
+            <ICast size={14} /><span><b>{d.name}</b>{d.model && <span className="hint"> · {d.model}</span>}</span>
+          </button>
+        ))}
+        {searching && !devices?.length && <div className="hint">Looking for Chromecasts and Cast speakers…</div>}
+        {!searching && devices?.length === 0 && <div className="hint">No Cast devices found. They need to be on the same network as this computer.</div>}
+      </div>
+      {err && <div className="hint err">{err}</div>}
+      <label className="row check">
+        <input type="checkbox" checked={mute} onChange={(e) => { setMute(e.target.checked); localStorage.setItem("deckify-cast-mute", e.target.checked ? "on" : "off"); cmd.castMuteLocal(e.target.checked); }} />
+        <span>Mute this computer while casting</span>
+      </label>
+      <p className="hint">Sends the whole live mix (transitions, EQ and effects), a couple of seconds behind what you hear here.</p>
+      {cast?.state === "error" && cast.error && <p className="hint err">Last attempt: {cast.error}</p>}
+    </div>
+  );
+}
