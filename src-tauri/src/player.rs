@@ -309,6 +309,27 @@ pub struct Core {
     pub share: crate::share::Share,
     pub cast: crate::cast::Cast,
     pub live: crate::livestream::Hub,
+    pub stems: Mutex<StemJobs>,
+}
+
+/// Background stem separation: one song at a time, newest request first.
+#[derive(Default)]
+pub struct StemJobs {
+    queue: std::collections::VecDeque<(Song, Arc<TrackBuffer>)>,
+    running: bool,
+    pub jobs: Vec<StemJobView>,
+    cancel: Option<(String, Arc<AtomicBool>)>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct StemJobView {
+    pub song_id: String,
+    pub title: String,
+    /// "queued" | "waiting" (for the track to finish loading) | "loading" (the model) | "separating" | "done" | "error"
+    pub state: String,
+    pub progress: f32,
+    pub eta: Option<f64>,
+    pub error: Option<String>,
 }
 
 /// Saved between runs: what was loaded where, and how the decks were set.
@@ -395,6 +416,7 @@ impl Core {
             share: Default::default(),
             cast: Default::default(),
             live: Default::default(),
+            stems: Default::default(),
         })
     }
 
@@ -495,6 +517,10 @@ impl Core {
                 let old = e.load(deck, buf, load_id);
                 if let Some(g) = known {
                     e.set_norm(deck, load_id, g, true);
+                }
+                // Stems separated earlier for this song: ready straight away.
+                if let Some(st) = crate::audio::stems::Stems::open(&p.deck_song[deck].as_ref().unwrap().id) {
+                    e.attach_stems(deck, load_id, st);
                 }
                 drop(e);
                 drop(p);
@@ -814,6 +840,155 @@ impl Core {
         }
         drop(p);
         self.emit_player();
+    }
+
+    // ---------------- stems ----------------
+
+    fn emit_stems(&self) {
+        let jobs = self.stems.lock().jobs.clone();
+        let _ = self.app.emit("stems", jobs);
+    }
+
+    fn stem_job(&self, song_id: &str, f: impl FnOnce(&mut StemJobView)) {
+        {
+            let mut s = self.stems.lock();
+            if let Some(j) = s.jobs.iter_mut().find(|j| j.song_id == song_id) {
+                f(j);
+            }
+        }
+        self.emit_stems();
+    }
+
+    /// Separate the stems of the song on `deck` (or load them if they're cached).
+    pub fn stems_separate(self: &Arc<Self>, deck: usize) -> anyhow::Result<()> {
+        let (song, load_id) = {
+            let p = self.player.lock();
+            (p.deck_song[deck].clone().ok_or_else(|| anyhow::anyhow!("load a track first"))?, p.deck_load[deck])
+        };
+        if let Some(st) = crate::audio::stems::Stems::open(&song.id) {
+            self.engine.lock().attach_stems(deck, load_id, st);
+            return Ok(());
+        }
+        if !crate::audio::stems::model_ready() {
+            anyhow::bail!("download the stem model first");
+        }
+        let track = self.engine.lock().decks[deck].track.clone().ok_or_else(|| anyhow::anyhow!("load a track first"))?;
+        {
+            let mut s = self.stems.lock();
+            if s.queue.iter().any(|(q, _)| q.id == song.id) || s.cancel.as_ref().is_some_and(|(id, _)| *id == song.id) {
+                return Ok(()); // already on it
+            }
+            s.jobs.retain(|j| j.song_id != song.id);
+            s.jobs.push(StemJobView { song_id: song.id.clone(), title: song.title.clone(), state: "queued".into(), progress: 0.0, eta: None, error: None });
+            if s.jobs.len() > 12 {
+                s.jobs.remove(0);
+            }
+            s.queue.push_front((song, track));
+            if s.running {
+                drop(s);
+                self.emit_stems();
+                return Ok(());
+            }
+            s.running = true;
+        }
+        self.emit_stems();
+        let me = self.clone();
+        std::thread::Builder::new().name("stems".into()).spawn(move || me.stem_worker())?;
+        Ok(())
+    }
+
+    pub fn stems_cancel(&self, song_id: &str) {
+        let mut s = self.stems.lock();
+        s.queue.retain(|(q, _)| q.id != song_id);
+        if let Some((id, c)) = &s.cancel {
+            if id == song_id {
+                c.store(true, Ordering::Relaxed);
+            }
+        }
+        s.jobs.retain(|j| j.song_id != song_id);
+        drop(s);
+        self.emit_stems();
+    }
+
+    fn stem_worker(self: Arc<Self>) {
+        loop {
+            let next = {
+                let mut s = self.stems.lock();
+                match s.queue.pop_front() {
+                    Some(j) => {
+                        let c = Arc::new(AtomicBool::new(false));
+                        s.cancel = Some((j.0.id.clone(), c.clone()));
+                        Some((j, c))
+                    }
+                    None => {
+                        s.running = false;
+                        s.cancel = None;
+                        None
+                    }
+                }
+            };
+            let Some(((song, track), cancel)) = next else { return };
+            let id = song.id.clone();
+            // The model needs the whole track.
+            while !track.is_done() && !cancel.load(Ordering::Relaxed) && !track.cancelled.load(Ordering::Relaxed) {
+                self.stem_job(&id, |j| j.state = "waiting".into());
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            if cancel.load(Ordering::Relaxed) {
+                continue;
+            }
+            if !track.is_done() {
+                self.stem_job(&id, |j| {
+                    j.state = "error".into();
+                    j.error = Some("the track was unloaded before it finished loading".into());
+                });
+                continue;
+            }
+            self.stem_job(&id, |j| j.state = "loading".into());
+            let mut last = Instant::now() - Duration::from_secs(1);
+            // 3 threads: fast, but leaves the audio and the UI plenty of headroom.
+            let r = crate::audio::stems::separate(&id, &track, 3, &cancel, |frac, eta| {
+                if last.elapsed() >= Duration::from_millis(400) || frac >= 1.0 {
+                    last = Instant::now();
+                    self.stem_job(&id, |j| {
+                        j.state = "separating".into();
+                        j.progress = frac;
+                        j.eta = eta;
+                    });
+                }
+            });
+            match r {
+                Ok(()) => {
+                    self.stem_job(&id, |j| {
+                        j.state = "done".into();
+                        j.progress = 1.0;
+                        j.eta = None;
+                    });
+                    // Hand them to any deck that has this song loaded.
+                    if let Some(st) = crate::audio::stems::Stems::open(&id) {
+                        let p = self.player.lock();
+                        let mut e = self.engine.lock();
+                        for d in 0..2 {
+                            if p.deck_song[d].as_ref().is_some_and(|s| s.id == id) {
+                                e.attach_stems(d, p.deck_load[d], st.clone());
+                            }
+                        }
+                    }
+                    self.toast(format!("Stems ready: {}", song.title));
+                }
+                Err(e) if cancel.load(Ordering::Relaxed) => {
+                    let _ = e;
+                }
+                Err(e) => {
+                    let msg = format!("{e:#}");
+                    self.stem_job(&id, |j| {
+                        j.state = "error".into();
+                        j.error = Some(msg.clone());
+                    });
+                    self.toast(format!("Couldn't separate \"{}\": {msg}", song.title));
+                }
+            }
+        }
     }
 
     /// The deck you're hearing and its song: the only deck playing, else the master deck.

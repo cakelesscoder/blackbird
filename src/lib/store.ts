@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 import {
   CastStatus,
+  StemJob,
   cmd,
   DownloadEntry,
   DownloadProgress,
@@ -44,6 +45,9 @@ interface AppState {
   menu: Menu | null;
   /** Server playlists (for the sidebar and "Add to playlist"). */
   playlists: Playlist[];
+  stemJobs: StemJob[];
+  /** Stem model download progress [got, total], while downloading. */
+  stemModel: [number, number] | null;
   /** Bumped when a playlist's contents change, so open views reload. */
   playlistVersion: number;
   /** Small text / confirm dialog. */
@@ -100,6 +104,8 @@ export const useApp = create<AppState>((set, get) => ({
   toasts: [],
   menu: null,
   playlists: [],
+  stemJobs: [],
+  stemModel: null,
   playlistVersion: 0,
   prompt: null,
   localOnly: localStorage.getItem("deckify-local-only") === "1",
@@ -170,6 +176,8 @@ export async function initStore() {
   await listen<PlayerView>("player", (e) => useApp.setState({ player: e.payload }));
   await listen<EngineSnapshot>("engine", (e) => useEngine.setState({ snap: e.payload, at: performance.now() }));
   await listen<string>("toast", (e) => useApp.getState().toast(e.payload));
+  await listen<StemJob[]>("stems", (e) => useApp.setState({ stemJobs: e.payload }));
+  await listen<[number, number]>("stems-model", (e) => useApp.setState({ stemModel: e.payload[0] >= e.payload[1] ? null : e.payload }));
   await listen<CastStatus>("cast", (e) => {
     const prev = useApp.getState().cast;
     useApp.setState({ cast: e.payload });

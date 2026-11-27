@@ -208,6 +208,12 @@ pub fn run() {
             commands::set_cast_smooth,
             commands::open_url,
             commands::cast_resync,
+            commands::stems_info,
+            commands::stems_download_model,
+            commands::stems_separate,
+            commands::stems_cancel,
+            commands::deck_stem,
+            commands::stems_clear_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

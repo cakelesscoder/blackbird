@@ -120,6 +120,16 @@ export interface ShareStatus { on: boolean; url: string | null; qr_svg: string |
 export interface CastDevice { id: string; name: string; model: string; host: string; port: number }
 export interface CastStatus { state: "idle" | "connecting" | "playing" | "error"; device: CastDevice | null; error: string | null; volume: number; mute_local: boolean; lag: number | null }
 
+export interface StemJob {
+  song_id: string;
+  title: string;
+  state: "queued" | "waiting" | "loading" | "separating" | "done" | "error";
+  progress: number;
+  eta: number | null;
+  error: string | null;
+}
+export interface StemsInfo { model_ready: boolean; model_bytes: number; cache_bytes: number; jobs: StemJob[] }
+
 export interface DeckSnapshot {
   load_id: number;
   loaded: boolean;
@@ -149,6 +159,10 @@ export interface DeckSnapshot {
   synced: boolean;
   level: number;
   key: { tonic: number; minor: boolean; camelot: number } | null;
+  /** Stems are separated and loaded. */
+  stems: boolean;
+  /** Stem gains: vocals, drums, bass, other. */
+  stem_gain: number[];
   loop_start: number | null;
   loop_end: number | null;
   loop_in: number | null;
@@ -237,6 +251,12 @@ export const cmd = {
   setCastSmooth: (on: boolean) => invoke("set_cast_smooth", { on }),
   openUrl: (url: string) => invoke("open_url", { url }),
   castResync: () => invoke("cast_resync"),
+  stemsInfo: () => invoke<StemsInfo>("stems_info"),
+  stemsDownloadModel: () => invoke("stems_download_model"),
+  stemsSeparate: (deck: number) => invoke("stems_separate", { deck }),
+  stemsCancel: (songId: string) => invoke("stems_cancel", { songId }),
+  deckStem: (deck: number, stem: number, gain: number) => invoke("deck_stem", { deck, stem, gain }),
+  stemsClearCache: () => invoke("stems_clear_cache"),
   setMediaBehaviour: (otherMedia: string, pauseOthers: boolean, inhibitIdle: boolean) =>
     invoke("set_media_behaviour", { otherMedia, pauseOthers, inhibitIdle }),
 

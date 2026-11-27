@@ -692,3 +692,58 @@ pub fn open_url(url: String) -> R<()> {
 pub fn cast_resync(core: S<'_>) {
     crate::cast::resync(core.inner())
 }
+
+// ---------- stems ----------
+
+#[derive(Serialize)]
+pub struct StemsInfo {
+    model_ready: bool,
+    model_bytes: u64,
+    cache_bytes: u64,
+    jobs: Vec<crate::player::StemJobView>,
+}
+
+#[tauri::command]
+pub fn stems_info(core: S<'_>) -> StemsInfo {
+    use crate::audio::stems;
+    StemsInfo { model_ready: stems::model_ready(), model_bytes: stems::MODEL_BYTES, cache_bytes: stems::cache_bytes(), jobs: core.stems.lock().jobs.clone() }
+}
+
+/// Download the separation model, emitting `stems-model` progress events ([got, total]).
+#[tauri::command]
+pub async fn stems_download_model(app: tauri::AppHandle) -> R<()> {
+    use tauri::Emitter;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut last = std::time::Instant::now();
+        crate::audio::stems::download_model(|got, total| {
+            if last.elapsed().as_millis() > 200 || got == total {
+                last = std::time::Instant::now();
+                let _ = app.emit("stems-model", (got, total));
+            }
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn stems_separate(core: S<'_>, deck: usize) -> R<()> {
+    core.stems_separate(check_deck(deck)?).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn stems_cancel(core: S<'_>, song_id: String) {
+    core.stems_cancel(&song_id)
+}
+
+#[tauri::command]
+pub fn deck_stem(core: S<'_>, deck: usize, stem: usize, gain: f32) -> R<()> {
+    core.engine.lock().set_stem(check_deck(deck)?, stem, gain);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn stems_clear_cache() {
+    crate::audio::stems::clear_cache()
+}

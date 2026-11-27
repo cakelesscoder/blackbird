@@ -1,0 +1,41 @@
+//! Separate one file end to end through the app's stem code and report on the cache.
+//! XDG_DATA_HOME=<dir with deckify/models/...> cargo run --example stemtest -- <file>
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Instant;
+
+use deckify_lib::audio::{decode, stems};
+
+fn main() -> anyhow::Result<()> {
+    let p = std::path::PathBuf::from(std::env::args().nth(1).expect("file"));
+    let ext = p.extension().and_then(|e| e.to_str()).map(str::to_string);
+    let buf = decode::decode_progressive(Box::new(std::fs::File::open(&p)?), ext.as_deref(), None, Arc::new(AtomicBool::new(false)), |_| {})?;
+    println!("decoded {:.1} s at {} Hz", buf.length_secs(), buf.sample_rate);
+    let t = Instant::now();
+    let cancel = AtomicBool::new(false);
+    let mut last = 0.0;
+    stems::separate("stemtest", &buf, 3, &cancel, |f, eta| {
+        if f - last >= 0.2 || f >= 1.0 {
+            last = f;
+            println!("  {:3.0}%  eta {:.0}s", f * 100.0, eta.unwrap_or(0.0));
+        }
+    })?;
+    let el = t.elapsed().as_secs_f64();
+    println!("separated in {el:.0} s ({:.2}x real time)", el / buf.length_secs());
+    let st = stems::Stems::open("stemtest").expect("cache opens");
+    println!("cache frames {} (expected {})", st.frames, (buf.length_secs() * 44100.0).round());
+    // Smoothness at chunk joins: mean |step| of the vocal stem near joins vs everywhere.
+    let stride = 343_980 - 343_980 / 4;
+    let step = |i: usize| { let a = st.frame(i)[0].0; let b = st.frame(i + 1)[0].0; (a - b).abs() };
+    let all: f32 = (0..st.frames - 1).step_by(7).map(step).sum::<f32>() / ((st.frames - 1) / 7) as f32;
+    let mut joins = Vec::new();
+    let mut k = stride;
+    while k + 1 < st.frames {
+        joins.push((k - 64..k + 64).map(step).sum::<f32>() / 128.0);
+        k += stride;
+    }
+    println!("vocal |step| overall {all:.5}, around joins {:?}", joins.iter().map(|j| format!("{j:.5}")).collect::<Vec<_>>());
+    let rms = |s: usize| { let v: f32 = (0..st.frames).step_by(11).map(|i| { let x = st.frame(i)[s]; x.0 * x.0 }).sum(); (v / (st.frames / 11) as f32).sqrt() };
+    println!("rms vocals {:.4} drums {:.4} bass {:.4}", rms(0), rms(1), rms(2));
+    Ok(())
+}

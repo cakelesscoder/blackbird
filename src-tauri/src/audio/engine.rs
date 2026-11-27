@@ -45,6 +45,10 @@ pub struct Deck {
     /// Set by SYNC (or a beat-matched mix): this deck follows the other deck's
     /// tempo continuously and a phase-lock loop keeps the beats on top of each other.
     pub synced: bool,
+    /// Separated stems for the loaded track, and their gains (vocals, drums, bass, other).
+    pub stems: Option<Arc<super::stems::Stems>>,
+    pub stem_target: [f32; 4],
+    stem_gain: [f32; 4],
     /// Phase-lock correction, a small fraction added to the playback rate.
     pll: f64,
     /// Beat offset (in this deck's beats) the user chose by nudging while synced.
@@ -121,6 +125,9 @@ impl Deck {
             filter: 0.0,
             cue: 0.0,
             synced: false,
+            stems: None,
+            stem_target: [1.0; 4],
+            stem_gain: [1.0; 4],
             pll: 0.0,
             pll_offset: 0.0,
             pll_hold: false,
@@ -325,11 +332,32 @@ impl Deck {
         }
         self.buffering = false;
         let frac = (self.pos - i as f64) as f32;
+        // Stem gains glide (~10 ms) so mutes don't click.
+        let mut sg = self.stem_gain;
+        for k in 0..4 {
+            let d = self.stem_target[k] - sg[k];
+            sg[k] = if d.abs() < 1e-4 { self.stem_target[k] } else { sg[k] + d * 0.003 };
+        }
+        self.stem_gain = sg;
+        // With every stem at full this is the untouched original, so skip the stems entirely.
+        let stems = if sg == [1.0; 4] { None } else { self.stems.as_deref() };
+        let sratio = super::stems::RATE as f64 / t.sample_rate as f64;
         let get = |k: isize| -> (f32, f32) {
             if k < 0 || k as usize >= avail {
-                (0.0, 0.0)
-            } else {
-                t.frame(k as usize)
+                return (0.0, 0.0);
+            }
+            let (l, r) = t.frame(k as usize);
+            match stems {
+                None => (l, r),
+                Some(st) => {
+                    // other = original - vocals - drums - bass, so the mix is:
+                    let [v, d, b] = st.frame((k as f64 * sratio).round() as usize);
+                    let go = sg[3];
+                    (
+                        go * l + (sg[0] - go) * v.0 + (sg[1] - go) * d.0 + (sg[2] - go) * b.0,
+                        go * r + (sg[0] - go) * v.1 + (sg[1] - go) * d.1 + (sg[2] - go) * b.1,
+                    )
+                }
             }
         };
         let (xm1, x0, x1, x2) = (get(i - 1), get(i), get(i + 1), get(i + 2));
@@ -514,6 +542,9 @@ impl Engine {
         d.tempo_glide = None;
         d.nudge = 0.0;
         d.synced = false;
+        d.stems = None;
+        d.stem_target = [1.0; 4];
+        d.stem_gain = [1.0; 4];
         d.pll = 0.0;
         d.pll_offset = 0.0;
         d.pll_hold = false;
@@ -881,6 +912,20 @@ impl Engine {
         self.make_follower(deck);
         self.align_phase(deck);
         true
+    }
+
+    /// Set one stem's gain (0..1; 0 = muted). Index: vocals, drums, bass, other.
+    pub fn set_stem(&mut self, deck: usize, stem: usize, gain: f32) {
+        if stem < 4 {
+            self.decks[deck].stem_target[stem] = gain.clamp(0.0, 1.5);
+        }
+    }
+
+    /// Give a deck its separated stems (if it still has the same track loaded).
+    pub fn attach_stems(&mut self, deck: usize, load_id: u64, stems: Arc<super::stems::Stems>) {
+        if self.decks[deck].load_id == load_id {
+            self.decks[deck].stems = Some(stems);
+        }
     }
 
     /// `deck` follows the other deck (which becomes the leader).
@@ -1490,6 +1535,8 @@ impl Engine {
             analysis_partial: d.analysis.as_ref().is_some_and(|a| a.partial),
             analyzed_secs: d.analysis.as_ref().map_or(0.0, |a| a.covered),
             synced: d.synced,
+            stems: d.stems.is_some(),
+            stem_gain: d.stem_target,
             level: d.level,
             loop_start: d.loop_.map(|l| l.0 / d.src_rate()),
             loop_end: d.loop_.map(|l| l.1 / d.src_rate()),
@@ -1542,6 +1589,10 @@ pub struct DeckSnapshot {
     pub analyzed_secs: f64,
     /// Beat-synced to the other deck (follows its tempo and phase).
     pub synced: bool,
+    /// Stems are separated and loaded for this track.
+    pub stems: bool,
+    /// Stem gains: vocals, drums, bass, other.
+    pub stem_gain: [f32; 4],
     pub level: f32,
     pub loop_start: Option<f64>,
     pub loop_end: Option<f64>,

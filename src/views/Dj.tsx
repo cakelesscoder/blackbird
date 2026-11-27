@@ -8,6 +8,7 @@ import { JogWheel, useScratch } from "../components/JogWheel";
 import { TrackTable } from "../components/TrackTable";
 import { QueueList } from "../components/QueueList";
 import { IPause, IPlay, ISearch } from "../components/Icons";
+import { confirmBox } from "../lib/playlists";
 import { camelot, compatibility, compatibleKeys, keyName, shiftedKey } from "../lib/music";
 
 const DECK_NAMES = ["A", "B"];
@@ -372,6 +373,7 @@ function DeckPanel({ deck }: { deck: number }) {
         <span>-{fmtTime(Math.max(0, d.duration - pos))}</span>
       </div>
       <PadSection deck={deck} />
+      <StemStrip deck={deck} songId={song?.id} />
       <div className="deck-body">
         <div className="deck-buttons">
           <button className={`deck-btn cue`} onClick={() => cmd.deckCue(deck)} title="Cue: while playing, jump back to the cue point; while paused, set it">CUE</button>
@@ -388,6 +390,71 @@ function DeckPanel({ deck }: { deck: number }) {
         <JogWheel deck={deck} cover={song?.coverArt} />
         <TempoControl deck={deck} />
       </div>
+    </div>
+  );
+}
+
+const STEMS = ["Vocals", "Drums", "Bass", "Melody"];
+
+/** Separate a track into stems (locally) and mute / solo them. */
+function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
+  const loaded = useEngine((s) => s.snap?.decks[deck].loaded ?? false);
+  const has = useEngine((s) => s.snap?.decks[deck].stems ?? false);
+  const gains = useEngine((s) => s.snap?.decks[deck].stem_gain ?? [1, 1, 1, 1]);
+  const job = useApp((s) => s.stemJobs.find((j) => j.song_id === songId && j.state !== "done"));
+  const dl = useApp((s) => s.stemModel);
+  if (!loaded || !songId) return null;
+  if (has) {
+    const allOn = gains.every((g) => g > 0.5);
+    return (
+      <div className="stems">
+        {STEMS.map((name, i) => {
+          const on = gains[i] > 0.5;
+          return (
+            <button key={name} className={`stem s${i} ${on ? "on" : ""}`}
+              title={`${name}: click to ${on ? "mute" : "bring back"}, right-click to solo`}
+              onClick={() => cmd.deckStem(deck, i, on ? 0 : 1)}
+              onContextMenu={(e) => { e.preventDefault(); STEMS.forEach((_, k) => cmd.deckStem(deck, k, k === i ? 1 : 0)); }}>
+              {name}
+            </button>
+          );
+        })}
+        <button className={`stem all ${allOn ? "" : "on"}`} disabled={allOn} title="All stems back on" onClick={() => STEMS.forEach((_, k) => cmd.deckStem(deck, k, 1))}>All</button>
+      </div>
+    );
+  }
+  if (dl) {
+    return <div className="stems busy"><span className="dim small">Downloading the stem model… {Math.round((dl[0] / dl[1]) * 100)}%</span><div className="stem-prog"><i style={{ width: `${(dl[0] / dl[1]) * 100}%` }} /></div></div>;
+  }
+  if (job) {
+    const label = job.state === "error" ? `Couldn't separate: ${job.error}` : job.state === "waiting" ? "Waiting for the track to finish loading…" : job.state === "loading" ? "Starting the separator…" : job.state === "queued" ? "Queued…" : `Separating stems… ${Math.round(job.progress * 100)}%${job.eta != null ? ` · ${Math.ceil(job.eta / 10) * 10 > 60 ? `${Math.ceil(job.eta / 60)} min` : `${Math.ceil(job.eta / 10) * 10} s`} left` : ""}`;
+    return (
+      <div className={`stems busy ${job.state === "error" ? "err" : ""}`}>
+        <span className="dim small">{label}</span>
+        {job.state !== "error" && <div className="stem-prog"><i style={{ width: `${job.progress * 100}%` }} /></div>}
+        <button className="text-btn" onClick={() => (job.state === "error" ? cmd.stemsSeparate(deck) : cmd.stemsCancel(job.song_id))}>{job.state === "error" ? "Retry" : "Cancel"}</button>
+      </div>
+    );
+  }
+  const start = async () => {
+    try {
+      const info = await cmd.stemsInfo();
+      if (!info.model_ready) {
+        const ok = await confirmBox(`Stem separation runs on this computer and needs a one-time ${Math.round(info.model_bytes / 1e6)} MB download (the HTDemucs model). Separating a song takes about as long as the song. Download it now?`, "Download");
+        if (!ok) return;
+        useApp.setState({ stemModel: [0, info.model_bytes] });
+        await cmd.stemsDownloadModel();
+        useApp.setState({ stemModel: null });
+      }
+      await cmd.stemsSeparate(deck);
+    } catch (e) {
+      useApp.setState({ stemModel: null });
+      useApp.getState().toast(String(e));
+    }
+  };
+  return (
+    <div className="stems">
+      <button className="stem-start" onClick={start} title="Split this track into vocals, drums, bass and melody (runs locally, cached afterwards)">✦ Separate stems</button>
     </div>
   );
 }
