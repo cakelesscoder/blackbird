@@ -551,7 +551,7 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .npv-base { background: var(--bg); }
 .npv-bg { inset: -90px; background: center / cover; filter: blur(80px) saturate(1.5); opacity: .75; transform: scale(1.1); transition: background-image .6s; }
 .npv-shade { background: radial-gradient(circle at 35% 45%, transparent, color-mix(in srgb, var(--bg) 85%, transparent) 78%), color-mix(in srgb, var(--bg) 38%, transparent); }
-.npv-bottom-viz { top: auto; height: 34vh; opacity: .8; }
+.npv-bottom-viz { top: auto; height: 26vh; opacity: .5; mask-image: linear-gradient(transparent, #000 45%); }
 .npv-bottom-viz .viz { width: 100%; height: 100%; }
 .npv-top { display: flex; align-items: center; gap: 10px; padding: 14px 18px 0; position: relative; z-index: 3; }
 .npv-top .icon-btn { background: color-mix(in srgb, var(--panel-solid) 45%, transparent); }

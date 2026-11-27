@@ -9,6 +9,7 @@
 <style>
 :root { --bg:#0e0e12; --panel:#17171d; --panel2:#1f1f27; --line:#2a2a34; --fg:#ececf1; --dim:#8d8d9c; --accent:#8b7cff; --accent2:#4fd1c5; --warn:#f6ad55; --r:14px; }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+[hidden] { display:none !important; }
 html,body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
 body { padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 64px); min-height:100vh; }
 button { font:inherit; color:inherit; background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:8px 12px; cursor:pointer; }
@@ -253,7 +254,9 @@ document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
   document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
   document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.id === "p-" + b.dataset.tab));
   if (b.dataset.tab === "add") setTimeout(() => $("q").focus(), 50);
+  history.replaceState(null, "", "#" + b.dataset.tab);
 }));
+{ const t = document.querySelector(`.tabs button[data-tab="${location.hash.slice(1)}"]`); if (t) t.click(); }
 
 // Queue
 function row(s, extra = "", cls = "") {
