@@ -310,6 +310,19 @@ pub struct Core {
     pub cast: crate::cast::Cast,
     pub live: crate::livestream::Hub,
     pub stems: Mutex<StemJobs>,
+    bulk: Mutex<BulkAnalysis>,
+}
+
+/// Background BPM / key detection for whole lists.
+#[derive(Default)]
+struct BulkAnalysis {
+    queue: std::collections::VecDeque<Song>,
+    running: bool,
+    done: usize,
+    total: usize,
+    failed: usize,
+    current: Option<String>,
+    cancel: Arc<AtomicBool>,
 }
 
 /// Background stem separation: one song at a time, newest request first.
@@ -417,6 +430,7 @@ impl Core {
             cast: Default::default(),
             live: Default::default(),
             stems: Default::default(),
+            bulk: Default::default(),
         })
     }
 
@@ -425,6 +439,21 @@ impl Core {
     }
 
     /// The player state plus cached BPM/key for queued songs (user corrections win).
+    /// What's known (from earlier analysis or corrections) about these songs' BPM and key.
+    pub fn track_info_for(&self, ids: &[String]) -> std::collections::HashMap<String, TrackInfoView> {
+        let info = self.track_info.lock();
+        let grids = self.grids.lock();
+        let over = self.bpm_overrides.lock();
+        ids.iter()
+            .filter_map(|id| {
+                let cached = info.get(id);
+                let bpm = grids.get(id).map(|g| g.0).or_else(|| over.get(id).copied()).or(cached.and_then(|c| c.bpm));
+                let key = cached.and_then(|c| c.key);
+                (bpm.is_some() || key.is_some()).then(|| (id.clone(), TrackInfoView { bpm, key }))
+            })
+            .collect()
+    }
+
     pub fn player_view(&self) -> PlayerView {
         let mut v = self.player.lock().view();
         // Lock order matches edit_grid: grids before bpm_overrides.
@@ -481,27 +510,121 @@ impl Core {
         load_id
     }
 
-    fn load_thread(self: Arc<Self>, deck: usize, song: Song, load_id: u64, cancel: Arc<AtomicBool>) {
-        let result = (|| -> anyhow::Result<()> {
-            let local = self.local.path_of(&song.id).or_else(|| self.downloads.local_path(&song.id));
-            if song.id.starts_with("lt-") && local.is_none() {
-                anyhow::bail!("file is missing from your local library (moved or deleted?)");
+    /// Open a song's audio: a local file or download if there is one, else the server stream.
+    fn open_song(&self, song: &Song, cancel: &Arc<AtomicBool>) -> anyhow::Result<(Box<dyn MediaSource>, Option<String>)> {
+        let local = self.local.path_of(&song.id).or_else(|| self.downloads.local_path(&song.id));
+        if song.id.starts_with("lt-") && local.is_none() {
+            anyhow::bail!("file is missing from your local library (moved or deleted?)");
+        }
+        Ok(match &local {
+            Some(path) => (Box::new(std::fs::File::open(path)?), path.extension().and_then(|e| e.to_str()).map(str::to_string)),
+            None => {
+                let url = self.api.read().as_ref().map(|a| a.stream_url(&song.id)).ok_or_else(|| anyhow::anyhow!("not connected to a server"))?;
+                (Box::new(net::open(&url, cancel.clone())?), song.suffix.clone())
             }
-            let (source, ext): (Box<dyn MediaSource>, Option<String>) = match &local {
-                Some(path) => (
-                    Box::new(std::fs::File::open(path)?),
-                    path.extension().and_then(|e| e.to_str()).map(str::to_string),
-                ),
-                None => {
-                    let url = self
-                        .api
-                        .read()
-                        .as_ref()
-                        .map(|a| a.stream_url(&song.id))
-                        .ok_or_else(|| anyhow::anyhow!("not connected to a server"))?;
-                    (Box::new(net::open(&url, cancel.clone())?), song.suffix.clone())
+        })
+    }
+
+    /// Detect BPM and key for songs in the background (one at a time), filling the cache
+    /// that the track lists and the Auto DJ read.
+    pub fn analyse_songs(self: &Arc<Self>, songs: Vec<Song>) {
+        let todo: Vec<Song> = {
+            let info = self.track_info.lock();
+            songs.into_iter().filter(|s| !info.contains_key(&s.id)).collect()
+        };
+        let start = {
+            let mut a = self.bulk.lock();
+            let known: HashSet<String> = a.queue.iter().map(|s| s.id.clone()).collect();
+            let fresh: Vec<Song> = todo.into_iter().filter(|s| !known.contains(&s.id)).collect();
+            a.total += fresh.len();
+            a.queue.extend(fresh);
+            let start = !a.running && !a.queue.is_empty();
+            if start {
+                a.running = true;
+                a.cancel.store(false, Ordering::Relaxed);
+            }
+            start
+        };
+        self.emit_bulk();
+        if start {
+            let me = self.clone();
+            let _ = std::thread::Builder::new().name("analyse".into()).spawn(move || me.bulk_worker());
+        }
+    }
+
+    pub fn analyse_cancel(&self) {
+        let mut a = self.bulk.lock();
+        a.queue.clear();
+        a.cancel.store(true, Ordering::Relaxed);
+        drop(a);
+        self.emit_bulk();
+    }
+
+    fn emit_bulk(&self) {
+        let a = self.bulk.lock();
+        let v = serde_json::json!({ "running": a.running, "done": a.done, "total": a.total, "current": a.current, "failed": a.failed });
+        drop(a);
+        let _ = self.app.emit("analyse", v);
+    }
+
+    fn bulk_worker(self: Arc<Self>) {
+        let mut unsaved = 0;
+        loop {
+            let (song, cancel) = {
+                let mut a = self.bulk.lock();
+                match a.queue.pop_front() {
+                    Some(s) => {
+                        a.current = Some(s.title.clone());
+                        (s, a.cancel.clone())
+                    }
+                    None => {
+                        a.running = false;
+                        a.current = None;
+                        a.done = 0;
+                        a.total = 0;
+                        a.failed = 0;
+                        break;
+                    }
                 }
             };
+            self.emit_bulk();
+            let r = (|| -> anyhow::Result<()> {
+                let (source, ext) = self.open_song(&song, &cancel)?;
+                let buf = decode_progressive(source, ext.as_deref(), song.duration, cancel.clone(), |_| {})?;
+                if cancel.load(Ordering::Relaxed) {
+                    anyhow::bail!("cancelled");
+                }
+                let genre = song.extra.get("genre").and_then(|g| g.as_str()).map(str::to_string);
+                let a = crate::audio::analysis::analyze(&buf, genre.as_deref());
+                self.track_info.lock().insert(song.id.clone(), TrackInfo::from_analysis(&a));
+                Ok(())
+            })();
+            {
+                let mut a = self.bulk.lock();
+                a.done += 1;
+                if r.is_err() && !cancel.load(Ordering::Relaxed) {
+                    a.failed += 1;
+                }
+            }
+            unsaved += 1;
+            if unsaved >= 5 {
+                unsaved = 0;
+                let cache = self.track_info.lock();
+                let _ = config::save(&config::track_info_path(), &*cache);
+            }
+            // Lists refresh their BPM / key columns from this.
+            self.emit_player();
+        }
+        let cache = self.track_info.lock();
+        let _ = config::save(&config::track_info_path(), &*cache);
+        drop(cache);
+        self.emit_bulk();
+        self.emit_player();
+    }
+
+    fn load_thread(self: Arc<Self>, deck: usize, song: Song, load_id: u64, cancel: Arc<AtomicBool>) {
+        let result = (|| -> anyhow::Result<()> {
+            let (source, ext) = self.open_song(&song, &cancel)?;
             let me = self.clone();
             let song_for_ready = song.clone();
             let buf = decode_progressive(source, ext.as_deref(), song.duration, cancel.clone(), move |buf| {

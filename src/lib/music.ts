@@ -33,3 +33,19 @@ export const compatibleKeys = (k: KeyLike) => {
   const n = camelotNum(k), l = k.minor ? "A" : "B", o = k.minor ? "B" : "A";
   return [`${((n + 10) % 12) + 1}${l}`, `${n}${o}`, `${(n % 12) + 1}${l}`];
 };
+
+/** Standard Camelot wheel colours: hue by wheel position (1 aqua … 4 yellow … 7 pink … 10 violet … 12 cyan). */
+const WHEEL_HUE = [0, 168, 135, 95, 58, 36, 16, 350, 322, 290, 258, 225, 192];
+export const camelotHue = (n: number) => WHEEL_HUE[((n - 1) % 12) + 1];
+/** Major (B, outer ring) is lighter; minor (A, inner ring) deeper. */
+export const keyColor = (k: KeyLike, alpha = 1) =>
+  `hsl(${camelotHue(camelotNum(k))} ${k.minor ? 70 : 78}% ${k.minor ? 58 : 68}% / ${alpha})`;
+export const camelotColor = (n: number, minor: boolean, alpha = 1) =>
+  `hsl(${camelotHue(n)} ${minor ? 70 : 78}% ${minor ? 58 : 68}% / ${alpha})`;
+
+/** The key at a Camelot position. */
+export function fromCamelot(n: number, minor: boolean): KeyLike {
+  // Inverse of camelotNum: p = 7 * (n - 1 - 7) mod 12 (7 is its own inverse mod 12).
+  const p = (((7 * (n - 8)) % 12) + 12) % 12;
+  return { tonic: minor ? (p + 9) % 12 : p, minor };
+}

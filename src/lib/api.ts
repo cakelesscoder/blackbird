@@ -257,6 +257,9 @@ export const cmd = {
   stemsCancel: (songId: string) => invoke("stems_cancel", { songId }),
   deckStem: (deck: number, stem: number, gain: number) => invoke("deck_stem", { deck, stem, gain }),
   stemsClearCache: () => invoke("stems_clear_cache"),
+  analyseSongs: (songs: Song[]) => invoke("analyse_songs", { songs }),
+  analyseCancel: () => invoke("analyse_cancel"),
+  trackInfo: (ids: string[]) => invoke<Record<string, { bpm: number | null; key: [number, boolean] | null }>>("track_info", { ids }),
   setMediaBehaviour: (otherMedia: string, pauseOthers: boolean, inhibitIdle: boolean) =>
     invoke("set_media_behaviour", { otherMedia, pauseOthers, inhibitIdle }),
 

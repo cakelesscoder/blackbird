@@ -1,6 +1,7 @@
 import { memo, useMemo, useRef, useState, useEffect } from "react";
 import { cmd, Song } from "../lib/api";
-import { useApp } from "../lib/store";
+import { useApp, useEngine } from "../lib/store";
+import { KeyChip } from "./KeyChip";
 import { beginDrag, consumeDragClick } from "../lib/dnd";
 import { fmtTime } from "../lib/util";
 import { ICheck, IPlay } from "./Icons";
@@ -28,6 +29,27 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum
     return p ? p.deck_songs[p.active]?.id : undefined;
   });
   const downloads = useApp((s) => s.downloads);
+  // DJ mode: BPM and key columns (what's been detected before, else the file's BPM tag).
+  const dj = useApp((s) => s.player?.dj_mode ?? false);
+  const [info, setInfo] = useState<Record<string, { bpm: number | null; key: [number, boolean] | null }>>({});
+  // Refetch as background analysis progresses (and when it finishes).
+  const analysed = useApp((s) => s.analysing?.done ?? -1);
+  useEffect(() => {
+    if (!dj || !songs.length) return;
+    let live = true;
+    cmd.trackInfo(songs.map((s) => s.id)).then((r) => live && setInfo(r)).catch(() => {});
+    return () => { live = false; };
+  }, [dj, songs, analysed]);
+  const nowKey = useEngine((s) => {
+    const p = useApp.getState().player;
+    const k = s.snap?.decks[p?.active ?? 0]?.key;
+    return k ? `${k.tonic},${k.minor}` : "";
+  });
+  const nowBpm = useEngine((s) => {
+    const p = useApp.getState().player;
+    const d = s.snap?.decks[p?.active ?? 0];
+    return d?.bpm ? Math.round(d.bpm * d.rate * 10) / 10 : 0;
+  });
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [anchor, setAnchor] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -108,7 +130,9 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum
       songs: sel.has(i) ? [...sel].sort((a, b) => a - b).map((k) => songs[k]) : [songs[i]],
     }));
 
-  const cols = `36px minmax(160px, 2fr) ${showArtist ? "minmax(100px, 1.2fr)" : ""} ${showAlbum ? "minmax(100px, 1.2fr)" : ""} 22px 54px`;
+  const cols = `36px minmax(160px, 2fr) ${showArtist ? "minmax(100px, 1.2fr)" : ""} ${showAlbum ? "minmax(100px, 1.2fr)" : ""} ${dj ? "46px 40px" : ""} 22px 54px`;
+  const keyOf = (s: Song) => info[s.id]?.key;
+  const nk = nowKey ? { tonic: +nowKey.split(",")[0], minor: nowKey.endsWith("true") } : null;
   const [a, b] = range;
   return (
     <div className="tracks" ref={scroller} style={{ ["--cols" as string]: cols }}>
@@ -117,6 +141,8 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum
         <span>Title</span>
         {showArtist && <span>Artist</span>}
         {showAlbum && <span>Album</span>}
+        {dj && <span className="bpmcol">BPM</span>}
+        {dj && <span>Key</span>}
         <span />
         <span className="dur">Time</span>
       </div>
@@ -151,6 +177,24 @@ export const TrackTable = memo(function TrackTable({ songs, showAlbum: wantAlbum
               </span>
               {showArtist && <span className="dim">{s.artist}</span>}
               {showAlbum && <span className="dim">{s.album}</span>}
+              {dj && (() => {
+                const known = info[s.id]?.bpm;
+                const tag = typeof s.bpm === "number" && s.bpm > 0 ? s.bpm : null;
+                const b = known ?? tag;
+                if (!b) return <span className="bpmcol dim">–</span>;
+                const r = nowBpm ? Math.abs(Math.log(b / nowBpm)) : 0;
+                const near = nowBpm && Math.min(r, Math.abs(r - Math.LN2)) < 0.03;
+                return (
+                  <span className={`bpmcol ${known ? "" : "tagged"} ${near ? "near" : ""}`} title={known ? "Detected BPM" : "BPM from the file's tags (not analysed yet)"}>
+                    {known ? b.toFixed(b % 1 ? 1 : 0) : Math.round(b)}
+                  </span>
+                );
+              })()}
+              {dj && (() => {
+                const k = keyOf(s);
+                if (!k) return <span className="dim">–</span>;
+                return <span><KeyChip k={{ tonic: k[0], minor: k[1] }} against={nk} /></span>;
+              })()}
               <span className="dl">{downloads.has(s.id) && <ICheck size={12} />}</span>
               <span className="dur dim">{fmtTime(s.duration)}</span>
             </div>

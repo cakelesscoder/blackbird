@@ -46,6 +46,9 @@ interface AppState {
   /** Server playlists (for the sidebar and "Add to playlist"). */
   playlists: Playlist[];
   stemJobs: StemJob[];
+  keyWheel: boolean;
+  /** Background BPM / key analysis of lists. */
+  analysing: { running: boolean; done: number; total: number; current: string | null; failed: number } | null;
   /** Stem model download progress [got, total], while downloading. */
   stemModel: [number, number] | null;
   /** Bumped when a playlist's contents change, so open views reload. */
@@ -105,6 +108,8 @@ export const useApp = create<AppState>((set, get) => ({
   menu: null,
   playlists: [],
   stemJobs: [],
+  keyWheel: false,
+  analysing: null,
   stemModel: null,
   playlistVersion: 0,
   prompt: null,
@@ -177,6 +182,7 @@ export async function initStore() {
   await listen<EngineSnapshot>("engine", (e) => useEngine.setState({ snap: e.payload, at: performance.now() }));
   await listen<string>("toast", (e) => useApp.getState().toast(e.payload));
   await listen<StemJob[]>("stems", (e) => useApp.setState({ stemJobs: e.payload }));
+  await listen<{ running: boolean; done: number; total: number; current: string | null; failed: number }>("analyse", (e) => useApp.setState({ analysing: e.payload.running ? e.payload : null }));
   await listen<[number, number]>("stems-model", (e) => useApp.setState({ stemModel: e.payload[0] >= e.payload[1] ? null : e.payload }));
   await listen<CastStatus>("cast", (e) => {
     const prev = useApp.getState().cast;

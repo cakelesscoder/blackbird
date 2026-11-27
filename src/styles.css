@@ -948,3 +948,23 @@ h1.editable:hover { text-decoration: underline dotted var(--text-faint); }
 .stem-prog { flex: 1; height: 4px; border-radius: 2px; background: var(--panel-3); overflow: hidden; min-width: 40px; }
 .stem-prog i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
 .stems.err > span { color: #ff7b7b; }
+.tr .bpmcol { text-align: right; font-variant-numeric: tabular-nums; padding-right: 6px; }
+.tr .bpmcol.tagged { color: var(--text-faint); font-style: italic; }
+.tr .bpmcol.near { color: #6bdc6b; }
+
+/* ---------------- keys ---------------- */
+.kchip { display: inline-block; font-size: .75em; font-weight: 750; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 5px; border: 1px solid; cursor: pointer; line-height: 1.35; }
+.kchip.clash { opacity: .45; }
+.kchip.big { font-size: 1em; padding: 2px 8px; }
+.deck-key { border-radius: 8px; padding: 2px 6px; }
+.keywheel { width: min(560px, 94vw); align-items: center; }
+.keywheel h2 { margin: 0; align-self: flex-start; }
+.kw-svg { width: min(400px, 80vw); height: auto; }
+.kw-code { font-size: 13px; font-weight: 800; fill: #0b0b10; }
+.kw-name { font-size: 10px; font-weight: 600; fill: rgba(11, 11, 16, .75); }
+.kw-deck { font-size: 10px; font-weight: 900; fill: #fff; paint-order: stroke; stroke: #0b0b10; stroke-width: 3px; }
+.kw-centre { font-size: 12px; font-weight: 700; fill: var(--text); }
+.kw-centre.dim { font-size: 10px; font-weight: 500; fill: var(--text-dim); }
+.kw-help { font-size: .9em; line-height: 1.45; }
+.kw-help p { margin: 6px 0; }
+.analyse-pill { display: flex; align-items: center; gap: 8px; font-size: .82em; padding: 3px 6px 3px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); margin-right: 8px; white-space: nowrap; }

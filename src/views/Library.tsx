@@ -34,6 +34,40 @@ export const artistMenu = (e: React.MouseEvent, a: { id: string; name: string })
 export const playlistMenu = (e: React.MouseEvent, p: { id: string; name: string }) =>
   useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: [], playlist: { id: p.id, name: p.name } } });
 
+// ---------------- DJ: detect BPM / key for a list ----------------
+
+/** In DJ mode: detect BPM and key for these songs in the background (fills the list columns). */
+export function AnalyseButton({ songs }: { songs: Song[] | (() => Promise<Song[]>) }) {
+  const dj = useApp((s) => s.player?.dj_mode ?? false);
+  const known = useApp((s) => s.player?.track_info);
+  if (!dj) return null;
+  const list = Array.isArray(songs) ? songs : null;
+  const missing = list ? list.filter((s) => !known?.[s.id]).length : null;
+  return (
+    <button className="btn" title="Detect BPM and key for these tracks in the background (downloads each one once; results are saved)"
+      onClick={async () => {
+        const all = Array.isArray(songs) ? songs : await songs();
+        await cmd.analyseSongs(all);
+        useApp.getState().toast(`Analysing ${all.length} tracks for BPM and key…`);
+      }}>
+      ♩ Analyse BPM &amp; key{missing != null && list && list.length > 1 ? ` (${list.length})` : ""}
+    </button>
+  );
+}
+
+/** Progress of background BPM / key analysis (top bar). */
+export function AnalysePill() {
+  const a = useApp((s) => s.analysing);
+  if (!a || !a.total) return null;
+  return (
+    <div className="analyse-pill" title={a.current ? `Now: ${a.current}` : ""}>
+      <span className="spinner" />
+      <span>Analysing {Math.min(a.done + 1, a.total)}/{a.total}{a.failed ? ` · ${a.failed} failed` : ""}</span>
+      <button className="text-btn" onClick={() => cmd.analyseCancel()}>Stop</button>
+    </div>
+  );
+}
+
 // ---------------- album grid ----------------
 
 export function AlbumCard({ a }: { a: Album }) {
@@ -222,6 +256,7 @@ export function ArtistView({ id }: { id: string }) {
           <div className="hero-actions">
             <button className="btn accent" onClick={() => playAll(false)}><IPlay size={14} /> Play</button>
             <button className="btn" onClick={() => playAll(true)}><IShuffle size={14} /> Shuffle</button>
+            <AnalyseButton songs={async () => (fullAlbums ?? (await Promise.all(albums.map((a) => getAlbum(a.id))))).flatMap((al) => al.song ?? [])} />
           </div>
         </div>
       </div>
@@ -325,6 +360,7 @@ export function AlbumView({ id }: { id: string }) {
             <button className="btn" onClick={() => cmd.playQueue([...songs].sort(() => Math.random() - 0.5), 0)}><IShuffle size={14} /> Shuffle</button>
             <button className="btn" onClick={() => cmd.queueAdd(songs)}>Add to queue</button>
             {!isLocal(id) && <DownloadButton songs={songs} />}
+            <AnalyseButton songs={songs} />
           </div>
         </div>
       </div>
@@ -396,6 +432,7 @@ export function PlaylistView({ id }: { id: string }) {
             <button className="btn accent" disabled={!songs.length} onClick={() => cmd.playQueue(songs, 0)}><IPlay size={14} /> Play</button>
             <button className="btn" disabled={!songs.length} onClick={() => cmd.playQueue([...songs].sort(() => Math.random() - 0.5), 0)}><IShuffle size={14} /> Shuffle</button>
             {songs.length > 0 && <DownloadButton songs={songs} />}
+            {songs.length > 0 && <AnalyseButton songs={songs} />}
             <button className="btn" onClick={(e) => playlistMenu(e, data)}>More…</button>
           </div>
         </div>
@@ -474,6 +511,7 @@ export function Songs() {
           </select>
           <button className="btn accent" disabled={!view.length} onClick={() => cmd.playQueue(view.slice(0, 1000), 0)}><IPlay size={14} /> Play</button>
           <button className="btn" disabled={!view.length} onClick={() => cmd.playQueue([...view].sort(() => Math.random() - 0.5).slice(0, 500), 0)}><IShuffle size={14} /> Shuffle</button>
+          <AnalyseButton songs={view} />
         </div>
       </div>
       <TrackTable songs={view} />

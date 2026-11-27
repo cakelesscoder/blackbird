@@ -9,7 +9,7 @@ import { TrackTable } from "../components/TrackTable";
 import { QueueList } from "../components/QueueList";
 import { IPause, IPlay, ISearch } from "../components/Icons";
 import { confirmBox } from "../lib/playlists";
-import { camelot, compatibility, compatibleKeys, keyName, shiftedKey } from "../lib/music";
+import { camelot, compatibility, compatibleKeys, keyName, shiftedKey, keyColor } from "../lib/music";
 
 const DECK_NAMES = ["A", "B"];
 const cssVar = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -467,7 +467,7 @@ function KeyReadout({ deck }: { deck: number }) {
   let compat: string | null = null;
   if (other?.key && other.loaded) compat = compatibility(key, shiftedKey(other.key, other.keylock ? 1 : other.rate).key);
   return (
-    <div className={`deck-key ${compat ?? ""}`}
+    <div className={`deck-key ${compat ?? ""}`} style={{ color: keyColor(key), background: keyColor(key, 0.14), cursor: "pointer" }} onClick={() => useApp.setState({ keyWheel: true })}
       title={`Key ${keyName(d.key)} (${camelot(d.key)})${semis ? `, heard as ${keyName(key)} at this tempo (${semis > 0 ? "+" : ""}${semis} semitone)` : ""}.
 Mixes well with ${compatibleKeys(key).join(", ")}.${compat ? ` Versus the other deck: ${compat}.` : ""}`}>
       <b>{camelot(key)}</b>
@@ -972,6 +972,7 @@ function Coach({ on, toggle }: { on: boolean; toggle: () => void }) {
   return (
     <div className={`coach ${on ? "" : "off"}`}>
       <button className={`coach-toggle ${on ? "on" : ""}`} onClick={toggle} title="Coach mode: live tips for learning to mix">🎓 Coach</button>
+      <button className="coach-toggle" onClick={() => useApp.setState({ keyWheel: true })} title="Key wheel: which keys mix with what's on the decks">◐ Keys</button>
       {on && (
         <>
           {counter(0)}

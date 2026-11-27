@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { cmd, Song } from "../lib/api";
 import { beginDrag, consumeDragClick, useDnd } from "../lib/dnd";
 import { useApp, useEngine } from "../lib/store";
-import { camelot, compatibility } from "../lib/music";
 import { coverUrl, fmtTime } from "../lib/util";
 import { ITrash } from "./Icons";
+import { KeyChip } from "./KeyChip";
 import { playlists, promptText } from "../lib/playlists";
 
 /**
@@ -124,7 +124,6 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
         {queue.map((s, i) => {
           const ti = info[s.id];
           const key = ti?.key ? { tonic: ti.key[0], minor: ti.key[1] } : null;
-          const keyFit = key && curKey && i !== idx ? compatibility(key, { tonic: curKey[0], minor: curKey[1] }) : null;
           const bpmFar = ti?.bpm && curBpm && i !== idx ? bpmDistance(ti.bpm, curBpm) > 0.16 : false;
           const decks = deckOf(s);
           const isSel = sel.has(keyOf(s, i));
@@ -160,7 +159,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
               </div>
               <div className="q-tags">
                 {ti?.bpm != null && <span className={`q-bpm ${bpmFar ? "far" : ""}`} title={bpmFar ? "Tempo is far from the current track: Auto DJ will do a short fade rather than a beat-matched blend" : "BPM"}>{Math.round(ti.bpm)}</span>}
-                {key && <span className={`q-key ${keyFit ?? ""}`} title={keyFit ? `Key vs the current track: ${keyFit}` : "Key (Camelot)"}>{camelot(key)}</span>}
+                {key && <KeyChip k={key} against={i !== idx && curKey ? { tonic: curKey[0], minor: curKey[1] } : null} />}
               </div>
               <span className="q-dur">{fmtTime(s.duration)}</span>
               {i !== idx ? (

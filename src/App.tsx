@@ -10,9 +10,10 @@ import { ContextMenu, PromptDialog, Toasts } from "./components/ContextMenu";
 import { DragGhost } from "./components/DragGhost";
 import { FullscreenPlayer } from "./components/FullscreenPlayer";
 import { ShareDialog } from "./components/Share";
+import { KeyWheel } from "./components/KeyWheel";
 import { IBack, IDeck, IForward, ISearch } from "./components/Icons";
 import { Login } from "./views/Login";
-import { Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search, Songs } from "./views/Library";
+import { AnalysePill, Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search, Songs } from "./views/Library";
 import { DjView } from "./views/Dj";
 import { Settings } from "./views/Settings";
 import { LocalView } from "./views/Local";
@@ -34,6 +35,7 @@ export default function App() {
       <DragGhost />
       <FullscreenPlayer />
       <ShareDialog />
+      <KeyWheel />
       <Shortcuts />
       <OutputError />
     </>
@@ -103,6 +105,7 @@ function TopBar() {
         <input id="global-search" placeholder="Search artists, albums, tracks  (Ctrl+F)" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       <span className="spacer" />
+      <AnalysePill />
       <ModeSwitch />
     </div>
   );

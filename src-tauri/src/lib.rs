@@ -214,6 +214,9 @@ pub fn run() {
             commands::stems_cancel,
             commands::deck_stem,
             commands::stems_clear_cache,
+            commands::track_info,
+            commands::analyse_songs,
+            commands::analyse_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -747,3 +747,20 @@ pub fn deck_stem(core: S<'_>, deck: usize, stem: usize, gain: f32) -> R<()> {
 pub fn stems_clear_cache() {
     crate::audio::stems::clear_cache()
 }
+
+/// Known BPM / key for a list of songs (for the DJ-mode columns in track lists).
+#[tauri::command]
+pub fn track_info(core: S<'_>, ids: Vec<String>) -> std::collections::HashMap<String, crate::player::TrackInfoView> {
+    core.track_info_for(&ids)
+}
+
+/// Detect BPM / key for these songs in the background (emits `analyse` progress).
+#[tauri::command]
+pub fn analyse_songs(core: S<'_>, songs: Vec<Song>) {
+    core.analyse_songs(songs)
+}
+
+#[tauri::command]
+pub fn analyse_cancel(core: S<'_>) {
+    core.analyse_cancel()
+}
