@@ -426,6 +426,8 @@ const STEMS = ["Vocals", "Drums", "Bass", "Melody"];
 export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
   const loaded = useEngine((s) => s.snap?.decks[deck].loaded ?? false);
   const has = useEngine((s) => s.snap?.decks[deck].stems ?? false);
+  const ready = useEngine((s) => s.snap?.decks[deck].stems_ready ?? 0);
+  const auto = useApp((s) => s.player?.stems_auto ?? false);
   const gains = useEngine((s) => s.snap?.decks[deck].stem_gain ?? [1, 1, 1, 1]);
   const job = useApp((s) => s.stemJobs.find((j) => j.song_id === songId && j.state !== "done"));
   const dl = useApp((s) => s.stemModel);
@@ -446,6 +448,11 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
           );
         })}
         <button className={`stem all ${allOn ? "" : "on"}`} disabled={allOn} title="All stems back on" onClick={() => STEMS.forEach((_, k) => cmd.deckStem(deck, k, 1))}>All</button>
+        {ready < 1 && (
+          <div className="stem-fill" title={`Still separating: stems cover the first ${Math.round(ready * 100)}% of the track; after that the deck plays the full mix`}>
+            <i style={{ width: `${ready * 100}%` }} />
+          </div>
+        )}
       </div>
     );
   }
@@ -481,6 +488,8 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
   return (
     <div className="stems">
       <button className="stem-start" onClick={start} title="Split this track into vocals, drums, bass and melody (runs locally, cached afterwards)">✦ Separate stems</button>
+      <button className={`stem-auto ${auto ? "on" : ""}`} onClick={() => cmd.setStemsAuto(!auto)}
+        title={auto ? "Auto: every track loaded onto a deck is separated in the background. Click to turn off." : "Separate every track loaded onto a deck automatically, in the background"}>Auto</button>
     </div>
   );
 }

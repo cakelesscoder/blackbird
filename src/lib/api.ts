@@ -90,6 +90,8 @@ export interface PlayerView {
   /** Re-send song details to a Cast speaker on each new track. */
   cast_reload: boolean;
   cast_smooth: boolean;
+  /** DJ mode: separate stems for every track loaded onto a deck. */
+  stems_auto: boolean;
   pause_others: boolean;
   inhibit_idle: boolean;
   eq: EqSettings;
@@ -161,8 +163,10 @@ export interface DeckSnapshot {
   synced: boolean;
   level: number;
   key: { tonic: number; minor: boolean; camelot: number } | null;
-  /** Stems are separated and loaded. */
+  /** Stems are separated (or separating) and loaded. */
   stems: boolean;
+  /** How much of the track the stems cover so far (1 = finished). */
+  stems_ready: number;
   /** Stem gains: vocals, drums, bass, other. */
   stem_gain: number[];
   loop_start: number | null;
@@ -259,6 +263,7 @@ export const cmd = {
   stemsCancel: (songId: string) => invoke("stems_cancel", { songId }),
   deckStem: (deck: number, stem: number, gain: number) => invoke("deck_stem", { deck, stem, gain }),
   stemsClearCache: () => invoke("stems_clear_cache"),
+  setStemsAuto: (on: boolean) => invoke("set_stems_auto", { on }),
   analyseSongs: (songs: Song[]) => invoke("analyse_songs", { songs }),
   analyseCancel: () => invoke("analyse_cancel"),
   automixOverride: (o: { to_song: string; out_at: number | null; in_at: number; bars: number; style: string } | null) => invoke("automix_override", { o }),

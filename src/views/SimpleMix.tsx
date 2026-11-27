@@ -179,8 +179,15 @@ function Timeline({ a, b, outAt, inAt, mixSecs, onOut, onIn }: {
     const c = ref.current;
     if (!c) return;
     let raf = 0;
+    const css = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    let colA = css("--accent"), colB = css("--accent2"), themeAt = 0;
     const draw = () => {
       raf = requestAnimationFrame(draw);
+      if (performance.now() - themeAt > 1000) {
+        colA = css("--accent");
+        colB = css("--accent2");
+        themeAt = performance.now();
+      }
       const dpr = window.devicePixelRatio || 1;
       const W = Math.floor(c.clientWidth * dpr), H = Math.floor(c.clientHeight * dpr);
       if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
@@ -190,9 +197,11 @@ function Timeline({ a, b, outAt, inAt, mixSecs, onOut, onIn }: {
       const lane = LANE * dpr;
       const xOf = (tOut: number) => (tOut - t0) * pxs;
       // Mix window.
-      ctx.fillStyle = "rgba(124, 92, 255, .14)";
+      ctx.globalAlpha = 0.14;
+      ctx.fillStyle = colA;
       ctx.fillRect(xOf(out), 0, mixSecs * pxs, H);
-      const lanes: [number, number, number, string][] = [[a, 0, 0, "#7c5cff"], [b, inAt - out, lane + 10 * dpr, "#00d1b2"]];
+      ctx.globalAlpha = 1;
+      const lanes: [number, number, number, string][] = [[a, 0, 0, colA], [b, inAt - out, lane + 10 * dpr, colB]];
       for (const [deck, shift, y, col] of lanes) {
         const wd = waves[deck];
         const snap = deck === a ? da : db;
@@ -224,9 +233,9 @@ function Timeline({ a, b, outAt, inAt, mixSecs, onOut, onIn }: {
       // Fade curves across the window.
       const x0 = xOf(out), x1 = xOf(out + mixSecs);
       ctx.lineWidth = 2 * dpr;
-      ctx.strokeStyle = "#7c5cff";
+      ctx.strokeStyle = colA;
       ctx.beginPath(); ctx.moveTo(x0, 4 * dpr); ctx.lineTo(x1, lane - 4 * dpr); ctx.stroke();
-      ctx.strokeStyle = "#00d1b2";
+      ctx.strokeStyle = colB;
       ctx.beginPath(); ctx.moveTo(x0, 2 * lane + 6 * dpr); ctx.lineTo(x1, lane + 14 * dpr); ctx.stroke();
       // Playhead of the outgoing track.
       const ph = xOf(livePos(a));

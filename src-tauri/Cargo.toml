@@ -39,6 +39,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 mp3lame-encoder = "0.3"
 ort = "=2.0.0-rc.15"
 memmap2 = "0.9.12"
+libc = "0.2.191"
 
 # Decoding/DSP is painfully slow unoptimised; keep deps fast in dev builds.
 [profile.dev.package."*"]

@@ -998,3 +998,9 @@ h1.editable:hover { text-decoration: underline dotted var(--text-faint); }
 .smix-prog i { display: block; height: 100%; background: var(--accent); }
 .smix-xf { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 @container (max-width: 700px) { .smix-cards { grid-template-columns: 1fr; } .smix-arrow { display: none; } }
+.stems { position: relative; }
+.stem-fill { position: absolute; left: 0; right: 0; bottom: -5px; height: 3px; border-radius: 2px; background: var(--panel-3); overflow: hidden; }
+.stem-fill i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+.stems .stem-auto { flex: none; height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--border); font-size: .74em; font-weight: 750; color: var(--text-faint); }
+.stems .stem-auto.on { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+.stems .stem-start { flex: 1; width: auto; }

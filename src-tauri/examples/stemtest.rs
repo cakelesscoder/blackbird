@@ -14,19 +14,26 @@ fn main() -> anyhow::Result<()> {
     let t = Instant::now();
     let cancel = AtomicBool::new(false);
     let mut last = 0.0;
-    stems::separate("stemtest", &buf, 3, &cancel, |f, eta| {
+    let tl = Instant::now();
+    let mut sep = stems::Separator::load(stems::default_threads())?;
+    println!("model loaded in {:.1} s ({} threads)", tl.elapsed().as_secs_f64(), stems::default_threads());
+    let first = std::cell::Cell::new(None::<f64>);
+    stems::separate(&mut sep, "stemtest", &buf, &cancel, |_| {}, |f, eta| {
+        if first.get().is_none() {
+            first.set(Some(t.elapsed().as_secs_f64()));
+        }
         if f - last >= 0.2 || f >= 1.0 {
             last = f;
             println!("  {:3.0}%  eta {:.0}s", f * 100.0, eta.unwrap_or(0.0));
         }
     })?;
     let el = t.elapsed().as_secs_f64();
-    println!("separated in {el:.0} s ({:.2}x real time)", el / buf.length_secs());
+    println!("separated in {el:.0} s ({:.2}x real time); first chunk usable after {:.1} s", el / buf.length_secs(), first.get().unwrap_or(0.0));
     let st = stems::Stems::open("stemtest").expect("cache opens");
     println!("cache frames {} (expected {})", st.frames, (buf.length_secs() * 44100.0).round());
     // Smoothness at chunk joins: mean |step| of the vocal stem near joins vs everywhere.
-    let stride = 343_980 - 343_980 / 4;
-    let step = |i: usize| { let a = st.frame(i)[0].0; let b = st.frame(i + 1)[0].0; (a - b).abs() };
+    let stride = 343_980 - 343_980 / 10;
+    let step = |i: usize| { let a = st.frame(i).unwrap()[0].0; let b = st.frame(i + 1).unwrap()[0].0; (a - b).abs() };
     let all: f32 = (0..st.frames - 1).step_by(7).map(step).sum::<f32>() / ((st.frames - 1) / 7) as f32;
     let mut joins = Vec::new();
     let mut k = stride;
@@ -35,7 +42,7 @@ fn main() -> anyhow::Result<()> {
         k += stride;
     }
     println!("vocal |step| overall {all:.5}, around joins {:?}", joins.iter().map(|j| format!("{j:.5}")).collect::<Vec<_>>());
-    let rms = |s: usize| { let v: f32 = (0..st.frames).step_by(11).map(|i| { let x = st.frame(i)[s]; x.0 * x.0 }).sum(); (v / (st.frames / 11) as f32).sqrt() };
+    let rms = |s: usize| { let v: f32 = (0..st.frames).step_by(11).map(|i| { let x = st.frame(i).unwrap()[s]; x.0 * x.0 }).sum(); (v / (st.frames / 11) as f32).sqrt() };
     println!("rms vocals {:.4} drums {:.4} bass {:.4}", rms(0), rms(1), rms(2));
     Ok(())
 }

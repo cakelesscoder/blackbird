@@ -907,6 +907,7 @@ dependencies = [
  "dirs 5.0.1",
  "futures-util",
  "hound",
+ "libc",
  "md5",
  "mdns-sd",
  "memmap2",

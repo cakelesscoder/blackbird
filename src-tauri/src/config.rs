@@ -103,6 +103,8 @@ pub struct Settings {
     /// Re-send the current song's details to a Cast speaker when the track changes
     /// (it re-buffers, cutting off transitions it hasn't played yet).
     pub cast_reload: bool,
+    /// DJ mode: separate stems for every track that lands on a deck, in the background.
+    pub stems_auto: bool,
     /// Casting favours smooth playback (bigger head start) over low latency.
     pub cast_smooth: bool,
     /// Sharing was on when the app last closed: start it again.
@@ -127,6 +129,6 @@ impl Default for EqSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true, radio: true, cast_reload: false, share_on: false, cast_smooth: false }
+        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true, radio: true, cast_reload: false, share_on: false, cast_smooth: false, stems_auto: false }
     }
 }

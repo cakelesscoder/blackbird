@@ -26,7 +26,8 @@ const MODEL_SHA256: &str = "d05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99
 /// The model works on 343 980-sample (7.8 s) chunks of 44.1 kHz stereo.
 pub const RATE: u32 = 44_100;
 const CHUNK: usize = 343_980;
-const OVERLAP: usize = CHUNK / 4;
+/// Overlap between chunks, cross-faded (a tenth: enough to hide the seams, little wasted work).
+const OVERLAP: usize = CHUNK / 10;
 /// Model output order.
 const OUT_DRUMS: usize = 0;
 const OUT_BASS: usize = 1;
@@ -104,10 +105,13 @@ pub fn download_model(mut progress: impl FnMut(u64, u64)) -> anyhow::Result<()> 
 }
 
 /// A song's separated stems, read straight from the (memory-mapped) cache file.
+/// While a separation is running the same file fills in from the start; `ready`
+/// says how far, and beyond it the deck simply plays the original.
 pub struct Stems {
     map: memmap2::Mmap,
     /// Frames at `RATE`.
     pub frames: usize,
+    ready: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 const HEADER: usize = 16;
@@ -115,7 +119,7 @@ const HEADER: usize = 16;
 impl Stems {
     pub fn open(song_id: &str) -> Option<Arc<Stems>> {
         let f = std::fs::File::open(cache_path(song_id)).ok()?;
-        // SAFETY: the cache file is only ever replaced by rename, never modified in place.
+        // SAFETY: finished cache files are never modified (they're written under another name).
         let map = unsafe { memmap2::Mmap::map(&f) }.ok()?;
         if map.len() < HEADER || &map[..4] != b"DKST" {
             return None;
@@ -124,19 +128,67 @@ impl Stems {
         if map.len() < HEADER + frames * 12 {
             return None;
         }
-        Some(Arc::new(Stems { map, frames }))
+        Some(Arc::new(Stems { map, frames, ready: Arc::new(frames.into()) }))
     }
 
-    /// (vocals, drums, bass) stereo samples at frame `i` (44.1 kHz), zero past the end.
+    /// Frames separated so far (all of them once finished).
+    pub fn ready(&self) -> usize {
+        self.ready.load(Ordering::Acquire)
+    }
+
+    /// (vocals, drums, bass) stereo samples at frame `i` (44.1 kHz); None if not separated yet.
     #[inline(always)]
-    pub fn frame(&self, i: usize) -> [(f32, f32); 3] {
-        if i >= self.frames {
-            return [(0.0, 0.0); 3];
+    pub fn frame(&self, i: usize) -> Option<[(f32, f32); 3]> {
+        if i >= self.ready.load(Ordering::Relaxed) {
+            return None;
         }
         const S: f32 = 1.0 / 32768.0;
         let b = &self.map[HEADER + i * 12..HEADER + i * 12 + 12];
         let s = |k: usize| i16::from_le_bytes([b[k * 2], b[k * 2 + 1]]) as f32 * S;
-        [(s(0), s(1)), (s(2), s(3)), (s(4), s(5))]
+        Some([(s(0), s(1)), (s(2), s(3)), (s(4), s(5))])
+    }
+}
+
+/// A loaded separation model, kept between songs (loading it takes ~15 s).
+pub struct Separator {
+    session: ort::session::Session,
+}
+
+impl Separator {
+    /// Load the model. Runs at low priority with `threads` threads: separation uses whatever
+    /// CPU is spare, and playback and the UI always come first.
+    pub fn load(threads: usize) -> anyhow::Result<Self> {
+        if !model_ready() {
+            bail!("the stem model isn't downloaded");
+        }
+        lower_priority();
+        use ort::session::{builder::GraphOptimizationLevel, Session};
+        // Graph optimisation off: with it on, ONNX Runtime needs 3–5 GB to prepare this model,
+        // and it's barely faster.
+        fn open(threads: usize) -> ort::Result<Session> {
+            let env = ort::init().with_name("deckify-stems").build()?;
+            Ok(Session::builder(&env)?
+                .with_optimization_level(GraphOptimizationLevel::Disable)?
+                .with_intra_threads(threads)?
+                .with_memory_pattern(false)?
+                .commit_from_file(model_path())?)
+        }
+        let session = open(threads.max(1)).map_err(|e| anyhow!("couldn't load the stem model: {e}"))?;
+        Ok(Self { session })
+    }
+}
+
+/// Threads to use: most of the machine, leaving two cores for audio and the UI.
+pub fn default_threads() -> usize {
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(2).clamp(2, 6)
+}
+
+/// Make this thread (and the model's worker threads, which inherit it) low priority.
+fn lower_priority() {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
+        libc::setpriority(libc::PRIO_PROCESS, tid, 10);
     }
 }
 
@@ -177,29 +229,22 @@ fn input_at_model_rate(track: &TrackBuffer) -> (Vec<f32>, Vec<f32>) {
     (l, r)
 }
 
-/// Separate a fully loaded track and write its stem cache. `progress(fraction, eta_secs)`.
-pub fn separate(song_id: &str, track: &TrackBuffer, threads: usize, cancel: &AtomicBool, mut progress: impl FnMut(f32, Option<f64>)) -> anyhow::Result<()> {
+/// Separate a fully loaded track into its stem cache. `on_start` gets the (still filling)
+/// stems as soon as the file exists, so decks can use them as they arrive;
+/// `progress(fraction, eta_secs)`.
+pub fn separate(
+    sep: &mut Separator,
+    song_id: &str,
+    track: &TrackBuffer,
+    cancel: &AtomicBool,
+    on_start: impl FnOnce(Arc<Stems>),
+    mut progress: impl FnMut(f32, Option<f64>),
+) -> anyhow::Result<()> {
+    use ort::value::Tensor;
     if !track.is_done() {
         bail!("the track hasn't finished loading");
     }
-    if !model_ready() {
-        bail!("the stem model isn't downloaded");
-    }
-    use ort::session::{builder::GraphOptimizationLevel, Session};
-    use ort::value::Tensor;
-
-    // Graph optimisation off: with it on, ONNX Runtime needs ~5 GB to prepare this model.
-    fn open(threads: usize) -> ort::Result<Session> {
-        let env = ort::init().with_name("deckify-stems").build()?;
-        Ok(Session::builder(&env)?
-            .with_optimization_level(GraphOptimizationLevel::Disable)?
-            .with_intra_threads(threads)?
-            .with_memory_pattern(false)?
-            .commit_from_file(model_path())?)
-    }
-    let mut session = open(threads.max(1)).map_err(|e| anyhow!("couldn't load the stem model: {e}"))?;
-    let input_name = session.inputs()[0].name().to_string();
-
+    let input_name = sep.session.inputs()[0].name().to_string();
     let (inl, inr) = input_at_model_rate(track);
     let n = inl.len();
     if n == 0 {
@@ -208,34 +253,42 @@ pub fn separate(song_id: &str, track: &TrackBuffer, threads: usize, cancel: &Ato
     let stride = CHUNK - OVERLAP;
     let chunks = if n <= CHUNK { 1 } else { (n - OVERLAP).div_ceil(stride) };
 
+    // The cache file at full size up front, filled in place through a shared mapping.
     std::fs::create_dir_all(cache_dir())?;
     let path = cache_path(song_id);
     let tmp = path.with_extension("part");
-    let mut out = BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
-    out.write_all(b"DKST")?;
-    out.write_all(&CACHE_V.to_le_bytes())?;
-    out.write_all(&(n as u64).to_le_bytes())?;
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&tmp)?;
+    file.set_len((HEADER + n * 12) as u64)?;
+    // SAFETY: only this function writes the file, and readers only look below `ready`.
+    let mut wmap = unsafe { memmap2::MmapMut::map_mut(&file) }?;
+    wmap[..4].copy_from_slice(b"DKST");
+    wmap[4..8].copy_from_slice(&CACHE_V.to_le_bytes());
+    wmap[8..16].copy_from_slice(&(n as u64).to_le_bytes());
+    let ready = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let rmap = unsafe { memmap2::Mmap::map(&file) }?;
+    on_start(Arc::new(Stems { map: rmap, frames: n, ready: ready.clone() }));
 
     // Rolling overlap-add buffer for the 3 kept stems x 2 channels, covering [start, start + CHUNK).
     let mut acc = vec![[0f32; 6]; CHUNK];
     let mut written = 0usize;
     let started = Instant::now();
     let mut input = vec![0f32; 2 * CHUNK];
+    let fail = |e: anyhow::Error| {
+        let _ = std::fs::remove_file(&tmp);
+        e
+    };
     for k in 0..chunks {
         if cancel.load(Ordering::Relaxed) {
-            drop(out);
-            let _ = std::fs::remove_file(&tmp);
-            bail!("cancelled");
+            return Err(fail(anyhow!("cancelled")));
         }
         let start = k * stride;
         let len = CHUNK.min(n - start);
-        input[..CHUNK].fill(0.0);
-        input[CHUNK..].fill(0.0);
+        input.fill(0.0);
         input[..len].copy_from_slice(&inl[start..start + len]);
         input[CHUNK..CHUNK + len].copy_from_slice(&inr[start..start + len]);
-        let tensor = Tensor::from_array(([1usize, 2, CHUNK], input.clone().into_boxed_slice())).map_err(|e| anyhow!("{e}"))?;
-        let outputs = session.run(ort::inputs![input_name.as_str() => tensor]).map_err(|e| anyhow!("separation failed: {e}"))?;
-        let (_, stems) = outputs[0].try_extract_tensor::<f32>().map_err(|e| anyhow!("{e}"))?;
+        let tensor = Tensor::from_array(([1usize, 2, CHUNK], input.clone().into_boxed_slice())).map_err(|e| fail(anyhow!("{e}")))?;
+        let outputs = sep.session.run(ort::inputs![input_name.as_str() => tensor]).map_err(|e| fail(anyhow!("separation failed: {e}")))?;
+        let (_, stems) = outputs[0].try_extract_tensor::<f32>().map_err(|e| fail(anyhow!("{e}")))?;
         // stems: [1, 4, 2, CHUNK]
         let at = |s: usize, c: usize, i: usize| stems[(s * 2 + c) * CHUNK + i];
         let first = k == 0;
@@ -257,12 +310,14 @@ pub fn separate(song_id: &str, track: &TrackBuffer, threads: usize, cancel: &Ato
         }
         // Everything before the next chunk's start is final: write it and slide the buffer.
         let done_upto = if last { len } else { stride };
-        for a in &acc[..done_upto] {
-            for v in a {
-                out.write_all(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())?;
+        for (j, a) in acc[..done_upto].iter().enumerate() {
+            let o = HEADER + (written + j) * 12;
+            for (c, v) in a.iter().enumerate() {
+                wmap[o + c * 2..o + c * 2 + 2].copy_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
             }
         }
         written += done_upto;
+        ready.store(written, Ordering::Release);
         acc.copy_within(done_upto.., 0);
         let tail = CHUNK - done_upto;
         acc[tail..].fill([0.0; 6]);
@@ -271,12 +326,11 @@ pub fn separate(song_id: &str, track: &TrackBuffer, threads: usize, cancel: &Ato
         let el = started.elapsed().as_secs_f64();
         progress(frac, Some(el / frac as f64 - el));
     }
-    out.flush()?;
-    drop(out);
     if written != n {
-        let _ = std::fs::remove_file(&tmp);
-        bail!("internal error: wrote {written} of {n} frames");
+        return Err(fail(anyhow!("internal error: wrote {written} of {n} frames")));
     }
+    wmap.flush()?;
+    drop(wmap);
     std::fs::rename(&tmp, &path)?;
     prune_cache(CACHE_LIMIT, &path);
     Ok(())

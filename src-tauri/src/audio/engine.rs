@@ -349,15 +349,18 @@ impl Deck {
             let (l, r) = t.frame(k as usize);
             match stems {
                 None => (l, r),
-                Some(st) => {
-                    // other = original - vocals - drums - bass, so the mix is:
-                    let [v, d, b] = st.frame((k as f64 * sratio).round() as usize);
-                    let go = sg[3];
-                    (
-                        go * l + (sg[0] - go) * v.0 + (sg[1] - go) * d.0 + (sg[2] - go) * b.0,
-                        go * r + (sg[0] - go) * v.1 + (sg[1] - go) * d.1 + (sg[2] - go) * b.1,
-                    )
-                }
+                // other = original - vocals - drums - bass, so the mix is below. Where the
+                // stems aren't separated yet (still running), play the original.
+                Some(st) => match st.frame((k as f64 * sratio).round() as usize) {
+                    None => (l, r),
+                    Some([v, d, b]) => {
+                        let go = sg[3];
+                        (
+                            go * l + (sg[0] - go) * v.0 + (sg[1] - go) * d.0 + (sg[2] - go) * b.0,
+                            go * r + (sg[0] - go) * v.1 + (sg[1] - go) * d.1 + (sg[2] - go) * b.1,
+                        )
+                    }
+                },
             }
         };
         let (xm1, x0, x1, x2) = (get(i - 1), get(i), get(i + 1), get(i + 2));
@@ -1565,6 +1568,7 @@ impl Engine {
             analyzed_secs: d.analysis.as_ref().map_or(0.0, |a| a.covered),
             synced: d.synced,
             stems: d.stems.is_some(),
+            stems_ready: d.stems.as_ref().map_or(0.0, |s| s.ready() as f64 / s.frames.max(1) as f64) as f32,
             stem_gain: d.stem_target,
             level: d.level,
             loop_start: d.loop_.map(|l| l.0 / d.src_rate()),
@@ -1618,8 +1622,10 @@ pub struct DeckSnapshot {
     pub analyzed_secs: f64,
     /// Beat-synced to the other deck (follows its tempo and phase).
     pub synced: bool,
-    /// Stems are separated and loaded for this track.
+    /// Stems are separated (or separating) and loaded for this track.
     pub stems: bool,
+    /// How much of the track the stems cover so far (1 when finished).
+    pub stems_ready: f32,
     /// Stem gains: vocals, drums, bass, other.
     pub stem_gain: [f32; 4],
     pub level: f32,

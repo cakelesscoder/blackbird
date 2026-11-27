@@ -152,6 +152,10 @@ export function Settings() {
             <input type="checkbox" checked={player.restore_tempo} onChange={(e) => cmd.setRestoreTempo(e.target.checked)} />
             <span>Return to original tempo after mixing <span className="dim small">(Auto DJ and the Mix button ease the new track back to its own BPM)</span></span>
           </label>
+          <label className="set-row check">
+            <input type="checkbox" checked={player.stems_auto} onChange={(e) => cmd.setStemsAuto(e.target.checked)} />
+            <span>Separate stems automatically <span className="dim small">(every track loaded onto a deck in DJ mode, in the background, so stems are ready when you want them)</span></span>
+          </label>
           <div className="set-row">
             <span>DJ view <span className="dim small">(full decks, or a simple mixer for transitions and mashups)</span></span>
             <div className="seg">

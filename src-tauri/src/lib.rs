@@ -218,6 +218,7 @@ pub fn run() {
             commands::analyse_songs,
             commands::analyse_cancel,
             commands::automix_override,
+            commands::set_stems_auto,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

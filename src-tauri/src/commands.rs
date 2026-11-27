@@ -770,3 +770,8 @@ pub fn analyse_cancel(core: S<'_>) {
 pub fn automix_override(core: S<'_>, o: Option<crate::player::MixOverride>) {
     core.set_mix_override(o)
 }
+
+#[tauri::command]
+pub fn set_stems_auto(core: S<'_>, on: bool) {
+    core.set_stems_auto(on)
+}
