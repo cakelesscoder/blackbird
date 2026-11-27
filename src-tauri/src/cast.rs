@@ -34,6 +34,9 @@ pub struct Device {
     pub model: String,
     pub host: String,
     pub port: u16,
+    /// IPv6 link-local addresses need the interface they were seen on.
+    #[serde(skip)]
+    pub scope: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Default)]
@@ -88,15 +91,23 @@ pub fn discover(core: &Core, wait: Duration) -> anyhow::Result<Vec<Device>> {
         match rx.recv_timeout(left) {
             Ok(ServiceEvent::ServiceResolved(info)) => {
                 let txt = |k: &str| info.get_property_val_str(k).map(str::to_string);
-                let Some(addr) = info.get_addresses().iter().find(|a| a.is_ipv4()).or(info.get_addresses().iter().next()).cloned() else {
+                // Prefer IPv4; a speaker may first answer with only an IPv6 link-local address.
+                let addrs = info.get_addresses();
+                let pick = addrs.iter().find(|a| matches!(a, mdns_sd::ScopedIp::V4(_))).or_else(|| addrs.iter().next());
+                let Some((host, scope)) = pick.map(|a| match a {
+                    mdns_sd::ScopedIp::V6(v6) => (v6.addr().to_string(), v6.scope_id().index),
+                    other => (other.to_ip_addr().to_string(), 0),
+                }) else {
                     continue;
                 };
-                let host = addr.to_string();
                 let id = txt("id").unwrap_or_else(|| info.get_fullname().to_string());
                 let name = txt("fn").unwrap_or_else(|| info.get_fullname().split('.').next().unwrap_or("Cast device").to_string());
-                let d = Device { id, name, model: txt("md").unwrap_or_default(), host, port: info.get_port() };
-                if !found.iter().any(|f| f.id == d.id) {
-                    found.push(d);
+                let d = Device { id, name, model: txt("md").unwrap_or_default(), host, port: info.get_port(), scope };
+                match found.iter_mut().find(|f| f.id == d.id) {
+                    // Upgrade an IPv6-only entry once its IPv4 address turns up.
+                    Some(f) if f.host.contains(':') && !d.host.contains(':') => *f = d,
+                    Some(_) => {}
+                    None => found.push(d),
                 }
             }
             Ok(_) => {}
@@ -329,7 +340,11 @@ struct Channel {
 impl Channel {
     fn connect(dev: &Device) -> anyhow::Result<Self> {
         let ip: IpAddr = dev.host.parse().context("bad device address")?;
-        let tcp = TcpStream::connect_timeout(&SocketAddr::new(ip, dev.port), Duration::from_secs(5)).with_context(|| format!("couldn't reach {}", dev.name))?;
+        let sock = match ip {
+            IpAddr::V6(v6) => SocketAddr::V6(std::net::SocketAddrV6::new(v6, dev.port, 0, dev.scope)),
+            v4 => SocketAddr::new(v4, dev.port),
+        };
+        let tcp = TcpStream::connect_timeout(&sock, Duration::from_secs(5)).with_context(|| format!("couldn't reach {}", dev.name))?;
         tcp.set_read_timeout(Some(Duration::from_millis(250)))?;
         tcp.set_nodelay(true)?;
         let provider = Arc::new(rustls::crypto::ring::default_provider());

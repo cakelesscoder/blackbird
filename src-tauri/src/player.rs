@@ -110,6 +110,8 @@ pub struct Player {
     /// Radio: a lookup is running / the song it was last run for.
     radio_busy: bool,
     radio_seed: Option<String>,
+    /// Next was pressed with Auto on: mix into the next track as soon as it's ready.
+    skip_at: Option<Instant>,
     /// Restored decks: position and mixer settings to apply once enough has loaded.
     restore: [Option<DeckResume>; 2],
 }
@@ -198,6 +200,7 @@ impl Player {
             settings,
             radio_busy: false,
             radio_seed: None,
+            skip_at: None,
             restore: [None, None],
         }
     }
@@ -579,7 +582,26 @@ impl Core {
     pub fn next(self: &Arc<Self>) {
         let mut p = self.player.lock();
         if let Some(i) = p.next_index(false) {
-            self.start_index_locked(&mut p, i);
+            // Auto DJ on and something playing: mix into the next track on the next bar
+            // (beat-matched, short) instead of cutting.
+            let mixable = p.auto
+                && (p.settings.dj_mode || p.settings.crossfade >= 0.5)
+                && p.advancing.is_none()
+                && p.takeover.is_none()
+                && p.skip_at.is_none()
+                && Some(i) == p.next_index(true)
+                && {
+                    let e = self.engine.lock();
+                    e.transition.is_none() && e.decks[p.active].playing
+                };
+            if mixable {
+                p.skip_at = Some(Instant::now());
+                p.plan = None;
+                p.ramped = None;
+            } else {
+                p.skip_at = None;
+                self.start_index_locked(&mut p, i);
+            }
         }
         drop(p);
         self.emit_player();
@@ -1586,7 +1608,7 @@ impl Core {
                             None => {
                                 let cur = &e.decks[a];
                                 let cur_done = cur.track.as_ref().is_some_and(|t| t.is_done());
-                                if (cur_done || cur.remaining_secs(false) < PRELOAD_AHEAD_SECS) && !e.decks[b].playing && e.transition.is_none() {
+                                if (cur_done || cur.remaining_secs(false) < PRELOAD_AHEAD_SECS || p.skip_at.is_some()) && !e.decks[b].playing && e.transition.is_none() {
                                     load = Some((b, next_song, LoadKind::Preload, ni));
                                 }
                             }
@@ -1599,7 +1621,9 @@ impl Core {
                                     (r, nb.length_secs())
                                 };
                                 if ready && e.transition.is_none() {
+                                    let skipping = p.skip_at.is_some();
                                     let xf = p.settings.crossfade as f64;
+                                    let xf = if !skipping { xf } else if xf < 0.5 { 8.0 } else { xf.min(8.0) };
                                     let cur_len = e.decks[a].length_secs();
                                     if xf >= 0.5 && cur_len > xf * 2.5 && next_len > xf * 2.5 {
                                         let rem = e.decks[a].remaining_secs(true);
@@ -1613,7 +1637,7 @@ impl Core {
                                             let bar = d.live_bpm().map_or(m.bar_secs, |b| 240.0 / b);
                                             m.out_at.map(|o| (o - d.pos_secs()) / d.rate() <= m.lead_secs + 2.0 * bar + 1.0)
                                         }) == Some(true);
-                                        let replan = !close && (p.ramped != Some(lid) || p.plan.as_ref().map_or(true, |(id, _)| *id != lid));
+                                        let replan = skipping || !close && (p.ramped != Some(lid) || p.plan.as_ref().map_or(true, |(id, _)| *id != lid));
                                         if replan {
                                             let np = plan_mix(&e, a, b, xf, p.settings.sync_mix);
                                             let key = |m: &MixPlan| (m.out_at.map(|o| (o * 4.0).round() as i64), (m.start_secs * 4.0).round() as i64, (m.secs * 4.0).round() as i64);
@@ -1622,7 +1646,14 @@ impl Core {
                                             }
                                             p.plan = Some((lid, np));
                                         }
-                                        let plan = p.plan.as_ref().unwrap().1.clone();
+                                        let mut plan = p.plan.as_ref().unwrap().1.clone();
+                                        if skipping {
+                                            // Right now: on the next bar, no tempo ramp first.
+                                            plan.out_at = None;
+                                            plan.lead_tempo = None;
+                                            plan.quantum = if plan.on_beat { 4 } else { 1 };
+                                            plan.wait_secs = plan.bar_secs + 0.3;
+                                        }
                                         let window = plan.secs + plan.wait_secs;
                                         // Time (wall clock) until the planned handover point, if it's still ahead.
                                         let da = &e.decks[a];
@@ -1640,14 +1671,14 @@ impl Core {
                                                 p.ramped = Some(lid);
                                             }
                                         }
-                                        let due = match until {
+                                        let due = skipping || match until {
                                             // Inside the last bar before the handover: the engine starts on the next bar line.
                                             Some(u) => u <= bar_wall * 0.9,
                                             None => rem <= window,
                                         };
                                         if due && e.decks[a].playing {
                                             let mut plan = plan;
-                                            if until.is_none() && rem < window - 0.5 {
+                                            if !skipping && until.is_none() && rem < window - 0.5 {
                                                 // Got here late (slow load): no time to wait for a phrase.
                                                 plan.quantum = if rem > plan.secs + plan.bar_secs { 4 } else { 1 };
                                                 plan.secs = plan.secs.min((rem - 0.2).max(1.0));
@@ -1656,6 +1687,7 @@ impl Core {
                                             e.start_mix(a, b, plan.secs, plan.on_beat, plan.style, plan.quantum);
                                             p.advancing = Some(Pending { deck: b, load_id: lid, index: ni, song_id: next_song.id.clone() });
                                             p.plan = None;
+                                            p.skip_at = None;
                                         }
                                     } else {
                                         e.reset_mixer_channel(b);
@@ -1734,6 +1766,14 @@ impl Core {
 
         if let Some((deck, song, kind, idx)) = load {
             self.start_load(&mut p, deck, song, kind, Some(idx));
+        }
+        // A skip-mix that couldn't start (slow load, too-short track): just cut over.
+        if p.skip_at.is_some_and(|t| t.elapsed() > Duration::from_secs(10)) && p.advancing.is_none() {
+            p.skip_at = None;
+            if let Some(i) = p.next_index(true) {
+                self.start_index_locked(&mut p, i);
+                changed = true;
+            }
         }
         drop(p);
         self.media_update();
