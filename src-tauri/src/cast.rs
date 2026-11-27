@@ -124,7 +124,7 @@ pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()>
     let dev = core.cast.devices.lock().iter().find(|d| d.id == id).cloned().ok_or_else(|| anyhow!("device not found; search again"))?;
     stop(core);
     let base = crate::share::ensure_server(core)?;
-    let url = format!("{}/live.wav?k={}", base.origin, base.token);
+    let url = format!("{}/live.mp3?k={}", base.origin, base.token);
     let (tx, rx) = channel();
     *core.cast.ctl.lock() = Some(tx);
     set_status(core, |s| {
@@ -203,7 +203,7 @@ fn media(core: &Core, url: &str, base: &crate::share::Running) -> (Value, Option
         None => json!({ "metadataType": 3, "title": "Deckify", "artist": format!("Live from {host}"), "images": [{ "url": icon }] }),
     };
     (
-        json!({ "contentId": url, "contentType": "audio/wav", "streamType": "BUFFERED", "metadata": meta }),
+        json!({ "contentId": url, "contentType": "audio/mpeg", "streamType": "BUFFERED", "metadata": meta }),
         song.map(|s| s.id),
     )
 }
@@ -252,9 +252,10 @@ fn session(core: &Arc<Core>, dev: &Device, url: &str, base: &crate::share::Runni
     let mut playing = false;
     let mut last_ping = Instant::now();
     loop {
-        // New song: re-send the details so the speaker (and phones' Cast controls) show it.
-        // The speaker re-buffers the stream for a moment, so never during a mix.
-        if playing && loaded_at.elapsed() > Duration::from_secs(6) && core.player.lock().settings.cast_meta {
+        // Opt-in: re-send the details when the song changes so the speaker shows it. The
+        // speaker throws away what it has buffered (several seconds on TVs), which cuts
+        // off transitions it hasn't played yet, so this is off by default.
+        if playing && loaded_at.elapsed() > Duration::from_secs(6) && core.player.lock().settings.cast_reload {
             let now = core.now_playing().1.map(|s| s.id);
             if now.is_some() && now != loaded_id && core.engine.lock().transition.is_none() {
                 loaded_id = load(&mut ch)?;

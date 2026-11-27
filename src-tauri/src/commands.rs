@@ -664,6 +664,6 @@ pub fn set_radio(core: S<'_>, on: bool) {
 }
 
 #[tauri::command]
-pub fn set_cast_meta(core: S<'_>, on: bool) {
-    core.set_cast_meta(on)
+pub fn set_cast_reload(core: S<'_>, on: bool) {
+    core.set_cast_reload(on)
 }

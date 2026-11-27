@@ -243,7 +243,7 @@ $("play").onclick = () => cmd("toggle");
 const audio = $("audio");
 $("listen").onclick = () => {
   if (audio.paused) {
-    audio.src = "/live.wav?k=" + KEY + "&t=" + Date.now();
+    audio.src = "/live.mp3?k=" + KEY + "&t=" + Date.now();
     audio.play().then(() => $("listen").classList.add("on")).catch(() => toast("This browser can't play the live stream"));
   } else { audio.pause(); audio.removeAttribute("src"); audio.load(); $("listen").classList.remove("on"); }
 };

@@ -88,7 +88,7 @@ export interface PlayerView {
   /** Auto DJ continues past the queue with similar songs. */
   radio: boolean;
   /** Re-send song details to a Cast speaker on each new track. */
-  cast_meta: boolean;
+  cast_reload: boolean;
   pause_others: boolean;
   inhibit_idle: boolean;
   eq: EqSettings;
@@ -232,7 +232,7 @@ export const cmd = {
   setNormalize: (mode: string) => invoke("set_normalize", { mode }),
   setRestoreTempo: (on: boolean) => invoke("set_restore_tempo", { on }),
   setRadio: (on: boolean) => invoke("set_radio", { on }),
-  setCastMeta: (on: boolean) => invoke("set_cast_meta", { on }),
+  setCastReload: (on: boolean) => invoke("set_cast_reload", { on }),
   setMediaBehaviour: (otherMedia: string, pauseOthers: boolean, inhibitIdle: boolean) =>
     invoke("set_media_behaviour", { otherMedia, pauseOthers, inhibitIdle }),
 

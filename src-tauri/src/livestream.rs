@@ -1,12 +1,14 @@
-//! Live stream of the master mix as an endless 16-bit WAV over HTTP, for casting
-//! to a speaker and for "listen on this phone" in the share page.
+//! Live stream of the master mix over HTTP, for casting to a speaker and for
+//! "listen on this phone" in the share page.
 //!
-//! The audio thread pushes samples into a lock-free ring (only while someone is
-//! listening); a pump thread turns them into PCM bytes and fans them out to
-//! every listener. A slow listener just misses chunks; it never stalls the others.
+//! The audio thread pushes samples into a lock-free ring (only while the stream
+//! is wanted); a pump thread encodes them and fans the bytes out to every
+//! listener. Two formats: MP3 (256 kbit/s CBR, what Cast devices and phones
+//! handle best, ~1/5 of the bandwidth) and raw 16-bit WAV. A slow listener
+//! just misses chunks; it never stalls the others.
 
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,19 +19,26 @@ use crate::player::Core;
 
 type Chunk = Arc<Vec<u8>>;
 
-/// Seconds of audio a new listener gets straight away.
-const BACKLOG_SECS: usize = 3;
+/// Seconds of audio a new listener gets straight away, so it starts with a full
+/// buffer and Wi-Fi hiccups don't drain it (the stream only arrives in real time).
+const BACKLOG_SECS: usize = 2;
+const MP3_KBPS: usize = 256;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Format {
+    Mp3,
+    Wav,
+}
 
 #[derive(Default)]
 pub struct Hub {
-    listeners: Mutex<Vec<SyncSender<Chunk>>>,
+    listeners: Mutex<Vec<(Format, SyncSender<Chunk>)>>,
     pumping: AtomicBool,
-    /// Keep the stream (and its backlog) running with nobody connected yet, e.g. while a
-    /// speaker is being set up, so it gets a full cushion the moment it connects.
-    holders: std::sync::atomic::AtomicUsize,
-    /// The last ~3 s, sent to a new listener straight away so it starts with a cushion
-    /// and Wi-Fi hiccups don't drain its buffer (the stream only ever arrives in real time).
-    recent: Mutex<std::collections::VecDeque<Chunk>>,
+    /// Keep the stream (and its backlog) running with nobody connected yet, e.g.
+    /// while a speaker is being set up, so it gets a full cushion when it connects.
+    holders: AtomicUsize,
+    recent_mp3: Mutex<std::collections::VecDeque<Chunk>>,
+    recent_wav: Mutex<std::collections::VecDeque<Chunk>>,
 }
 
 impl Hub {
@@ -37,18 +46,38 @@ impl Hub {
         self.listeners.lock().len()
     }
 
-    /// Start receiving the mix. Returns the WAV stream reader (header first).
-    pub fn subscribe(core: &Arc<Core>) -> LiveReader {
+    /// Start receiving the mix. Returns the stream reader (backlog first).
+    pub fn subscribe(core: &Arc<Core>, fmt: Format) -> LiveReader {
         let rate = core.engine.lock().out_rate;
-        // ~2.7 s of 20 ms chunks queued per listener before we start dropping.
+        // ~10 s of chunks queued per listener before we start dropping.
         let (tx, rx) = sync_channel(512);
-        core.live.listeners.lock().push(tx);
-        ensure_pump(core, rate);
-        let mut buf = wav_header(rate);
-        for c in core.live.recent.lock().iter() {
-            buf.extend_from_slice(c);
+        let mut buf = match fmt {
+            Format::Wav => wav_header(rate),
+            Format::Mp3 => Vec::new(),
+        };
+        {
+            // Take the backlog and register under the listeners lock (the pump updates
+            // both under it), so nothing is missed or sent twice.
+            let mut l = core.live.listeners.lock();
+            let recent = match fmt {
+                Format::Mp3 => core.live.recent_mp3.lock(),
+                Format::Wav => core.live.recent_wav.lock(),
+            };
+            for c in recent.iter() {
+                buf.extend_from_slice(c);
+            }
+            drop(recent);
+            l.push((fmt, tx));
         }
+        ensure_pump(core, rate);
         LiveReader { buf, pos: 0, rx }
+    }
+
+    pub fn hold(core: &Arc<Core>) -> Hold {
+        core.live.holders.fetch_add(1, Ordering::AcqRel);
+        let rate = core.engine.lock().out_rate;
+        ensure_pump(core, rate);
+        Hold(core.clone())
     }
 }
 
@@ -58,15 +87,6 @@ pub struct Hold(Arc<Core>);
 impl Drop for Hold {
     fn drop(&mut self) {
         self.0.live.holders.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-impl Hub {
-    pub fn hold(core: &Arc<Core>) -> Hold {
-        core.live.holders.fetch_add(1, Ordering::AcqRel);
-        let rate = core.engine.lock().out_rate;
-        ensure_pump(core, rate);
-        Hold(core.clone())
     }
 }
 
@@ -80,51 +100,85 @@ fn ensure_pump(core: &Arc<Core>, rate: u32) {
     }
 }
 
+fn mp3_encoder(rate: u32) -> Option<mp3lame_encoder::Encoder> {
+    use mp3lame_encoder::{Bitrate, Builder, Mode, Quality};
+    let mut b = Builder::new()?;
+    b.set_num_channels(2).ok()?;
+    b.set_sample_rate(rate).ok()?;
+    b.set_brate(Bitrate::Kbps256).ok()?;
+    b.set_mode(Mode::JointStereo).ok()?;
+    b.set_quality(Quality::Good).ok()?;
+    b.build().ok()
+}
+
+fn push_recent(q: &Mutex<std::collections::VecDeque<Chunk>>, c: &Chunk, limit: usize) {
+    let mut r = q.lock();
+    r.push_back(c.clone());
+    let mut total: usize = r.iter().map(|c| c.len()).sum();
+    while total > limit {
+        total -= r.pop_front().map_or(0, |c| c.len());
+    }
+}
+
 fn pump(core: Arc<Core>, rate: u32) {
     let (prod, mut cons) = rtrb::RingBuffer::<f32>::new(rate as usize * 2);
     core.engine.lock().broadcast = Some(prod);
+    let mut enc = mp3_encoder(rate);
+    if enc.is_none() {
+        eprintln!("livestream: MP3 encoder unavailable");
+    }
+    let mut pcm: Vec<i16> = Vec::new();
     loop {
         std::thread::sleep(Duration::from_millis(20));
         let n = cons.slots() & !1;
         if n > 0 {
-            let mut bytes = Vec::with_capacity(n * 2);
             if cons.slots() >= rate as usize * 2 - 64 {
                 eprintln!("livestream: engine ring overflowed (pump stalled)");
             }
+            pcm.clear();
             if let Ok(chunk) = cons.read_chunk(n) {
                 let (a, b) = chunk.as_slices();
-                for &x in a.iter().chain(b) {
-                    bytes.extend_from_slice(&((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
-                }
+                pcm.extend(a.iter().chain(b).map(|&x| (x.clamp(-1.0, 1.0) * 32767.0) as i16));
                 chunk.commit_all();
             }
-            let chunk = Arc::new(bytes);
-            {
-                let mut r = core.live.recent.lock();
-                r.push_back(chunk.clone());
-                let limit = rate as usize * 4 * BACKLOG_SECS;
-                let mut total: usize = r.iter().map(|c| c.len()).sum();
-                while total > limit {
-                    total -= r.pop_front().map_or(0, |c| c.len());
-                }
+            let wav: Chunk = Arc::new(pcm.iter().flat_map(|s| s.to_le_bytes()).collect());
+            let mp3: Option<Chunk> = enc.as_mut().and_then(|e| {
+                let mut out = Vec::with_capacity(mp3lame_encoder::max_required_buffer_size(pcm.len() / 2));
+                e.encode_to_vec(mp3lame_encoder::InterleavedPcm(&pcm[..]), &mut out).ok()?;
+                (!out.is_empty()).then(|| Arc::new(out))
+            });
+            let mut l = core.live.listeners.lock();
+            push_recent(&core.live.recent_wav, &wav, rate as usize * 4 * BACKLOG_SECS);
+            if let Some(m) = &mp3 {
+                push_recent(&core.live.recent_mp3, m, MP3_KBPS * 1000 / 8 * BACKLOG_SECS);
             }
             let mut full = 0;
-            core.live.listeners.lock().retain(|tx| match tx.try_send(chunk.clone()) {
-                Err(TrySendError::Disconnected(_)) => false,
-                Err(TrySendError::Full(_)) => {
-                    full += 1;
-                    true
+            l.retain(|(fmt, tx)| {
+                let c = match fmt {
+                    Format::Wav => &wav,
+                    Format::Mp3 => match &mp3 {
+                        Some(m) => m,
+                        None => return true, // the encoder is still filling a frame
+                    },
+                };
+                match tx.try_send(c.clone()) {
+                    Err(TrySendError::Disconnected(_)) => false,
+                    Err(TrySendError::Full(_)) => {
+                        full += 1;
+                        true
+                    }
+                    Ok(()) => true,
                 }
-                Ok(()) => true,
             });
             if full > 0 {
-                eprintln!("livestream: dropped a chunk for {full} slow listener(s)");
+                eprintln!("livestream: dropped audio for {full} slow listener(s)");
             }
         }
         let l = core.live.listeners.lock();
         if l.is_empty() && core.live.holders.load(Ordering::Acquire) == 0 {
             core.engine.lock().broadcast = None;
-            core.live.recent.lock().clear();
+            core.live.recent_wav.lock().clear();
+            core.live.recent_mp3.lock().clear();
             core.live.pumping.store(false, Ordering::Release);
             return;
         }

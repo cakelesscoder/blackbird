@@ -204,7 +204,7 @@ pub fn run() {
             commands::cast_volume,
             commands::cast_mute_local,
             commands::set_radio,
-            commands::set_cast_meta,
+            commands::set_cast_reload,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

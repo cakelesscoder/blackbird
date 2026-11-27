@@ -218,11 +218,13 @@ fn handle(core: &Arc<Core>, key: &str, mut req: Request) {
             let _ = req.respond(Response::from_data(ICON).with_header(header("Content-Type", "image/png")));
             return;
         }
-        (Method::Get, "/live.wav") if authed => {
-            let r = crate::livestream::Hub::subscribe(core);
+        (Method::Get, "/live.mp3" | "/live.wav") if authed => {
+            use crate::livestream::{Format, Hub};
+            let (fmt, mime) = if path == "/live.wav" { (Format::Wav, "audio/wav") } else { (Format::Mp3, "audio/mpeg") };
+            let r = Hub::subscribe(core, fmt);
             let resp = Response::new(
                 tiny_http::StatusCode(200),
-                vec![header("Content-Type", "audio/wav"), header("Cache-Control", "no-store"), header("Access-Control-Allow-Origin", "*")],
+                vec![header("Content-Type", mime), header("Cache-Control", "no-store"), header("Access-Control-Allow-Origin", "*")],
                 r,
                 None,
                 None,

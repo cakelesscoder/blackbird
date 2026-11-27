@@ -133,7 +133,7 @@ pub struct PlayerView {
     pub normalize: String,
     pub restore_tempo: bool,
     pub radio: bool,
-    pub cast_meta: bool,
+    pub cast_reload: bool,
     pub pause_others: bool,
     pub inhibit_idle: bool,
     pub eq: crate::config::EqSettings,
@@ -222,7 +222,7 @@ impl Player {
             normalize: self.settings.normalize.clone(),
             restore_tempo: self.settings.restore_tempo,
             radio: self.settings.radio,
-            cast_meta: self.settings.cast_meta,
+            cast_reload: self.settings.cast_reload,
             pause_others: self.settings.pause_others,
             inhibit_idle: self.settings.inhibit_idle,
             eq: self.settings.eq.clone(),
@@ -696,8 +696,8 @@ impl Core {
         self.emit_player();
     }
 
-    pub fn set_cast_meta(&self, on: bool) {
-        self.player.lock().settings.cast_meta = on;
+    pub fn set_cast_reload(&self, on: bool) {
+        self.player.lock().settings.cast_reload = on;
         self.save_settings();
         self.emit_player();
     }
@@ -1608,7 +1608,10 @@ impl Core {
                             None => {
                                 let cur = &e.decks[a];
                                 let cur_done = cur.track.as_ref().is_some_and(|t| t.is_done());
-                                if (cur_done || cur.remaining_secs(false) < PRELOAD_AHEAD_SECS || p.skip_at.is_some()) && !e.decks[b].playing && e.transition.is_none() {
+                                // In DJ mode the next track goes onto the free deck early, so you can see
+                                // (and the Auto DJ can plan) the next mix well ahead.
+                                let early = p.settings.dj_mode && cur.pos_secs() > 8.0;
+                                if (cur_done || early || cur.remaining_secs(false) < PRELOAD_AHEAD_SECS || p.skip_at.is_some()) && !e.decks[b].playing && e.transition.is_none() {
                                     load = Some((b, next_song, LoadKind::Preload, ni));
                                 }
                             }
