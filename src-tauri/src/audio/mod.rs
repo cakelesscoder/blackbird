@@ -9,6 +9,7 @@ pub mod net;
 pub mod recorder;
 pub mod sampler;
 pub mod spectrum;
+pub mod structure;
 pub mod tempo;
 pub mod output;
 pub mod track;

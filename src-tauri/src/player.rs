@@ -19,6 +19,7 @@ use symphonia::core::io::MediaSource;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::audio::analysis::{Analyzer, Known};
+use crate::audio::structure::cues;
 use crate::audio::track::TrackBuffer;
 use crate::audio::decode::decode_progressive;
 use crate::audio::engine::{octave_ratio, Engine, EngineSnapshot, MixStyle};
@@ -130,6 +131,21 @@ pub struct PlayerView {
     pub hotcues: [Vec<Option<f64>>; 2],
     /// What's known (from earlier analysis) about songs in the queue: id -> info.
     pub track_info: std::collections::HashMap<String, TrackInfoView>,
+    /// The Auto DJ's plan for the next mix, once it has one.
+    pub automix: Option<AutoMixView>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct AutoMixView {
+    pub to: usize,
+    /// Outgoing position where the mix starts (None: as late as fits).
+    pub out_at: Option<f64>,
+    /// Where the incoming track starts.
+    pub in_at: f64,
+    pub secs: f64,
+    pub style: String,
+    pub sync: bool,
+    pub reason: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -202,6 +218,15 @@ impl Player {
                     .unwrap_or_else(|| vec![None; HOTCUES])
             }),
             track_info: Default::default(),
+            automix: self.plan.as_ref().filter(|_| self.auto && self.settings.crossfade >= 0.5).map(|(_, m)| AutoMixView {
+                to: 1 - self.active,
+                out_at: m.out_at,
+                in_at: m.start_secs,
+                secs: m.secs,
+                style: format!("{:?}", m.style),
+                sync: m.sync,
+                reason: m.reason.clone(),
+            }),
         }
     }
 
@@ -1379,20 +1404,39 @@ impl Core {
                                         // Re-planned each tick until the ramp has begun (tempos may still be settling).
                                         let replan = p.ramped != Some(lid) || p.plan.as_ref().map_or(true, |(id, _)| *id != lid);
                                         if replan {
-                                            p.plan = Some((lid, plan_mix(&e, a, b, xf, p.settings.sync_mix)));
+                                            let np = plan_mix(&e, a, b, xf, p.settings.sync_mix);
+                                            let key = |m: &MixPlan| (m.out_at.map(|o| (o * 4.0).round() as i64), (m.start_secs * 4.0).round() as i64, (m.secs * 4.0).round() as i64);
+                                            if p.plan.as_ref().map_or(true, |(id, old)| *id != lid || key(old) != key(&np)) {
+                                                changed = true;
+                                            }
+                                            p.plan = Some((lid, np));
                                         }
                                         let plan = p.plan.as_ref().unwrap().1.clone();
                                         let window = plan.secs + plan.wait_secs;
+                                        // Time (wall clock) until the planned handover point, if it's still ahead.
+                                        let da = &e.decks[a];
+                                        let until = plan.out_at.map(|o| (o - da.pos_secs()) / da.rate()).filter(|u| *u > -0.05);
+                                        let bar_wall = da.live_bpm().map_or(plan.bar_secs, |b| 240.0 / b);
+                                        let lead_due = match until {
+                                            Some(u) => u <= plan.lead_secs + 0.05,
+                                            None => rem <= window + plan.lead_secs,
+                                        };
                                         if let Some(lead) = plan.lead_tempo {
-                                            if p.ramped != Some(lid) && rem <= window + plan.lead_secs && e.decks[a].playing {
+                                            if p.ramped != Some(lid) && lead_due && e.decks[a].playing {
                                                 // Meet in the middle: ease the outgoing track toward the next one's tempo first.
-                                                e.glide_tempo(a, lead, plan.lead_secs.min((rem - window).max(2.0)));
+                                                let left = until.unwrap_or(rem - window);
+                                                e.glide_tempo(a, lead, plan.lead_secs.min(left.max(2.0)));
                                                 p.ramped = Some(lid);
                                             }
                                         }
-                                        if rem <= window && e.decks[a].playing {
+                                        let due = match until {
+                                            // Inside the last bar before the handover: the engine starts on the next bar line.
+                                            Some(u) => u <= bar_wall * 0.9,
+                                            None => rem <= window,
+                                        };
+                                        if due && e.decks[a].playing {
                                             let mut plan = plan;
-                                            if rem < window - 0.5 {
+                                            if until.is_none() && rem < window - 0.5 {
                                                 // Got here late (slow load): no time to wait for a phrase.
                                                 plan.quantum = if rem > plan.secs + plan.bar_secs { 4 } else { 1 };
                                                 plan.secs = plan.secs.min((rem - 0.2).max(1.0));
@@ -1598,6 +1642,11 @@ pub struct MixPlan {
     pub lead_secs: f64,
     /// Where the incoming track starts (seconds).
     pub start_secs: f64,
+    /// Where in the outgoing track the mix starts (its position, seconds), chosen
+    /// from the track structure. None: mix at the end, as late as fits.
+    pub out_at: Option<f64>,
+    /// Why these points were chosen (shown in the UI).
+    pub reason: String,
 }
 
 /// Up to this tempo difference the incoming track simply follows the outgoing one.
@@ -1629,11 +1678,15 @@ pub fn plan_mix(e: &Engine, a: usize, b: usize, xf: f64, sync: bool) -> MixPlan 
         lead_tempo: None,
         lead_secs: 0.0,
         start_secs: intro,
+        out_at: None,
+        reason: String::new(),
     };
     let (Some(ob), Some(ib), Some(an)) = (da.live_bpm(), db.bpm(), db.analysis.as_ref()) else { return plan };
     if !sync {
         return plan;
     }
+    let ca = da.analysis.as_ref().and_then(|x| cues(x));
+    let cb = cues(an);
     // First downbeat of the incoming track at/after its audible start.
     let period = 60.0 / ib;
     let k = ((intro - an.beat_offset) / period - 1e-6).ceil().max(0.0);
@@ -1650,6 +1703,11 @@ pub fn plan_mix(e: &Engine, a: usize, b: usize, xf: f64, sync: bool) -> MixPlan 
         plan.quantum = 4;
         plan.bar_secs = 240.0 / ob;
         plan.wait_secs = plan.bar_secs + 0.3;
+        if let Some(bi) = cb.as_ref().and_then(|c| c.beat_in).filter(|&t| t > plan.start_secs && t < 90.0) {
+            plan.start_secs = bi;
+        }
+        let content = plan.secs * da.rate();
+        place_out(&mut plan, da, ca.as_ref(), content);
         return plan;
     }
     plan.sync = true;
@@ -1675,7 +1733,52 @@ pub fn plan_mix(e: &Engine, a: usize, b: usize, xf: f64, sync: bool) -> MixPlan 
     plan.style = if bars >= 4.0 { MixStyle::BassSwap } else { MixStyle::Fade };
     plan.quantum = 16;
     plan.wait_secs = 4.0 * bar + 0.3;
+
+    // Incoming: skip a beatless intro (nothing to beat-match), and if there's a
+    // drop, start so it lands right as the mix completes.
+    let b_bar = 240.0 / ib;
+    let mut why = Vec::new();
+    if let Some(cb) = &cb {
+        if let Some(bi) = cb.beat_in.filter(|&t| t > plan.start_secs + 1e-6 && t < 120.0) {
+            plan.start_secs = bi;
+            why.push("skips the beatless intro");
+        }
+        if let Some(drop) = cb.drop {
+            let s = drop - bars * b_bar;
+            if s >= plan.start_secs - 1e-6 {
+                plan.start_secs = s;
+                why.push("drop lands as the mix ends");
+            }
+        }
+    }
+    let rate_a = plan.lead_tempo.map_or(da.rate(), |t| t * (da.rate() / da.tempo.max(1e-6)));
+    let content = plan.secs * rate_a;
+    place_out(&mut plan, da, ca.as_ref(), content);
+    if plan.out_at.is_some() && !plan.reason.is_empty() {
+        why.insert(0, "mixes out at the outro");
+    }
+    plan.reason = why.join(", ");
     plan
+}
+
+/// Choose where the outgoing track hands over: at the start of its outro if it
+/// has one (skipping a long tail), otherwise on the last phrase line that leaves
+/// room for the whole mix. `content` is how much of the outgoing track the mix covers.
+fn place_out(plan: &mut MixPlan, da: &crate::audio::engine::Deck, ca: Option<&crate::audio::structure::Cues>, content: f64) {
+    let Some(c) = ca else { return };
+    let pos = da.pos_secs();
+    let end = c.end;
+    // Leave time to wait for the bar and to ease the tempo.
+    let earliest = pos + (plan.lead_secs + plan.bar_secs) * da.rate();
+    let fits = |t: f64| t >= earliest && t + content <= end + 0.5 * c.bar_secs;
+    plan.out_at = c.outro.filter(|&t| fits(t)).inspect(|_| plan.reason = "outro".into()).or_else(|| {
+        c.phrases.iter().rev().copied().find(|&t| fits(t) && t + content >= end - 16.0 * c.bar_secs)
+    });
+    if plan.out_at.is_some() {
+        // Bar-aligned handover: start on the bar line itself.
+        plan.quantum = 4;
+        plan.wait_secs = plan.bar_secs + 0.3;
+    }
 }
 
 /// Put the incoming deck in position for `plan`.
@@ -1765,5 +1868,53 @@ mod tests {
         // Beat-matching off: a plain crossfade of the requested length.
         let p = plan_mix(&e, 0, 1, 12.0, false);
         assert!(p.style == MixStyle::Fade && p.secs == 12.0 && !p.on_beat);
+    }
+
+    /// 120 BPM tracks built from (bars, low, overall) energy sections.
+    fn structured(a: &[(usize, u8, u8)], b: &[(usize, u8, u8)]) -> Engine {
+        use crate::audio::analysis::WAVE_BINS_PER_SEC;
+        let mut e = Engine::new(48000);
+        for (d, sections) in [(0usize, a), (1, b)] {
+            let mut wave = Vec::new();
+            for &(bars, low, en) in sections {
+                for _ in 0..bars * 2 * WAVE_BINS_PER_SEC {
+                    wave.extend_from_slice(&[en, low, en / 2, en / 3]);
+                }
+            }
+            let secs = wave.len() as f64 / 4.0 / WAVE_BINS_PER_SEC as f64;
+            let n = (secs * 48000.0) as usize;
+            let t = TrackBuffer::new(48000, n, n, Arc::new(AtomicBool::new(false)));
+            t.push(&vec![0i16; n * 2]);
+            t.finish();
+            e.load(d, Arc::new(t), d as u64 + 1);
+            e.set_analysis(d, d as u64 + 1, Arc::new(Analysis {
+                bpm: Some(120.0), detected_bpm: Some(120.0), detected_offset: 0.0, key: None, onset: vec![], beat_offset: 0.0,
+                waveform: wave, intro_start: 0.0, outro_end: secs, partial: false, covered: secs,
+            }));
+        }
+        e
+    }
+
+    #[test]
+    fn mixes_out_at_the_outro_and_drops_the_next_track_on_time() {
+        // Outgoing: full energy until a 24-bar outro at bar 96 (192 s).
+        let a = [(8, 120, 110), (88, 240, 230), (24, 110, 100)];
+        // Incoming: 16 beatless bars, 16 with kick, drop at bar 32 (64 s).
+        let b = [(16, 10, 60), (16, 150, 130), (64, 240, 230)];
+        let e = structured(&a, &b);
+        let p = plan_mix(&e, 0, 1, 16.0, true);
+        assert_eq!(p.out_at, Some(192.0), "{p:?}");
+        // 16 s ~ 8 bars of 2 s: the incoming starts 8 bars before its drop.
+        assert!((p.secs - 16.0).abs() < 1e-9);
+        assert!((p.start_secs - 48.0).abs() < 1e-9, "{}", p.start_secs);
+        assert_eq!(p.quantum, 4);
+
+        // No outro (full energy to the end): hand over on the last phrase that fits.
+        let a = [(8, 120, 110), (96, 240, 230)];
+        let e = structured(&a, &b);
+        let p = plan_mix(&e, 0, 1, 16.0, true);
+        let out = p.out_at.unwrap();
+        assert!(out + 16.0 <= 208.0 && out >= 208.0 - 32.0 - 16.0, "{out}");
+        assert_eq!((out / 2.0) % 8.0, 0.0, "on a phrase line");
     }
 }
