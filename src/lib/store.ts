@@ -48,10 +48,8 @@ interface AppState {
   fullscreen: boolean;
   /** Element the now-playing view grew out of (it shrinks back into it). */
   npFrom: HTMLElement | null;
-  /** Deck shown (DJ mode: the one whose cover was clicked). */
-  npDeck: number | null;
   npClosing: boolean;
-  openNowPlaying: (from?: HTMLElement | null, deck?: number) => void;
+  openNowPlaying: (from?: HTMLElement | null) => void;
   closeNowPlaying: () => void;
   shareOpen: boolean;
   cast: CastStatus | null;
@@ -83,9 +81,8 @@ export const useApp = create<AppState>((set, get) => ({
   localVersion: 0,
   fullscreen: false,
   npFrom: null,
-  npDeck: null,
   npClosing: false,
-  openNowPlaying: (from, deck) => set({ fullscreen: true, npClosing: false, npFrom: from ?? null, npDeck: deck ?? null }),
+  openNowPlaying: (from) => set({ fullscreen: true, npClosing: false, npFrom: from ?? null }),
   closeNowPlaying: () => get().fullscreen && set({ npClosing: true }),
   shareOpen: false,
   cast: null,

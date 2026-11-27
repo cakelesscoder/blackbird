@@ -26,8 +26,9 @@ export function FullscreenPlayer() {
 function NowPlaying() {
   const p = useApp((s) => s.player);
   const closing = useApp((s) => s.npClosing);
-  const npDeck = useApp((s) => s.npDeck);
-  const active = npDeck ?? p?.active ?? 0;
+  // The deck you're hearing: the only one playing, or the master deck if both (or neither) are.
+  const playingDecks = useEngine((s) => (s.snap ? s.snap.decks.map((d) => d.playing && d.loaded) : [false, false]).join());
+  const active = playingDecks === "true,false" ? 0 : playingDecks === "false,true" ? 1 : p?.active ?? 0;
   const playing = useEngine((s) => s.snap?.decks.some((d) => d.playing) ?? false);
   const viz = useViz();
   const [side, setSide] = useState<"lyrics" | "queue" | null>(() => (localStorage.getItem("deckify-np-side") as "lyrics" | "queue" | null) || "lyrics");
@@ -159,6 +160,10 @@ function NowPlaying() {
 
 // ---------------- lyrics ----------------
 
+function lyricOffsets(): Record<string, number> {
+  try { return JSON.parse(localStorage.getItem("deckify-lyric-offsets") ?? "{}"); } catch { return {}; }
+}
+
 function LyricsPane({ song, deck }: { song: Song | null; deck: number }) {
   const [online, setOnline] = useState(() => localStorage.getItem("deckify-lyrics-online") !== "off");
   const [ly, setLy] = useState<Lyrics | null>(null);
@@ -166,6 +171,19 @@ function LyricsPane({ song, deck }: { song: Song | null; deck: number }) {
   const [cur, setCur] = useState(-1);
   const box = useRef<HTMLDivElement>(null);
   const userScroll = useRef(0);
+  // Per-song timing nudge (seconds; positive = lines arrive earlier).
+  const [off, setOff] = useState(0);
+  useEffect(() => setOff(song ? lyricOffsets()[song.id] ?? 0 : 0), [song?.id]);
+  const nudge = (d: number) => {
+    if (!song) return;
+    const v = Math.round((off + d) * 100) / 100;
+    setOff(v);
+    const all = lyricOffsets();
+    if (v) all[song.id] = v; else delete all[song.id];
+    localStorage.setItem("deckify-lyric-offsets", JSON.stringify(all));
+  };
+  const offRef = useRef(0);
+  offRef.current = off;
 
   const load = useCallback((refresh = false) => {
     if (!song) { setLy(null); return; }
@@ -179,7 +197,7 @@ function LyricsPane({ song, deck }: { song: Song | null; deck: number }) {
     if (!ly?.synced) return;
     let raf = 0, last = -2;
     const loop = () => {
-      const t = livePos(deck) + 0.2;
+      const t = livePos(deck) + 0.1 + offRef.current;
       let i = -1;
       for (let k = 0; k < ly.lines.length; k++) { if ((ly.lines[k].t ?? 0) <= t) i = k; else break; }
       if (i !== last) { last = i; setCur(i); }
@@ -215,7 +233,7 @@ function LyricsPane({ song, deck }: { song: Song | null; deck: number }) {
     body = ly.lines.map((l, i) => (
       <div key={i} data-i={i}
         className={`ly-line ${ly.synced ? (i === cur ? "cur" : i < cur ? "past" : "") : "plain"} ${l.text.trim() ? "" : "gap"}`}
-        onClick={() => ly.synced && l.t != null && cmd.seek(l.t)}>
+        onClick={() => ly.synced && l.t != null && cmd.seek(Math.max(0, l.t - off))}>
         {l.text.trim() || "♪"}
       </div>
     ));
@@ -230,6 +248,13 @@ function LyricsPane({ song, deck }: { song: Song | null; deck: number }) {
       <div className="ly-foot dim">
         {ly?.lines.length ? <span>{ly.synced ? "Synced" : "Unsynced"} lyrics · {ly.source}</span> : <span />}
         <span className="ly-acts">
+          {ly?.synced && (
+            <span className="ly-nudge" title="Lyrics out of time? Nudge them (saved for this song)">
+              <button className="btn small" onClick={() => nudge(-0.25)}>Later</button>
+              <button className="ly-off" onClick={() => nudge(-off)} title="Reset">{off ? `${off > 0 ? "+" : ""}${off.toFixed(2)} s` : "±0"}</button>
+              <button className="btn small" onClick={() => nudge(0.25)}>Earlier</button>
+            </span>
+          )}
           <label className="check" title="Look up lyrics on lrclib.net when the server has none"><input type="checkbox" checked={online} onChange={toggleOnline} /> Online</label>
           <button className="icon-btn" title="Look again" onClick={() => load(true)}><IRefresh size={14} /></button>
         </span>

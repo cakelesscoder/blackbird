@@ -111,7 +111,7 @@ export interface LyricLine { t: number | null; text: string }
 export interface Lyrics { source: string; synced: boolean; instrumental: boolean; lines: LyricLine[] }
 
 export interface SharePerms { queue: boolean; playback: boolean; mix: boolean }
-export interface ShareStatus { on: boolean; url: string | null; qr_svg: string | null; perms: SharePerms; clients: string[]; listeners: number }
+export interface ShareStatus { on: boolean; url: string | null; qr_svg: string | null; perms: SharePerms; clients: string[]; listeners: number; firewall: string | null; subnet: string | null }
 export interface CastDevice { id: string; name: string; model: string; host: string; port: number }
 export interface CastStatus { state: "idle" | "connecting" | "playing" | "error"; device: CastDevice | null; error: string | null; volume: number; mute_local: boolean }
 

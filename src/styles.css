@@ -595,6 +595,8 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .ly-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 40px 0; color: var(--text-dim); font-size: 1.1em; text-align: center; }
 .ly-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 14px; font-size: .82em; border-top: 1px solid var(--border); }
 .ly-acts { display: flex; align-items: center; gap: 6px; }
+.ly-nudge { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; }
+.ly-off { min-width: 48px; font-variant-numeric: tabular-nums; color: var(--text-dim); font-size: .95em; }
 
 /* visualiser settings */
 .popover.down { bottom: auto; top: 44px; right: 0; }
@@ -620,6 +622,7 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .share-url { display: flex; align-items: center; gap: 8px; }
 .share-url code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--panel-2); padding: 5px 9px; border-radius: 8px; font-size: .86em; user-select: all; }
 .share-clients { display: flex; flex-wrap: wrap; gap: 6px; }
+.fw-hint { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 10px; background: rgba(246, 173, 85, .12); border: 1px solid rgba(246, 173, 85, .35); }
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); font-size: .86em; }
 .hint.err { color: #ff7b7b; }
 @media (max-width: 640px) { .share-body { grid-template-columns: 1fr; justify-items: center; } }

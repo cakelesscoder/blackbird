@@ -263,7 +263,7 @@ function MiniDeck({ deck }: { deck: number }) {
       </button>
       {song?.coverArt ? (
         <img className="mdeck-art clickable" src={coverUrl(song.coverArt, 96)} alt="" title="Now playing: lyrics and visualiser"
-          onClick={(e) => useApp.getState().openNowPlaying(e.currentTarget, deck)} />
+          onClick={(e) => useApp.getState().openNowPlaying(e.currentTarget)} />
       ) : <div className="mdeck-art empty">{DECK[deck]}</div>}
       <div className="mdeck-body">
         <div className="mdeck-top">

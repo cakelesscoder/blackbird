@@ -60,6 +60,25 @@ pub struct ShareStatus {
     pub perms: Perms,
     pub clients: Vec<String>,
     pub listeners: usize,
+    /// A local firewall that probably blocks phones from reaching us.
+    pub firewall: Option<String>,
+    /// The subnet guests come from, for the firewall hint (e.g. 192.168.0.0/24).
+    pub subnet: Option<String>,
+}
+
+/// Is a host firewall active that drops incoming connections by default?
+fn firewall() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let active = |unit: &str| std::process::Command::new("systemctl").args(["is-active", "--quiet", unit]).status().is_ok_and(|s| s.success());
+        if active("ufw") {
+            return Some("ufw".into());
+        }
+        if active("firewalld") {
+            return Some("firewalld".into());
+        }
+    }
+    None
 }
 
 pub fn status(core: &Core) -> ShareStatus {
@@ -75,7 +94,11 @@ pub fn status(core: &Core) -> ShareStatus {
         v.sort();
         v
     };
-    ShareStatus { on, url, qr_svg, perms: *core.share.perms.lock(), clients, listeners: core.live.listeners() }
+    let subnet = lan_ip().and_then(|ip| match ip {
+        IpAddr::V4(v) => Some(format!("{}.{}.{}.0/24", v.octets()[0], v.octets()[1], v.octets()[2])),
+        IpAddr::V6(_) => None,
+    });
+    ShareStatus { on, url, qr_svg, perms: *core.share.perms.lock(), clients, listeners: core.live.listeners(), firewall: firewall(), subnet }
 }
 
 pub fn start(core: &Arc<Core>) -> anyhow::Result<ShareStatus> {

@@ -78,6 +78,7 @@ export function ShareDialog() {
                 <code>{st.url}</code>
                 <button className="btn small" onClick={copy}>{copied ? "Copied" : "Copy"}</button>
               </div>
+              {st.firewall && !st.clients.length && <FirewallHint fw={st.firewall} subnet={st.subnet} />}
               <div className="pop-title">Guests can</div>
               <label className="row check"><input type="checkbox" checked={st.perms.queue} onChange={(e) => perm("queue", e.target.checked)} /><span>Edit the queue and add songs</span></label>
               <label className="row check"><input type="checkbox" checked={st.perms.playback} onChange={(e) => perm("playback", e.target.checked)} /><span>Play, pause, skip and seek</span></label>
@@ -166,6 +167,25 @@ function CastPop({ up }: { up: boolean }) {
       </label>
       <p className="hint">Sends the whole live mix (transitions, EQ and effects), a couple of seconds behind what you hear here.</p>
       {cast?.state === "error" && cast.error && <p className="hint err">Last attempt: {cast.error}</p>}
+    </div>
+  );
+}
+
+/** Linux desktops often run a firewall that silently drops phones' connections. */
+function FirewallHint({ fw, subnet }: { fw: string; subnet: string | null }) {
+  const net = subnet ?? "192.168.0.0/24";
+  const command = fw === "ufw"
+    ? `sudo ufw allow from ${net} to any port 7311:7313 proto tcp && sudo ufw allow from ${net} to any port 5353 proto udp`
+    : `sudo firewall-cmd --permanent --add-port=7311-7313/tcp --add-service=mdns && sudo firewall-cmd --reload`;
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="fw-hint">
+      <b>Phone shows a blank page or can't connect?</b>
+      <span className="hint">This computer's firewall ({fw}) is on and probably blocks it. Allow your local network once (this also lets Cast speakers be found):</span>
+      <div className="share-url">
+        <code title={command}>{command}</code>
+        <button className="btn small" onClick={() => navigator.clipboard.writeText(command).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>{copied ? "Copied" : "Copy"}</button>
+      </div>
     </div>
   );
 }
