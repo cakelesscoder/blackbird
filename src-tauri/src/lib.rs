@@ -207,6 +207,7 @@ pub fn run() {
             commands::set_cast_reload,
             commands::set_cast_smooth,
             commands::open_url,
+            commands::cast_resync,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

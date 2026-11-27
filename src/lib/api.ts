@@ -118,7 +118,7 @@ export interface Lyrics { source: string; synced: boolean; instrumental: boolean
 export interface SharePerms { queue: boolean; playback: boolean; mix: boolean }
 export interface ShareStatus { on: boolean; url: string | null; qr_svg: string | null; perms: SharePerms; clients: string[]; listeners: number; firewall: string | null; subnet: string | null }
 export interface CastDevice { id: string; name: string; model: string; host: string; port: number }
-export interface CastStatus { state: "idle" | "connecting" | "playing" | "error"; device: CastDevice | null; error: string | null; volume: number; mute_local: boolean }
+export interface CastStatus { state: "idle" | "connecting" | "playing" | "error"; device: CastDevice | null; error: string | null; volume: number; mute_local: boolean; lag: number | null }
 
 export interface DeckSnapshot {
   load_id: number;
@@ -236,6 +236,7 @@ export const cmd = {
   setCastReload: (on: boolean) => invoke("set_cast_reload", { on }),
   setCastSmooth: (on: boolean) => invoke("set_cast_smooth", { on }),
   openUrl: (url: string) => invoke("open_url", { url }),
+  castResync: () => invoke("cast_resync"),
   setMediaBehaviour: (otherMedia: string, pauseOthers: boolean, inhibitIdle: boolean) =>
     invoke("set_media_behaviour", { otherMedia, pauseOthers, inhibitIdle }),
 

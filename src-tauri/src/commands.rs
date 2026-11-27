@@ -687,3 +687,8 @@ pub fn open_url(url: String) -> R<()> {
     let r = std::process::Command::new("open").arg(&url).spawn();
     r.map(|_| ()).map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+pub fn cast_resync(core: S<'_>) {
+    crate::cast::resync(core.inner())
+}

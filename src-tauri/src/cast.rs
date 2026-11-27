@@ -47,10 +47,13 @@ pub struct CastStatus {
     pub error: Option<String>,
     pub volume: f32,
     pub mute_local: bool,
+    /// How far behind live the speaker is playing (seconds), once measured.
+    pub lag: Option<f32>,
 }
 
 enum Ctl {
     Volume(f32),
+    Resync,
     Stop,
 }
 
@@ -124,14 +127,11 @@ pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()>
     let dev = core.cast.devices.lock().iter().find(|d| d.id == id).cloned().ok_or_else(|| anyhow!("device not found; search again"))?;
     stop(core);
     let base = crate::share::ensure_server(core)?;
-    // Low latency: hardly any head start, so the speaker plays close to live (controls feel
-    // responsive). Smooth: a 2 s head start that rides out Wi-Fi hiccups.
-    let backlog = if core.player.lock().settings.cast_smooth { 2.0 } else { 0.25 };
-    let url = format!("{}/live.mp3?k={}&b={backlog}", base.origin, base.token);
+    let url = format!("{}/live.mp3?k={}", base.origin, base.token);
     let (tx, rx) = channel();
     *core.cast.ctl.lock() = Some(tx);
     set_status(core, |s| {
-        *s = CastStatus { state: "connecting".into(), device: Some(dev.clone()), error: None, volume: s.volume, mute_local };
+        *s = CastStatus { state: "connecting".into(), device: Some(dev.clone()), error: None, volume: s.volume, mute_local, lag: None };
     });
     let core = core.clone();
     std::thread::Builder::new()
@@ -158,6 +158,13 @@ pub fn stop(core: &Core) {
         let _ = tx.send(Ctl::Stop);
     }
     core.engine.lock().local_mute = false;
+}
+
+/// Restart the stream on the speaker so it jumps back to live.
+pub fn resync(core: &Core) {
+    if let Some(tx) = core.cast.ctl.lock().as_ref() {
+        let _ = tx.send(Ctl::Resync);
+    }
 }
 
 pub fn set_volume(core: &Core, v: f32) {
@@ -243,32 +250,62 @@ fn session(core: &Arc<Core>, dev: &Device, url: &str, base: &crate::share::Runni
     };
 
     ch.send(NS_CONN, &transport, json!({"type": "CONNECT"}))?;
-    let load = |ch: &mut Channel| -> anyhow::Result<Option<String>> {
-        let (m, id) = media(core, url, base);
+    // Each load is a fresh connection, tagged so we can tell how much we've sent it.
+    // Low latency: a tiny head start and a tight cap on how far behind it may fall (we skip
+    // ahead rather than let the delay grow). Smooth: a 2 s head start and more slack.
+    let load = |ch: &mut Channel| -> anyhow::Result<(Option<String>, String)> {
+        let smooth = core.player.lock().settings.cast_smooth;
+        let (backlog, max_lag) = if smooth { (2.0, 4.0) } else { (0.25, 0.8) };
+        let cid: String = {
+            use rand::Rng;
+            let mut r = rand::thread_rng();
+            (0..8).map(|_| char::from(b'a' + r.gen_range(0..26))).collect()
+        };
+        let (m, id) = media(core, &format!("{url}&b={backlog}&l={max_lag}&cid={cid}"), base);
         let rid = ch.next_id();
         ch.send(NS_MEDIA, &transport, json!({ "type": "LOAD", "requestId": rid, "sessionId": session_id, "autoplay": true, "media": m }))?;
-        Ok(id)
+        Ok((id, cid))
     };
-    let mut loaded_id = load(&mut ch)?;
+    let (mut loaded_id, mut cid) = load(&mut ch)?;
     let mut loaded_at = Instant::now();
 
     let mut playing = false;
     let mut last_ping = Instant::now();
+    let mut last_poll = Instant::now();
+    let mut media_session: Option<i64> = None;
+    let mut high = 0u32;
     loop {
+        // Ask the speaker where it's up to, to measure the delay.
+        if playing && last_poll.elapsed() > Duration::from_millis(2500) {
+            last_poll = Instant::now();
+            let rid = ch.next_id();
+            let mut req = json!({ "type": "GET_STATUS", "requestId": rid });
+            if let Some(m) = media_session {
+                req["mediaSessionId"] = json!(m);
+            }
+            ch.send(NS_MEDIA, &transport, req)?;
+        }
         // Opt-in: re-send the details when the song changes so the speaker shows it. The
         // speaker throws away what it has buffered (several seconds on TVs), which cuts
         // off transitions it hasn't played yet, so this is off by default.
         if playing && loaded_at.elapsed() > Duration::from_secs(6) && core.player.lock().settings.cast_reload {
             let now = core.now_playing().1.map(|s| s.id);
             if now.is_some() && now != loaded_id && core.engine.lock().transition.is_none() {
-                loaded_id = load(&mut ch)?;
+                (loaded_id, cid) = load(&mut ch)?;
                 loaded_at = Instant::now();
+                media_session = None;
             }
         }
         match ctl.try_recv() {
             Ok(Ctl::Stop) | Err(TryRecvError::Disconnected) => {
                 let _ = ch.send(NS_RECEIVER, "receiver-0", json!({"type": "STOP", "sessionId": session_id, "requestId": ch.next_id()}));
                 return Ok(());
+            }
+            Ok(Ctl::Resync) => {
+                (loaded_id, cid) = load(&mut ch)?;
+                loaded_at = Instant::now();
+                media_session = None;
+                set_status(core, |s| s.lag = None);
             }
             Ok(Ctl::Volume(v)) => {
                 ch.send(NS_RECEIVER, "receiver-0", json!({"type": "SET_VOLUME", "volume": {"level": v}, "requestId": ch.next_id()}))?;
@@ -298,6 +335,27 @@ fn session(core: &Arc<Core>, dev: &Device, url: &str, base: &crate::share::Runni
             }
             (NS_MEDIA, "MEDIA_STATUS") => {
                 let st = msg.pointer("/status/0/playerState").and_then(Value::as_str).unwrap_or("");
+                if let Some(m) = msg.pointer("/status/0/mediaSessionId").and_then(Value::as_i64) {
+                    media_session = Some(m);
+                }
+                // Delay = audio we've sent this connection minus what the speaker has played.
+                if let (Some(t), Some(sent)) = (msg.pointer("/status/0/currentTime").and_then(Value::as_f64), core.live.sent_bytes(&cid)) {
+                    if st == "PLAYING" && t > 0.5 && loaded_at.elapsed() > Duration::from_secs(4) {
+                        let lag = (sent as f64 / crate::livestream::MP3_BYTES_PER_SEC - t).max(0.0) as f32;
+                        set_status(core, |s| s.lag = Some(lag));
+                        // Low latency mode: if it has drifted well behind, jump back to live
+                        // (not mid-transition, and not more than every 20 s).
+                        let smooth = core.player.lock().settings.cast_smooth;
+                        high = if lag > 2.5 { high + 1 } else { 0 };
+                        if !smooth && high >= 2 && loaded_at.elapsed() > Duration::from_secs(20) && core.engine.lock().transition.is_none() {
+                            high = 0;
+                            (loaded_id, cid) = load(&mut ch)?;
+                            loaded_at = Instant::now();
+                            media_session = None;
+                            continue;
+                        }
+                    }
+                }
                 if !playing && (st == "PLAYING" || st == "BUFFERING") {
                     playing = true;
                     let mute = core.cast.status.lock().mute_local && mute_local;

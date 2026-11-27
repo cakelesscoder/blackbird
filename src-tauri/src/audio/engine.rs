@@ -492,6 +492,9 @@ impl Engine {
 
     /// Swap in a new track. Returns the old buffer so the caller can drop it outside the lock.
     pub fn load(&mut self, deck: usize, track: Arc<TrackBuffer>, load_id: u64) -> Option<Arc<TrackBuffer>> {
+        // The other deck is playing and synced to this one: it's the one being heard, so it
+        // keeps its tempo and becomes the leader; the new track will follow it instead.
+        let hand_over = self.decks[1 - deck].synced && self.decks[1 - deck].running();
         self.cancel_transition_involving(deck);
         let d = &mut self.decks[deck];
         let old = d.track.replace(track);
@@ -520,6 +523,11 @@ impl Engine {
         d.norm_s = 1.0;
         d.ks_reset();
         d.eq_dsp.reset();
+        if hand_over {
+            self.decks[1 - deck].synced = false;
+            self.decks[1 - deck].pll = 0.0;
+            self.decks[deck].synced = true;
+        }
         old
     }
 
@@ -759,6 +767,26 @@ impl Engine {
         if self.decks[deck].ended {
             self.decks[deck].pos = 0.0;
         }
+        // Starting the stopped leader while the other deck plays synced to it: the playing
+        // deck keeps its tempo and leads; this one follows it.
+        let other = 1 - deck;
+        if !self.decks[deck].synced && self.decks[other].synced && self.decks[other].running() && self.decks[deck].bpm().is_some() {
+            self.decks[other].synced = false;
+            self.decks[other].pll = 0.0;
+            if let (Some(lb), Some(fb)) = (self.decks[other].live_bpm(), self.decks[deck].bpm()) {
+                let mut r = lb / fb;
+                for m in [0.5, 2.0] {
+                    if ((lb * m / fb) - 1.0).abs() < (r - 1.0).abs() {
+                        r = lb * m / fb;
+                    }
+                }
+                if (0.5..=1.5).contains(&r) {
+                    self.decks[deck].tempo = r;
+                    self.decks[deck].tempo_glide = None;
+                }
+            }
+            self.make_follower(deck);
+        }
         if self.decks[deck].synced && self.decks[1 - deck].playing {
             self.align_phase(deck);
         }
@@ -928,11 +956,12 @@ impl Engine {
                 let fade = if fd.env > 0.0 { RAMP_FRAMES as f64 * fd.env as f64 * fd.rate() * fd.src_rate() / fd.out_rate_hint } else { 0.0 };
                 let p = (fd.pos + err * beat_secs * fd.src_rate() + fade).max(0.0);
                 fd.seek_frames(p);
-            } else if err_secs.abs() < 0.001 {
+            } else if err_secs.abs() < 0.0015 {
                 fd.pll = 0.0;
             } else {
-                // Close the gap over ~1.5 s, never bending the pitch by more than 0.8 %.
-                fd.pll = (err_secs / 1.5).clamp(-0.008, 0.008);
+                // Close the gap over ~2 s, bending the pitch by at most 0.6 % (inaudible).
+                // The BPM shown leaves this correction out, so it doesn't wander.
+                fd.pll = (err_secs / 2.0).clamp(-0.006, 0.006);
             }
         }
     }
@@ -1445,7 +1474,9 @@ impl Engine {
             ended: d.ended,
             tempo: d.tempo,
             tempo_target: d.tempo_glide.map_or(d.tempo, |g| g.0),
-            rate: d.rate(),
+            // Without the sync phase-lock correction: it moves the tempo shown by fractions of a
+            // BPM back and forth, which reads as wandering. (Positions still come from `pos`.)
+            rate: ((d.tempo + d.nudge).max(0.01)),
             gain: d.gain,
             volume: d.volume,
             eq: d.eq,
@@ -1694,6 +1725,37 @@ mod tests {
         run(&mut e, 8.0);
         assert!(phase_err_secs(&e, 1) < 0.002, "still off by {}", phase_err_secs(&e, 1));
         assert!(e.decks[1].pll.abs() < 0.002);
+    }
+
+    /// Loading a new track onto the leader while the synced deck plays: the playing deck
+    /// keeps its tempo and leads; the new track follows it once started.
+    #[test]
+    fn new_track_on_the_leader_follows_the_playing_deck() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(40.0, 48000), 1);
+        e.load(1, tone_track(40.0, 48000), 2);
+        e.set_analysis(0, 1, grid(128.0, 0.10, 40.0));
+        e.set_analysis(1, 2, grid(124.0, 0.31, 40.0));
+        e.play(0);
+        run(&mut e, 0.4);
+        assert!(e.sync(1));
+        e.play(1);
+        run(&mut e, 1.0);
+        let b_bpm = e.decks[1].bpm().unwrap() * e.decks[1].tempo;
+        assert!((b_bpm - 128.0).abs() < 0.01);
+        // Stop A and load a 140 BPM track onto it.
+        e.toggle(0);
+        run(&mut e, 0.2);
+        e.load(0, tone_track(40.0, 48000), 3);
+        e.set_analysis(0, 3, grid(140.0, 0.05, 40.0));
+        run(&mut e, 0.5);
+        assert!(!e.decks[1].synced && e.decks[0].synced, "B leads now, A follows");
+        assert!((e.decks[1].bpm().unwrap() * e.decks[1].tempo - b_bpm).abs() < 1e-9, "B kept its tempo");
+        // Start A: it comes in at B's tempo, B doesn't budge.
+        e.play(0);
+        run(&mut e, 1.0);
+        assert!((e.decks[1].bpm().unwrap() * e.decks[1].tempo - b_bpm).abs() < 1e-9);
+        assert!((e.decks[0].bpm().unwrap() * e.decks[0].tempo - b_bpm).abs() < 0.05, "A matched B");
     }
 
     /// Big phase errors (a jump) snap straight back into phase instead of a long bend.

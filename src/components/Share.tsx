@@ -143,8 +143,16 @@ function CastPop({ up }: { up: boolean }) {
       </div>
       {active && (
         <div className="cast-now">
-          <div><b>{active.device?.name}</b><div className="hint">{active.state === "connecting" ? "Connecting…" : "Playing the live mix"}</div></div>
-          <button className="btn small" onClick={() => cmd.castStop()}>Stop</button>
+          <div>
+            <b>{active.device?.name}</b>
+            <div className="hint">
+              {active.state === "connecting" ? "Connecting…" : active.lag != null ? <>Playing <b className={active.lag > 2.5 ? "lag-bad" : active.lag > 1.2 ? "lag-mid" : "lag-ok"}>{active.lag.toFixed(1)} s</b> behind</> : "Playing the live mix · measuring delay…"}
+            </div>
+          </div>
+          <div className="cast-now-acts">
+            {active.state === "playing" && <button className="btn small" title="Restart the stream on the speaker so it jumps back to live (a short gap)" onClick={() => cmd.castResync()}>Resync</button>}
+            <button className="btn small" onClick={() => cmd.castStop()}>Stop</button>
+          </div>
         </div>
       )}
       {active && (
@@ -178,7 +186,7 @@ function CastPop({ up }: { up: boolean }) {
         <input type="checkbox" checked={meta} onChange={(e) => cmd.setCastReload(e.target.checked)} />
         <span>Update the song shown on the speaker <span className="dim">(cuts into transitions)</span></span>
       </label>
-      <p className="hint">Sends the whole live mix (transitions, EQ and effects) as a high-quality MP3 stream. Speakers and TVs add their own buffer (usually 1–3 s), so manual moves are heard a moment later; the Mix and Auto DJ transitions are timed to the beat, so they land right regardless. Changing Playback applies the next time you cast.</p>
+      <p className="hint">Sends the whole live mix (transitions, EQ and effects) as a high-quality MP3 stream. Speakers and TVs add their own buffer, so manual moves are heard a moment later; Mix and Auto DJ transitions are timed to the beat, so they land right regardless. In Low latency mode Deckify keeps the delay from creeping up, and jumps the speaker back to live if it drifts past 2.5 s.</p>
       {cast?.state === "error" && cast.error && <p className="hint err">Last attempt: {cast.error}</p>}
     </div>
   );

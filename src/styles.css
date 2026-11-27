@@ -646,6 +646,10 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .cast-list { display: flex; flex-direction: column; gap: 4px; }
 .cast-dev { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; text-align: left; }
 .cast-dev:hover { background: var(--panel-2); }
+.cast-now-acts { display: flex; gap: 6px; }
+.lag-ok { color: #48bb78; }
+.lag-mid { color: #f6ad55; }
+.lag-bad { color: #fc8181; }
 .cast-now { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--accent-soft); }
 .icon-btn.pulsing { animation: castpulse 1.2s ease-in-out infinite; }
 @keyframes castpulse { 50% { opacity: .4; } }

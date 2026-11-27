@@ -222,7 +222,8 @@ fn handle(core: &Arc<Core>, key: &str, mut req: Request) {
             use crate::livestream::{Format, Hub};
             let (fmt, mime) = if path == "/live.wav" { (Format::Wav, "audio/wav") } else { (Format::Mp3, "audio/mpeg") };
             let backlog = q.get("b").and_then(|b| b.parse::<f32>().ok()).unwrap_or(1.0);
-            let r = Hub::subscribe(core, fmt, backlog);
+            let max_lag = q.get("l").and_then(|b| b.parse::<f32>().ok()).unwrap_or(3.0);
+            let r = Hub::subscribe(core, fmt, backlog, max_lag, q.get("cid").cloned());
             let resp = Response::new(
                 tiny_http::StatusCode(200),
                 vec![header("Content-Type", mime), header("Cache-Control", "no-store"), header("Access-Control-Allow-Origin", "*")],
