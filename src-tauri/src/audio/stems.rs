@@ -105,13 +105,22 @@ pub fn download_model(mut progress: impl FnMut(u64, u64)) -> anyhow::Result<()> 
 }
 
 /// A song's separated stems, read straight from the (memory-mapped) cache file.
-/// While a separation is running the same file fills in from the start; `ready`
-/// says how far, and beyond it the deck simply plays the original.
+/// While a separation is running the same file fills in: first from where you're
+/// playing to the end, then the beginning. Outside what's ready the deck simply
+/// plays the original.
 pub struct Stems {
     map: memmap2::Mmap,
     /// Frames at `RATE`.
     pub frames: usize,
-    ready: Arc<std::sync::atomic::AtomicUsize>,
+    prog: Arc<Ready>,
+}
+
+/// What's separated so far: [from, hi) and then [0, lo).
+#[derive(Default)]
+struct Ready {
+    from: std::sync::atomic::AtomicUsize,
+    hi: std::sync::atomic::AtomicUsize,
+    lo: std::sync::atomic::AtomicUsize,
 }
 
 const HEADER: usize = 16;
@@ -128,18 +137,23 @@ impl Stems {
         if map.len() < HEADER + frames * 12 {
             return None;
         }
-        Some(Arc::new(Stems { map, frames, ready: Arc::new(frames.into()) }))
+        let prog = Arc::new(Ready::default());
+        prog.hi.store(frames, Ordering::Release);
+        Some(Arc::new(Stems { map, frames, prog }))
     }
 
-    /// Frames separated so far (all of them once finished).
-    pub fn ready(&self) -> usize {
-        self.ready.load(Ordering::Acquire)
+    /// Frames separated so far (`frames` once finished).
+    pub fn ready_frames(&self) -> usize {
+        let p = &self.prog;
+        (p.hi.load(Ordering::Acquire) - p.from.load(Ordering::Acquire).min(p.hi.load(Ordering::Acquire))) + p.lo.load(Ordering::Acquire)
     }
 
     /// (vocals, drums, bass) stereo samples at frame `i` (44.1 kHz); None if not separated yet.
     #[inline(always)]
     pub fn frame(&self, i: usize) -> Option<[(f32, f32); 3]> {
-        if i >= self.ready.load(Ordering::Relaxed) {
+        let p = &self.prog;
+        let ok = (i >= p.from.load(Ordering::Relaxed) && i < p.hi.load(Ordering::Relaxed)) || i < p.lo.load(Ordering::Relaxed);
+        if !ok || i >= self.frames {
             return None;
         }
         const S: f32 = 1.0 / 32768.0;
@@ -171,6 +185,10 @@ impl Separator {
                 .with_optimization_level(GraphOptimizationLevel::Disable)?
                 .with_intra_threads(threads)?
                 .with_memory_pattern(false)?
+                // Idle worker threads sleep instead of spinning: spinning burns CPU, and with two
+                // separations side by side they fight. Measured ~20% faster with it off.
+                .with_intra_op_spinning(false)?
+                .with_inter_op_spinning(false)?
                 .commit_from_file(model_path())?)
         }
         let session = open(threads.max(1)).map_err(|e| anyhow!("couldn't load the stem model: {e}"))?;
@@ -178,10 +196,32 @@ impl Separator {
     }
 }
 
-/// Threads to use: most of the machine, leaving two cores for audio and the UI.
-pub fn default_threads() -> usize {
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(2).clamp(2, 6)
+fn cpus() -> usize {
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
 }
+
+/// Separations worth running side by side on this CPU: one per 4 threads (the model doesn't
+/// use more than ~4 threads well, so two at once get through more than one big one).
+pub fn cpu_workers() -> usize {
+    (cpus() / 4).clamp(1, 4)
+}
+
+/// Threads for each separation: three quarters of the CPU, so one on its own goes nearly
+/// flat out. When two run they overlap (idle threads sleep rather than spin, so that's cheap),
+/// all at low priority so playback and the UI come first.
+pub fn default_threads() -> usize {
+    (cpus() * 3 / 4).clamp(2, 8)
+}
+
+/// (total, available) memory in MB, if the OS tells us.
+pub fn memory_mb() -> Option<(u64, u64)> {
+    let m = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let get = |k: &str| m.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok()).map(|kb| kb / 1024);
+    Some((get("MemTotal:")?, get("MemAvailable:")?))
+}
+
+/// About what one running separation needs (model + working memory).
+pub const WORKER_MB: u64 = 1100;
 
 /// Make this thread (and the model's worker threads, which inherit it) low priority.
 fn lower_priority() {
@@ -229,13 +269,15 @@ fn input_at_model_rate(track: &TrackBuffer) -> (Vec<f32>, Vec<f32>) {
     (l, r)
 }
 
-/// Separate a fully loaded track into its stem cache. `on_start` gets the (still filling)
-/// stems as soon as the file exists, so decks can use them as they arrive;
-/// `progress(fraction, eta_secs)`.
+/// Separate a fully loaded track into its stem cache, starting at `start_frame` (44.1 kHz
+/// frames: where it's playing, or where it'll come in) and working to the end, then filling
+/// in the beginning. `on_start` gets the (still filling) stems straight away, so decks use
+/// them as they arrive; `progress(fraction, eta_secs)`.
 pub fn separate(
     sep: &mut Separator,
     song_id: &str,
     track: &TrackBuffer,
+    start_frame: usize,
     cancel: &AtomicBool,
     on_start: impl FnOnce(Arc<Stems>),
     mut progress: impl FnMut(f32, Option<f64>),
@@ -259,85 +301,138 @@ pub fn separate(
     let tmp = path.with_extension("part");
     let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&tmp)?;
     file.set_len((HEADER + n * 12) as u64)?;
-    // SAFETY: only this function writes the file, and readers only look below `ready`.
+    // SAFETY: only this function writes the file, and readers only look at what's marked ready.
     let mut wmap = unsafe { memmap2::MmapMut::map_mut(&file) }?;
     wmap[..4].copy_from_slice(b"DKST");
     wmap[4..8].copy_from_slice(&CACHE_V.to_le_bytes());
     wmap[8..16].copy_from_slice(&(n as u64).to_le_bytes());
-    let ready = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let rmap = unsafe { memmap2::Mmap::map(&file) }?;
-    on_start(Arc::new(Stems { map: rmap, frames: n, ready: ready.clone() }));
 
-    // Rolling overlap-add buffer for the 3 kept stems x 2 channels, covering [start, start + CHUNK).
-    let mut acc = vec![[0f32; 6]; CHUNK];
-    let mut written = 0usize;
-    let started = Instant::now();
-    let mut input = vec![0f32; 2 * CHUNK];
+    // Start at the chunk under the playhead, run to the end, then do the beginning.
+    let k0 = if chunks > 1 { (start_frame / stride).min(chunks - 1) } else { 0 };
+    let prog = Arc::new(Ready::default());
+    prog.from.store(k0 * stride, Ordering::Release);
+    prog.hi.store(k0 * stride, Ordering::Release);
+    let rmap = unsafe { memmap2::Mmap::map(&file) }?;
+    on_start(Arc::new(Stems { map: rmap, frames: n, prog: prog.clone() }));
+
     let fail = |e: anyhow::Error| {
         let _ = std::fs::remove_file(&tmp);
         e
     };
-    for k in 0..chunks {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(fail(anyhow!("cancelled")));
-        }
-        let start = k * stride;
-        let len = CHUNK.min(n - start);
-        input.fill(0.0);
-        input[..len].copy_from_slice(&inl[start..start + len]);
-        input[CHUNK..CHUNK + len].copy_from_slice(&inr[start..start + len]);
-        let tensor = Tensor::from_array(([1usize, 2, CHUNK], input.clone().into_boxed_slice())).map_err(|e| fail(anyhow!("{e}")))?;
-        let outputs = sep.session.run(ort::inputs![input_name.as_str() => tensor]).map_err(|e| fail(anyhow!("separation failed: {e}")))?;
-        let (_, stems) = outputs[0].try_extract_tensor::<f32>().map_err(|e| fail(anyhow!("{e}")))?;
-        // stems: [1, 4, 2, CHUNK]
-        let at = |s: usize, c: usize, i: usize| stems[(s * 2 + c) * CHUNK + i];
-        let first = k == 0;
-        let last = k + 1 == chunks;
-        for i in 0..len {
-            // Complementary linear cross-fades across the overlaps.
-            let mut w = 1.0f32;
-            if !first && i < OVERLAP {
-                w = i as f32 / OVERLAP as f32;
-            }
-            if !last && i >= stride {
-                w = 1.0 - (i - stride) as f32 / OVERLAP as f32;
-            }
-            let a = &mut acc[i];
-            for (slot, s) in [OUT_VOCALS, OUT_DRUMS, OUT_BASS].into_iter().enumerate() {
-                a[slot * 2] += w * at(s, 0, i);
-                a[slot * 2 + 1] += w * at(s, 1, i);
-            }
-        }
-        // Everything before the next chunk's start is final: write it and slide the buffer.
-        let done_upto = if last { len } else { stride };
-        for (j, a) in acc[..done_upto].iter().enumerate() {
-            let o = HEADER + (written + j) * 12;
-            for (c, v) in a.iter().enumerate() {
-                wmap[o + c * 2..o + c * 2 + 2].copy_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
-            }
-        }
-        written += done_upto;
-        ready.store(written, Ordering::Release);
-        acc.copy_within(done_upto.., 0);
-        let tail = CHUNK - done_upto;
-        acc[tail..].fill([0.0; 6]);
+    const Q: f32 = 32767.0;
+    let put = |m: &mut memmap2::MmapMut, frame: usize, c: usize, v: f32| {
+        let o = HEADER + frame * 12 + c * 2;
+        m[o..o + 2].copy_from_slice(&((v.clamp(-1.0, 1.0) * Q) as i16).to_le_bytes());
+    };
+    let get = |m: &memmap2::MmapMut, frame: usize, c: usize| -> f32 {
+        let o = HEADER + frame * 12 + c * 2;
+        i16::from_le_bytes([m[o], m[o + 1]]) as f32 / Q
+    };
 
-        let frac = (k + 1) as f32 / chunks as f32;
-        let el = started.elapsed().as_secs_f64();
-        progress(frac, Some(el / frac as f64 - el));
-    }
-    if written != n {
-        return Err(fail(anyhow!("internal error: wrote {written} of {n} frames")));
+    let passes: Vec<std::ops::Range<usize>> = if k0 == 0 { vec![0..chunks] } else { vec![k0..chunks, 0..k0] };
+    let started = Instant::now();
+    let mut done_chunks = 0usize;
+    let mut input = vec![0f32; 2 * CHUNK];
+    for (pass, range) in passes.into_iter().enumerate() {
+        // Rolling overlap-add buffer for the 3 kept stems x 2 channels, covering [start, start + CHUNK).
+        let mut acc = vec![[0f32; 6]; CHUNK];
+        for k in range.clone() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(fail(anyhow!("cancelled")));
+            }
+            let start = k * stride;
+            let len = CHUNK.min(n - start);
+            input.fill(0.0);
+            input[..len].copy_from_slice(&inl[start..start + len]);
+            input[CHUNK..CHUNK + len].copy_from_slice(&inr[start..start + len]);
+            let tensor = Tensor::from_array(([1usize, 2, CHUNK], input.clone().into_boxed_slice())).map_err(|e| fail(anyhow!("{e}")))?;
+            let outputs = sep.session.run(ort::inputs![input_name.as_str() => tensor]).map_err(|e| fail(anyhow!("separation failed: {e}")))?;
+            let (_, stems) = outputs[0].try_extract_tensor::<f32>().map_err(|e| fail(anyhow!("{e}")))?;
+            // stems: [1, 4, 2, CHUNK]
+            let at = |s: usize, c: usize, i: usize| stems[(s * 2 + c) * CHUNK + i];
+            // No fade-in on the first chunk of a pass (nothing before it), no fade-out on the
+            // track's last chunk, and the beginning pass's last chunk runs into audio the first
+            // pass already wrote: it's cross-faded under that below, as a straight run would.
+            let first = k == range.start;
+            let last = k + 1 == chunks;
+            let joins_first_pass = pass == 1 && k + 1 == range.end;
+            for i in 0..len {
+                let mut w = 1.0f32;
+                if !first && i < OVERLAP {
+                    w = i as f32 / OVERLAP as f32;
+                }
+                if !last && !joins_first_pass && i >= stride {
+                    w = 1.0 - (i - stride) as f32 / OVERLAP as f32;
+                }
+                let a = &mut acc[i];
+                for (slot, s) in [OUT_VOCALS, OUT_DRUMS, OUT_BASS].into_iter().enumerate() {
+                    a[slot * 2] += w * at(s, 0, i);
+                    a[slot * 2 + 1] += w * at(s, 1, i);
+                }
+            }
+            let done_upto = if last { len } else { stride };
+            for (j, a) in acc[..done_upto].iter().enumerate() {
+                for (c, v) in a.iter().enumerate() {
+                    put(&mut wmap, start + j, c, *v);
+                }
+            }
+            if joins_first_pass {
+                for i in stride..len {
+                    let wn = (i - stride) as f32 / OVERLAP as f32; // the next chunk fading in
+                    for c in 0..6 {
+                        let next = get(&wmap, start + i, c);
+                        put(&mut wmap, start + i, c, next * wn + acc[i][c] * (1.0 - wn));
+                    }
+                }
+            }
+            if pass == 0 {
+                prog.hi.store(start + done_upto, Ordering::Release);
+            } else {
+                prog.lo.store(start + done_upto, Ordering::Release);
+            }
+            acc.copy_within(done_upto.., 0);
+            let tail = CHUNK - done_upto;
+            acc[tail..].fill([0.0; 6]);
+
+            done_chunks += 1;
+            let frac = done_chunks as f32 / chunks as f32;
+            let el = started.elapsed().as_secs_f64();
+            progress(frac, Some(el / frac as f64 - el));
+        }
     }
     wmap.flush()?;
     drop(wmap);
     std::fs::rename(&tmp, &path)?;
-    prune_cache(CACHE_LIMIT, &path);
+    prune_cache(cache_limit(), &path);
     Ok(())
 }
 
-/// Most disk the stem cache may use (a 4-minute song is ~125 MB).
-pub const CACHE_LIMIT: u64 = 3 << 30;
+/// Most disk the stem cache may use (a 4-minute song is ~125 MB): a quarter of the free
+/// space (counting what the cache already holds), between 2 and 100 GB.
+pub fn cache_limit() -> u64 {
+    let have = cache_bytes();
+    let free = free_disk(&cache_dir()).unwrap_or(12 << 30);
+    ((free + have) / 4).clamp(2 << 30, 100 << 30)
+}
+
+fn free_disk(dir: &std::path::Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let _ = std::fs::create_dir_all(dir);
+        let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+            return None;
+        }
+        Some(st.f_bavail as u64 * st.f_frsize as u64)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        None
+    }
+}
 
 /// Delete the oldest separations until the cache fits in `limit` (never `keep`).
 fn prune_cache(limit: u64, keep: &std::path::Path) {

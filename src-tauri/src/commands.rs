@@ -305,7 +305,7 @@ pub fn mix_to(core: S<'_>, to: usize, bars: f64, style: String) -> R<f64> {
 
 #[tauri::command]
 pub fn mix_cancel(core: S<'_>) {
-    core.engine.lock().cancel_transition();
+    core.engine.lock().abort_transition();
 }
 
 /// Start recording the master output. Returns the file path.

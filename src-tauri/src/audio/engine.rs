@@ -1096,6 +1096,25 @@ impl Engine {
         self.transition = None;
     }
 
+    /// The Cancel button: back to how things were before the mix. The incoming deck stops,
+    /// the crossfader returns to the outgoing side (smoothed), and the outgoing deck's filter
+    /// and bass go back to where the DJ had them.
+    pub fn abort_transition(&mut self) {
+        let Some(t) = self.transition.take() else { return };
+        let (from, to) = (t.from, t.to);
+        if let TransitionKind::Fade { started: true, from_filter, from_low, .. } = t.kind {
+            if self.decks[to].playing {
+                self.decks[to].stop();
+            }
+            self.decks[to].eq[0] = 1.0;
+            let d = &mut self.decks[from];
+            d.eq[0] = from_low;
+            d.filter = from_filter;
+            d.filt.set(from_filter);
+        }
+        self.crossfader = side(from);
+    }
+
     /// Gapless: start `to` exactly when `from` ends.
     pub fn arm_handoff(&mut self, from: usize, to: usize) {
         self.transition = Some(Transition { from, to, kind: TransitionKind::Handoff, style: MixStyle::Fade });
@@ -1568,7 +1587,7 @@ impl Engine {
             analyzed_secs: d.analysis.as_ref().map_or(0.0, |a| a.covered),
             synced: d.synced,
             stems: d.stems.is_some(),
-            stems_ready: d.stems.as_ref().map_or(0.0, |s| s.ready() as f64 / s.frames.max(1) as f64) as f32,
+            stems_ready: d.stems.as_ref().map_or(0.0, |s| s.ready_frames() as f64 / s.frames.max(1) as f64) as f32,
             stem_gain: d.stem_target,
             level: d.level,
             loop_start: d.loop_.map(|l| l.0 / d.src_rate()),

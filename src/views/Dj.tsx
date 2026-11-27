@@ -467,7 +467,7 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
         })}
         <button className={`stem all ${allOn ? "" : "on"}`} disabled={allOn} title="All stems back on" onClick={() => STEMS.forEach((_, k) => cmd.deckStem(deck, k, 1))}>All</button>
         {ready < 1 && (
-          <div className="stem-fill" title={`Still separating: stems cover the first ${Math.round(ready * 100)}% of the track; after that the deck plays the full mix`}>
+          <div className="stem-fill" title={`Still separating: ${Math.round(ready * 100)}% done, starting from where it's playing. Parts not done yet play the full mix.`}>
             <i style={{ width: `${ready * 100}%` }} />
           </div>
         )}

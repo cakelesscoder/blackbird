@@ -488,7 +488,7 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
         }
         "mix_cancel" => {
             need(p.mix, "mixing")?;
-            core.engine.lock().cancel_transition();
+            core.engine.lock().abort_transition();
         }
         "auto" => {
             need(p.mix, "mixing")?;

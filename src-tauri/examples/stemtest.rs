@@ -18,7 +18,16 @@ fn main() -> anyhow::Result<()> {
     let mut sep = stems::Separator::load(stems::default_threads())?;
     println!("model loaded in {:.1} s ({} threads)", tl.elapsed().as_secs_f64(), stems::default_threads());
     let first = std::cell::Cell::new(None::<f64>);
-    stems::separate(&mut sep, "stemtest", &buf, &cancel, |_| {}, |f, eta| {
+    let start: f64 = std::env::args().nth(2).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let name = std::env::args().nth(3).unwrap_or_else(|| "stemtest".into());
+    let ready_at = std::cell::Cell::new(None::<f64>);
+    let live = std::cell::RefCell::new(None);
+    stems::separate(&mut sep, &name, &buf, (start * 44100.0) as usize, &cancel, |st| { *live.borrow_mut() = Some(st); }, |f, eta| {
+        if ready_at.get().is_none() {
+            if let Some(st) = live.borrow().as_ref() {
+                if st.frame((start * 44100.0) as usize + 1000).is_some() { ready_at.set(Some(t.elapsed().as_secs_f64())); }
+            }
+        }
         if first.get().is_none() {
             first.set(Some(t.elapsed().as_secs_f64()));
         }
@@ -28,8 +37,8 @@ fn main() -> anyhow::Result<()> {
         }
     })?;
     let el = t.elapsed().as_secs_f64();
-    println!("separated in {el:.0} s ({:.2}x real time); first chunk usable after {:.1} s", el / buf.length_secs(), first.get().unwrap_or(0.0));
-    let st = stems::Stems::open("stemtest").expect("cache opens");
+    println!("separated in {el:.0} s ({:.2}x real time); first chunk done after {:.1} s; stems at the start point ({start:.0} s) usable after {:.1} s", el / buf.length_secs(), first.get().unwrap_or(0.0), ready_at.get().unwrap_or(f64::NAN));
+    let st = stems::Stems::open(&name).expect("cache opens");
     println!("cache frames {} (expected {})", st.frames, (buf.length_secs() * 44100.0).round());
     // Smoothness at chunk joins: mean |step| of the vocal stem near joins vs everywhere.
     let stride = 343_980 - 343_980 / 10;

@@ -272,6 +272,39 @@ impl Player {
     }
 
     /// Next queue position. `natural` = automatic advance (honours repeat-one).
+    /// Auto DJ carries on from deck `d` (it's the one playing now): make it the active deck
+    /// and point the queue at its song (inserting it after the current one if it isn't queued).
+    fn adopt_deck(&mut self, d: usize) {
+        self.active = d;
+        self.preload = None;
+        self.plan = None;
+        self.ramped = None;
+        self.skip_at = None;
+        self.mix_override = None;
+        let Some(song) = self.deck_song[d].clone() else { return };
+        let cur = self.index;
+        let at = match cur {
+            Some(i) if self.queue.get(i).is_some_and(|s| s.id == song.id) => Some(i),
+            Some(i) if self.queue.get(i + 1).is_some_and(|s| s.id == song.id) => Some(i + 1),
+            _ => self
+                .queue
+                .iter()
+                .enumerate()
+                .skip(cur.unwrap_or(0))
+                .find(|(_, s)| s.id == song.id)
+                .map(|(k, _)| k)
+                .or_else(|| self.queue.iter().position(|s| s.id == song.id)),
+        };
+        match at {
+            Some(k) => self.index = Some(k),
+            None => {
+                let k = cur.map(|i| i + 1).unwrap_or(0).min(self.queue.len());
+                self.queue.insert(k, song);
+                self.index = Some(k);
+            }
+        }
+    }
+
     fn next_index(&self, natural: bool) -> Option<usize> {
         let i = self.index?;
         let n = self.queue.len();
@@ -354,23 +387,26 @@ struct BulkAnalysis {
 pub struct StemJobs {
     /// (song, its audio, asked for by the user rather than Auto)
     queue: std::collections::VecDeque<(Song, Arc<TrackBuffer>, bool)>,
-    /// Workers running (up to two, memory permitting).
+    /// Workers running, and how many of them have their model loaded (~1 GB each).
     running: usize,
+    loaded: usize,
     pub jobs: Vec<StemJobView>,
     /// The songs being separated right now, with their cancel flags.
     cancel: Vec<(String, Arc<AtomicBool>)>,
 }
 
-/// Two separations side by side get through ~30% more audio than one using all the
-/// cores, but each needs ~1 GB: only when there's comfortably enough memory free.
-fn stem_workers_allowed() -> usize {
-    let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
-    let avail_mb = std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|m| m.lines().find(|l| l.starts_with("MemAvailable")).and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok()))
-        .map(|kb| kb / 1024)
-        .unwrap_or(0);
-    if cpus >= 6 && avail_mb > 2500 { 2 } else { 1 }
+/// How many separations may run at once: one per 4 CPU threads, and only as many as fit in
+/// the memory that's free (each needs ~1.1 GB), keeping an eighth of RAM (at least 1 GB) spare.
+/// `running` workers exist, `loaded` of them already hold their model (and are counted in
+/// what's used); the rest are about to need theirs.
+fn stem_worker_limit(running: usize, loaded: usize) -> usize {
+    use crate::audio::stems::{cpu_workers, memory_mb, WORKER_MB};
+    let cpu = cpu_workers();
+    let Some((total, avail)) = memory_mb() else { return 1 };
+    let reserve = (total / 8).max(1024);
+    let pending = running.saturating_sub(loaded) as u64 * WORKER_MB;
+    let room = avail.saturating_sub(reserve + pending) / WORKER_MB;
+    cpu.min(running + room as usize).max(1)
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -1096,8 +1132,7 @@ impl Core {
             let mut s = self.stems.lock();
             let busy = s.cancel.len().min(s.running);
             let idle = s.running - busy;
-            // Automatic (background) separations get one worker; a second only for ones you asked for.
-            let limit = if s.queue.iter().any(|j| j.2) { stem_workers_allowed() } else { 1 };
+            let limit = stem_worker_limit(s.running, s.loaded);
             if s.queue.len() > idle && s.running < limit {
                 s.running += 1;
                 true
@@ -1165,13 +1200,16 @@ impl Core {
                         let linger = if s.running > 1 { 10 } else { 120 };
                         if idle_since.elapsed() > Duration::from_secs(linger) {
                             s.running -= 1;
+                            if sep.is_some() {
+                                s.loaded -= 1;
+                            }
                             return;
                         }
                         None
                     }
                 }
             };
-            let Some(((song, track, urgent), cancel)) = next else {
+            let Some(((song, track, _urgent), cancel)) = next else {
                 std::thread::sleep(Duration::from_millis(500));
                 continue;
             };
@@ -1197,11 +1235,12 @@ impl Core {
             }
             if sep.is_none() {
                 self.stem_job(&id, |j| j.state = "loading".into());
-                // Background (Auto) work stays light; when you ask for stems they get most of the CPU
-                // (shared between two workers if two run).
-                let threads = if !urgent { 3 } else if stem_workers_allowed() > 1 { 4 } else { crate::audio::stems::default_threads() };
-                match crate::audio::stems::Separator::load(threads) {
-                    Ok(s) => sep = Some(s),
+                // Each worker gets its share of the CPU (all low priority, so playback and the UI come first).
+                match crate::audio::stems::Separator::load(crate::audio::stems::default_threads()) {
+                    Ok(s) => {
+                        sep = Some(s);
+                        self.stems.lock().loaded += 1;
+                    }
                     Err(e) => {
                         self.stems.lock().cancel.retain(|(i, _)| *i != id);
                         let msg = format!("{e:#}");
@@ -1213,6 +1252,27 @@ impl Core {
                     }
                 }
             }
+            // Start where it matters: the playhead if it's playing, where the Auto DJ will bring it
+            // in if it's the next track, else its current position (cue).
+            let start_secs = {
+                let p = self.player.lock();
+                let e = self.engine.lock();
+                (0..2)
+                    .filter(|&d| p.deck_song[d].as_ref().is_some_and(|s| s.id == id))
+                    .map(|d| {
+                        let dk = &e.decks[d];
+                        if dk.playing {
+                            dk.pos_secs()
+                        } else if d != p.active && p.plan.is_some() {
+                            p.plan.as_ref().unwrap().1.start_secs
+                        } else {
+                            dk.pos_secs()
+                        }
+                    })
+                    .next()
+                    .unwrap_or(0.0)
+            };
+            let start_frame = ((start_secs - 1.0).max(0.0) * crate::audio::stems::RATE as f64) as usize;
             let mut last = Instant::now() - Duration::from_secs(1);
             let me = self.clone();
             let id2 = id.clone();
@@ -1220,6 +1280,7 @@ impl Core {
                 sep.as_mut().unwrap(),
                 &id,
                 &track,
+                start_frame,
                 &cancel,
                 // Decks with this song get the stems straight away and use them as they fill in.
                 move |st| {
@@ -1257,7 +1318,7 @@ impl Core {
                     let p = self.player.lock();
                     let mut e = self.engine.lock();
                     for d in 0..2 {
-                        if p.deck_song[d].as_ref().is_some_and(|s| s.id == id) && e.decks[d].stems.as_ref().is_some_and(|s| s.ready() < s.frames) {
+                        if p.deck_song[d].as_ref().is_some_and(|s| s.id == id) && e.decks[d].stems.as_ref().is_some_and(|s| s.ready_frames() < s.frames) {
                             e.decks[d].stems = None;
                         }
                     }
@@ -2032,14 +2093,43 @@ impl Core {
             // 2. The engine finished a handoff/crossfade we scheduled.
             if e.transition_seq != p.seen_seq {
                 p.seen_seq = e.transition_seq;
-                if let Some(adv) = p.advancing.take() {
-                    if e.last_transition_to == adv.deck {
+                let to = e.last_transition_to;
+                match p.advancing.take() {
+                    Some(adv) if to == adv.deck => {
                         p.active = adv.deck;
                         p.index = p.resolve_index(&adv).or(Some(adv.index));
                         p.preload = None;
                         // (The engine eases the tempo back itself when restore_tempo is on.)
                         changed = true;
                     }
+                    // A mix the Auto DJ didn't schedule (the Mix button, the phone, a controller):
+                    // carry on from the deck it landed on.
+                    _ if p.auto && to != p.active && p.deck_song[to].is_some() => {
+                        p.adopt_deck(to);
+                        changed = true;
+                    }
+                    _ => {}
+                }
+            } else if p.advancing.is_some() && e.transition.is_none() && p.takeover.is_none() {
+                // The mix we scheduled was cancelled: stop waiting for it and plan again.
+                let adv = p.advancing.take().unwrap();
+                if e.decks[adv.deck].playing && !e.decks[p.active].playing {
+                    p.adopt_deck(adv.deck);
+                } else {
+                    p.preload = None;
+                    p.plan = None;
+                    p.ramped = None;
+                }
+                changed = true;
+            }
+
+            // Auto DJ follows what you hear: if its deck stopped while the other one plays
+            // (crossfader moved by hand, track ended), carry on from the playing deck.
+            if p.auto && p.advancing.is_none() && p.takeover.is_none() && e.transition.is_none() {
+                let (a, b) = (p.active, 1 - p.active);
+                if !e.decks[a].playing && e.decks[b].playing && e.decks[b].track.is_some() && p.deck_song[b].is_some() {
+                    p.adopt_deck(b);
+                    changed = true;
                 }
             }
 
