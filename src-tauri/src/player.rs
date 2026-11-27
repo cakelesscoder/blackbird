@@ -1082,17 +1082,29 @@ impl Core {
             } else {
                 s.queue.push_back((song, track));
             }
-            let idle = s.running - s.cancel.len().min(s.running);
-            if idle > 0 || s.running >= stem_workers_allowed() {
-                drop(s);
-                self.emit_stems();
-                return;
-            }
-            s.running += 1;
         }
         self.emit_stems();
-        let me = self.clone();
-        let _ = std::thread::Builder::new().name("stems".into()).spawn(move || me.stem_worker());
+        self.spawn_stem_workers();
+    }
+
+    /// Start another worker if songs are waiting and every running worker is busy
+    /// (up to the number of separations allowed side by side).
+    fn spawn_stem_workers(self: &Arc<Self>) {
+        let spawn = {
+            let mut s = self.stems.lock();
+            let busy = s.cancel.len().min(s.running);
+            let idle = s.running - busy;
+            if s.queue.len() > idle && s.running < stem_workers_allowed() {
+                s.running += 1;
+                true
+            } else {
+                false
+            }
+        };
+        if spawn {
+            let me = self.clone();
+            let _ = std::thread::Builder::new().name("stems".into()).spawn(move || me.stem_worker());
+        }
     }
 
     /// Drop separations for songs that are no longer on a deck (queued ones are removed,
@@ -1159,6 +1171,7 @@ impl Core {
                 std::thread::sleep(Duration::from_millis(500));
                 continue;
             };
+            self.spawn_stem_workers();
             let id = song.id.clone();
             // The model needs the whole track.
             while !track.is_done() && !cancel.load(Ordering::Relaxed) && !track.cancelled.load(Ordering::Relaxed) {
