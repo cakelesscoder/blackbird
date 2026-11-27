@@ -712,17 +712,23 @@ impl Core {
 
     /// Append radio picks for `seed` to the queue.
     async fn radio_fill(self: Arc<Self>, seed: Song) {
-        let (queued, bpms) = {
+        let (queued, bpms, recent) = {
             let p = self.player.lock();
             let queued: HashSet<String> = p.queue.iter().map(|s| s.id.clone()).collect();
+            // The station: the last few tracks up to the one the radio follows.
+            let at = p.queue.iter().rposition(|s| s.id == seed.id);
+            let recent: Vec<Song> = match at {
+                Some(i) => p.queue[i.saturating_sub(3)..=i].to_vec(),
+                None => vec![seed.clone()],
+            };
             drop(p);
             let info = self.track_info.lock();
             let over = self.bpm_overrides.lock();
             let mut bpms: std::collections::HashMap<String, f64> = info.iter().filter_map(|(k, v)| v.bpm.map(|b| (k.clone(), b))).collect();
             bpms.extend(over.iter().map(|(k, v)| (k.clone(), *v)));
-            (queued, bpms)
+            (queued, bpms, recent)
         };
-        let picks = crate::radio::pick(&self, &seed, &queued, &bpms).await;
+        let picks = crate::radio::pick(&self, &recent, &queued, &bpms).await;
         let n = picks.len();
         {
             let mut p = self.player.lock();
