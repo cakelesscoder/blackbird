@@ -200,17 +200,25 @@ fn cpus() -> usize {
     std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
 }
 
-/// Separations worth running side by side on this CPU: one per 4 threads (the model doesn't
-/// use more than ~4 threads well, so two at once get through more than one big one).
+/// Most separations to run side by side (only for ones you asked for): one per 4 threads,
+/// at most two. More than that just fights playback and the UI for the CPU.
 pub fn cpu_workers() -> usize {
-    (cpus() / 4).clamp(1, 4)
+    (cpus() / 4).clamp(1, 2)
 }
 
-/// Threads for each separation: three quarters of the CPU, so one on its own goes nearly
-/// flat out. When two run they overlap (idle threads sleep rather than spin, so that's cheap),
-/// all at low priority so playback and the UI come first.
+/// Threads automatic (background) separations get: light enough that playback and the UI
+/// never notice.
+pub const BACKGROUND_THREADS: usize = 3;
+
+/// Threads for a separation you asked for, when `workers` run at once: together they use the
+/// CPU minus two cores (kept for audio and the UI), never oversubscribing it.
+pub fn urgent_threads(workers: usize) -> usize {
+    (cpus().saturating_sub(2) / workers.max(1)).clamp(2, 6)
+}
+
+/// Threads for a single separation using most of the machine (examples / benchmarks).
 pub fn default_threads() -> usize {
-    (cpus() * 3 / 4).clamp(2, 8)
+    urgent_threads(1)
 }
 
 /// (total, available) memory in MB, if the OS tells us.
@@ -224,11 +232,15 @@ pub fn memory_mb() -> Option<(u64, u64)> {
 pub const WORKER_MB: u64 = 1100;
 
 /// Make this thread (and the model's worker threads, which inherit it) low priority.
+/// SCHED_BATCH (never preempts interactive threads on wakeup) at nice 19 (~1.5% of a normal
+/// thread's weight, where nice 10 was ~10%): separation only gets the CPU that's spare.
 fn lower_priority() {
     #[cfg(target_os = "linux")]
     unsafe {
-        let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
-        libc::setpriority(libc::PRIO_PROCESS, tid, 10);
+        let tid = libc::syscall(libc::SYS_gettid) as libc::pid_t;
+        let param = libc::sched_param { sched_priority: 0 };
+        libc::sched_setscheduler(tid, libc::SCHED_BATCH, &param);
+        libc::setpriority(libc::PRIO_PROCESS, tid as libc::id_t, 19);
     }
 }
 

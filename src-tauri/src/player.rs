@@ -395,15 +395,19 @@ pub struct StemJobs {
     cancel: Vec<(String, Arc<AtomicBool>)>,
 }
 
-/// How many separations may run at once: one per 4 CPU threads, and only as many as fit in
-/// the memory that's free (each needs ~1.1 GB), keeping an eighth of RAM (at least 1 GB) spare.
+/// How many separations may run at once. Automatic (background) work gets one worker; a second
+/// only while something you asked for is waiting, one per 4 CPU threads (max two), and only if
+/// it fits in free memory (each needs ~1.1 GB) keeping a quarter of RAM (at least 1.5 GB) spare.
 /// `running` workers exist, `loaded` of them already hold their model (and are counted in
 /// what's used); the rest are about to need theirs.
-fn stem_worker_limit(running: usize, loaded: usize) -> usize {
+fn stem_worker_limit(running: usize, loaded: usize, urgent_waiting: bool) -> usize {
     use crate::audio::stems::{cpu_workers, memory_mb, WORKER_MB};
+    if !urgent_waiting {
+        return 1;
+    }
     let cpu = cpu_workers();
     let Some((total, avail)) = memory_mb() else { return 1 };
-    let reserve = (total / 8).max(1024);
+    let reserve = (total / 4).max(1536);
     let pending = running.saturating_sub(loaded) as u64 * WORKER_MB;
     let room = avail.saturating_sub(reserve + pending) / WORKER_MB;
     cpu.min(running + room as usize).max(1)
@@ -1132,7 +1136,8 @@ impl Core {
             let mut s = self.stems.lock();
             let busy = s.cancel.len().min(s.running);
             let idle = s.running - busy;
-            let limit = stem_worker_limit(s.running, s.loaded);
+            let urgent_waiting = s.queue.iter().any(|j| j.2);
+            let limit = stem_worker_limit(s.running, s.loaded, urgent_waiting);
             if s.queue.len() > idle && s.running < limit {
                 s.running += 1;
                 true
@@ -1185,6 +1190,8 @@ impl Core {
         // The model stays loaded while there's work, and for a couple of minutes after
         // (loading it takes ~15 s); then it's dropped to give the memory back.
         let mut sep: Option<crate::audio::stems::Separator> = None;
+        // Threads the loaded model runs with (fixed when it's loaded).
+        let mut sep_threads = 0usize;
         let mut idle_since = Instant::now();
         loop {
             let next = {
@@ -1209,7 +1216,7 @@ impl Core {
                     }
                 }
             };
-            let Some(((song, track, _urgent), cancel)) = next else {
+            let Some(((song, track, urgent), cancel)) = next else {
                 std::thread::sleep(Duration::from_millis(500));
                 continue;
             };
@@ -1233,12 +1240,31 @@ impl Core {
                 });
                 continue;
             }
+            // A model loaded heavy for a song you asked for isn't kept for background work: that
+            // would run automatic separations flat out. Reload it light.
+            if sep.is_some() && !urgent && sep_threads > crate::audio::stems::BACKGROUND_THREADS {
+                sep = None;
+                self.stems.lock().loaded -= 1;
+            }
             if sep.is_none() {
                 self.stem_job(&id, |j| j.state = "loading".into());
-                // Each worker gets its share of the CPU (all low priority, so playback and the UI come first).
-                match crate::audio::stems::Separator::load(crate::audio::stems::default_threads()) {
+                // Background (Auto) work stays light; ones you ask for share the CPU minus two cores
+                // between the workers running (all low priority, so playback and the UI come first).
+                let threads = if urgent {
+                    // Sized for as many workers as may run side by side, so a second one starting
+                    // later doesn't oversubscribe the CPU.
+                    let workers = {
+                        let s = self.stems.lock();
+                        stem_worker_limit(s.running, s.loaded, true)
+                    };
+                    crate::audio::stems::urgent_threads(workers)
+                } else {
+                    crate::audio::stems::BACKGROUND_THREADS
+                };
+                match crate::audio::stems::Separator::load(threads) {
                     Ok(s) => {
                         sep = Some(s);
+                        sep_threads = threads;
                         self.stems.lock().loaded += 1;
                     }
                     Err(e) => {
