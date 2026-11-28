@@ -3,7 +3,7 @@ import { Route, useApp } from "../lib/store";
 import { playlists as pl } from "../lib/playlists";
 import { playlistMenu } from "../views/Library";
 import { useLayout } from "../lib/layout";
-import { IAlbum, IArtist, IDeck, IDownload, IFolder, IHeart, IHome, IList, IMusic, ISettings } from "./Icons";
+import { IAlbum, IArtist, IDeck, IDownload, IFolder, IHeart, IHome, IList, IMix, IMusic, ISettings } from "./Icons";
 
 export function Sidebar() {
   const route = useApp((s) => s.route);
@@ -45,6 +45,7 @@ export function Sidebar() {
           {item({ name: "home" }, "Home", <IHome size={16} />)}
           {item({ name: "albums" }, "Albums", <IAlbum size={16} />)}
           {item({ name: "songs" }, "Songs", <IMusic size={16} />)}
+          {item({ name: "genres" }, "Genres", <IMix size={16} />)}
           {item({ name: "artists" }, "Artists", <IArtist size={16} />)}
           {item({ name: "playlists" }, "Playlists", <IList size={16} />)}
           {item({ name: "favorites" }, "Favourites", <IHeart size={16} />)}

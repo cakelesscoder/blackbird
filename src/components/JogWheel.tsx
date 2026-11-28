@@ -45,10 +45,14 @@ export function JogWheel({ deck, cover }: { deck: number; cover?: string }) {
   // Spin with the music.
   useEffect(() => {
     let raf = 0;
+    let last = NaN;
     const f = () => {
       raf = requestAnimationFrame(f);
       const deg = ((livePos(deck) / SECS_PER_TURN) * 360) % 360;
-      if (platter.current) platter.current.style.transform = `rotate(${deg}deg)`;
+      // Only touch the style when it moved (a stopped deck costs nothing; each change repaints).
+      if (Math.abs(deg - last) < 0.25) return;
+      last = deg;
+      if (platter.current) platter.current.style.transform = `rotate(${deg.toFixed(1)}deg)`;
     };
     raf = requestAnimationFrame(f);
     return () => cancelAnimationFrame(raf);

@@ -427,6 +427,10 @@ pub struct Transition {
     pub to: usize,
     pub kind: TransitionKind,
     pub style: MixStyle,
+    /// Beat-matched mix where the tempo travels: across the crossfade the outgoing deck glides
+    /// so the incoming one (following it) arrives at its own BPM. Each track ends up playing at
+    /// its native tempo instead of the whole set staying at the first track's.
+    pub meet: bool,
 }
 
 pub struct Engine {
@@ -866,10 +870,17 @@ impl Engine {
         self.decks[deck].stop();
     }
 
+    /// Play/pause by hand (deck button, controller, phone). Starting a deck while the
+    /// other one plays beat-matches it automatically: it takes the playing deck's tempo,
+    /// lines up its beats and follows it (moving its tempo fader lets go).
     pub fn toggle(&mut self, deck: usize) {
         if self.decks[deck].playing && !self.decks[deck].pause_when_silent {
             self.pause(deck)
         } else {
+            let other = 1 - deck;
+            if self.decks[other].playing && !self.decks[deck].synced && self.transition.is_none() {
+                self.sync(deck);
+            }
             self.play(deck)
         }
     }
@@ -1117,7 +1128,7 @@ impl Engine {
 
     /// Gapless: start `to` exactly when `from` ends.
     pub fn arm_handoff(&mut self, from: usize, to: usize) {
-        self.transition = Some(Transition { from, to, kind: TransitionKind::Handoff, style: MixStyle::Fade });
+        self.transition = Some(Transition { from, to, kind: TransitionKind::Handoff, style: MixStyle::Fade, meet: false });
     }
 
     /// Crossfade from `from` to `to` over `secs`. With `on_beat`, the incoming
@@ -1136,6 +1147,7 @@ impl Engine {
             from,
             to,
             style,
+            meet: false,
             kind: TransitionKind::Fade {
                 frames,
                 elapsed: 0.0,
@@ -1152,6 +1164,13 @@ impl Engine {
         });
     }
 
+    /// Make the transition just started with `start_mix` a travelling-tempo mix (see `Transition::meet`).
+    pub fn meet_tempo(&mut self) {
+        if let Some(t) = self.transition.as_mut() {
+            t.meet = true;
+        }
+    }
+
     /// One-button DJ transition: tempo-match `to` to the live deck, start it on the
     /// beat and mix across over `bars` bars in the chosen style.
     pub fn mix_to(&mut self, to: usize, bars: f64, style: MixStyle) -> Result<f64, &'static str> {
@@ -1166,13 +1185,15 @@ impl Engine {
         let mut on_beat = false;
         let mut quantum = 1;
         if let (Some(ob), Some(ib)) = (live_bpm, self.decks[to].bpm()) {
+            // Always beat-match (half / double time keeps the ratio within ~0.7..1.4).
             let ratio = octave_ratio(ob, ib);
-            if (0.85..=1.15).contains(&ratio) {
+            if (0.5..=1.5).contains(&ratio) {
                 let d = &mut self.decks[to];
                 d.tempo = ratio;
                 d.tempo_glide = None;
                 // Start from a beat on the incoming track (its cue point if set, else the nearest beat).
-                if let Some(a) = d.analysis.clone() {
+                // Already playing: leave it where it is, the follower lines the beats up.
+                if let Some(a) = d.analysis.clone().filter(|_| !d.playing) {
                     let period = 60.0 / ib;
                     let from_secs = if d.cue > 0.0 { d.cue / d.src_rate() } else { d.pos_secs() };
                     let k = ((from_secs - a.beat_offset) / period).round().max(0.0);
@@ -1194,6 +1215,10 @@ impl Engine {
             None => bars * 2.0,
         };
         self.start_mix(from, to, secs, on_beat, style, quantum);
+        if on_beat {
+            // Over the mix both tracks travel to the incoming one's own tempo.
+            self.meet_tempo();
+        }
         Ok(secs)
     }
 
@@ -1224,6 +1249,7 @@ impl Engine {
         let Some(mut tr) = self.transition.take() else { return };
         let (from, to) = (tr.from, tr.to);
         let style = tr.style;
+        let meet = tr.meet;
         // Globally paused mid-mix: hold the crossfade where it is.
         if let TransitionKind::Fade { started: true, .. } = tr.kind {
             if !self.decks[from].playing && !self.decks[to].playing {
@@ -1259,6 +1285,12 @@ impl Engine {
                         self.decks[to].start(*frames > RAMP_FRAMES as f64 * 4.0 && !*on_beat);
                         if *on_beat {
                             self.decks[to].env = 1.0;
+                        }
+                        if meet && *on_beat && self.decks[to].synced && self.decks[to].tempo > 0.0 {
+                            // The incoming deck follows the outgoing one; take the outgoing deck to where
+                            // the incoming plays at 1.0, over the whole mix.
+                            let target = (self.decks[from].tempo / self.decks[to].tempo).clamp(0.5, 1.5);
+                            self.glide_tempo(from, target, *frames / self.out_rate as f64);
                         }
                         *started = true;
                     }
@@ -1296,6 +1328,12 @@ impl Engine {
                     }
                     if t >= 1.0 {
                         self.decks[from].stop();
+                        if meet && self.decks[to].synced && (self.decks[to].tempo - 1.0).abs() < 0.01 {
+                            // Arrived at its own tempo: let go of the stopped deck, land exactly on 1.0.
+                            self.decks[to].synced = false;
+                            self.decks[to].tempo = 1.0;
+                            self.decks[to].tempo_glide = None;
+                        }
                         // A real mix (not a few-ms track switch): optionally return to the track's own BPM.
                         if self.restore_tempo && *frames > 4800.0 && (self.decks[to].tempo - 1.0).abs() > 1e-6 {
                             let secs = ((self.decks[to].tempo - 1.0).abs() * 100.0 * 3.0).clamp(6.0, 24.0);
@@ -1931,6 +1969,33 @@ mod tests {
         assert!(off < 0.01, "incoming landed {d} beats off the bar");
     }
 
+    /// A travelling-tempo mix from 120 into 126 BPM: the incoming deck starts matched to 120
+    /// and arrives at its own 126 (tempo 1.0) as the mix completes, no longer synced.
+    #[test]
+    fn meeting_mix_lands_incoming_at_its_own_tempo() {
+        let mut e = Engine::new(48000);
+        e.restore_tempo = false;
+        e.load(0, tone_track(40.0, 48000), 1);
+        e.load(1, tone_track(40.0, 48000), 2);
+        e.set_analysis(0, 1, grid(120.0, 0.0, 40.0));
+        e.set_analysis(1, 2, grid(126.0, 0.0, 40.0));
+        e.play(0);
+        run(&mut e, 0.3);
+        e.decks[1].tempo = octave_ratio(120.0, 126.0);
+        e.make_follower(1);
+        e.start_mix(0, 1, 8.0, true, MixStyle::Fade, 1);
+        e.meet_tempo();
+        run(&mut e, 4.0);
+        assert!(e.transition.is_some(), "still mixing halfway");
+        let mid = e.decks[1].live_bpm().unwrap();
+        assert!(mid > 121.0 && mid < 125.5, "halfway the tempo is between the two: {mid}");
+        run(&mut e, 6.0);
+        assert!(e.transition.is_none());
+        assert_eq!(e.decks[1].tempo, 1.0);
+        assert!(!e.decks[1].synced);
+        assert!((e.decks[1].live_bpm().unwrap() - 126.0).abs() < 1e-6);
+    }
+
     #[test]
     fn beat_loop_wraps_on_the_grid() {
         use super::super::analysis::Analysis;
@@ -2041,17 +2106,14 @@ mod tests {
         run(&mut e, 1.0);
         assert!(e.transition.is_none() && !e.decks[0].playing && (e.crossfader - 1.0).abs() < 1e-6);
         assert_eq!(e.decks[0].eq[0], 1.0, "outgoing EQ reset for next time");
-        // Incoming deck (pitched 125 -> 120, i.e. 4 %) eases back to its own 125 BPM over ~12 s.
-        run(&mut e, 13.0);
-        assert!((e.decks[1].tempo - 1.0).abs() < 1e-9, "tempo restored: {}", e.decks[1].tempo);
-        // ...unless that's switched off.
-        e.restore_tempo = false;
-        e.decks[1].tempo = 0.96;
+        // Beat-matched mixes travel: the incoming deck is at its own 125 BPM as the mix ends.
+        assert!((e.decks[1].tempo - 1.0).abs() < 1e-9, "landed on its own tempo: {}", e.decks[1].tempo);
+        assert!((e.decks[1].live_bpm().unwrap() - 125.0).abs() < 1e-6);
+        // Far-apart tempos are matched too (125 into 93: the incoming track starts pitched to 125).
         e.load(0, tone_track(30.0, 48000), 3);
-        e.set_analysis(0, 3, an(125.0));
+        e.set_analysis(0, 3, an(93.0));
         e.mix_to(0, 1.0, MixStyle::Fade).unwrap();
-        run(&mut e, 10.0);
-        assert!((e.decks[0].tempo - 1.0).abs() > 0.01, "stays matched when restore is off");
+        assert!((e.decks[0].live_bpm().unwrap() - e.decks[1].live_bpm().unwrap()).abs() < 1e-6, "matched from the start");
     }
 
     #[test]

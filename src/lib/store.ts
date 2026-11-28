@@ -17,6 +17,7 @@ export type Route =
   | { name: "home" }
   | { name: "albums" }
   | { name: "songs" }
+  | { name: "genres" }
   | { name: "artists" }
   | { name: "artist"; id: string }
   | { name: "album"; id: string }
@@ -181,7 +182,18 @@ export async function initStore() {
   cmd.downloadProgress().then((progress) => useApp.setState({ progress }));
   snap.decks.forEach((d, i) => d.analyzed && fetchWave(i, d.load_id));
 
-  await listen<PlayerView>("player", (e) => useApp.setState({ player: e.payload }));
+  // The queue and its track info come in their own event, only when they change (a big queue
+  // is megabytes): keep the last ones (same object, so lists and memos don't redo their work)
+  // and put them back on each player update.
+  let q: Pick<PlayerView, "queue" | "track_info"> = { queue: player.queue, track_info: player.track_info };
+  await listen<Pick<PlayerView, "queue" | "track_info">>("queue", (e) => {
+    q = e.payload;
+    const cur = useApp.getState().player;
+    if (cur) useApp.setState({ player: { ...cur, ...q } });
+  });
+  await listen<PlayerView>("player", (e) => useApp.setState({ player: { ...e.payload, ...q } }));
+  // Anything that changed between the first fetch and listening (a queue update isn't re-sent).
+  cmd.playerState().then((p) => { q = { queue: p.queue, track_info: p.track_info }; useApp.setState({ player: p }); });
   await listen<EngineSnapshot>("engine", (e) => useEngine.setState({ snap: e.payload, at: performance.now() }));
   await listen<string>("toast", (e) => useApp.getState().toast(e.payload));
   await listen<StemJob[]>("stems", (e) => useApp.setState({ stemJobs: e.payload }));

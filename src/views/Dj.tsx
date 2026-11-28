@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { cmd, Song, sub, WAVE_BINS_PER_SEC } from "../lib/api";
 import { livePos, useApp, useEngine, useWaves } from "../lib/store";
 import { coverUrl, fmtTime, gainToKnob, knobToGain } from "../lib/util";
@@ -7,7 +8,7 @@ import { Fader } from "../components/Fader";
 import { JogWheel, useScratch } from "../components/JogWheel";
 import { TrackTable } from "../components/TrackTable";
 import { QueueList } from "../components/QueueList";
-import { IPause, IPlay, ISearch } from "../components/Icons";
+import { INext, IPause, IPlay, ISearch } from "../components/Icons";
 import { confirmBox } from "../lib/playlists";
 import { SimpleMix } from "./SimpleMix";
 import { camelot, compatibility, compatibleKeys, keyName, shiftedKey, keyColor } from "../lib/music";
@@ -83,8 +84,13 @@ function ScrollingWave({ deck }: { deck: number }) {
     let raf = 0;
     let colors = { deck: deckColor(deck), text: cssVar("--text"), dim: cssVar("--text-faint") };
     let colorAt = performance.now();
-    const draw = () => {
+    let strip: { cv: HTMLCanvasElement; s0: number; W: number; H: number; color: string } | null = null;
+    let last = 0;
+    const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
+      // ~60 fps is plenty for a scrolling waveform (high-refresh screens would double the work).
+      if (now - last < 15) return;
+      last = now;
       if (performance.now() - colorAt > 1000) {
         colors = { deck: deckColor(deck), text: cssVar("--text"), dim: cssVar("--text-faint") };
         colorAt = performance.now();
@@ -107,29 +113,54 @@ function ScrollingWave({ deck }: { deck: number }) {
       const bytes = wave?.bytes;
       if (bytes) {
         const nbins = bytes.length / 4;
-        const step = Math.max(1, Math.round(dpr));
-        for (let x = 0; x < W; x += step) {
-          const t = t0 + x * secPerPx;
-          const b = Math.floor(t * WAVE_BINS_PER_SEC);
-          if (b < 0 || b >= nbins) continue;
-          // max over the bins this column covers
-          const b2 = Math.min(nbins, Math.max(b + 1, Math.floor((t + secPerPx * step) * WAVE_BINS_PER_SEC)));
-          let lo = 0, mi = 0, hi = 0;
-          for (let k = b; k < b2; k++) {
-            lo = Math.max(lo, bytes[k * 4 + 1]);
-            mi = Math.max(mi, bytes[k * 4 + 2]);
-            hi = Math.max(hi, bytes[k * 4 + 3]);
+        // The waveform is drawn into an offscreen strip three screens wide, only when the view
+        // leaves it (or the size, zoom or data change); each frame just blits it. Drawing every
+        // column every frame was thousands of canvas calls per deck per frame.
+        const stripW = W * 3;
+        if (!strip || strip.W !== W || strip.H !== H || strip.color !== colors.deck || t0 < strip.s0 || t0 + span > strip.s0 + span * 3) {
+          const s0 = t0 - span;
+          const cv = strip?.cv ?? document.createElement("canvas");
+          if (cv.width !== stripW || cv.height !== H) { cv.width = stripW; cv.height = H; }
+          const sx = cv.getContext("2d")!;
+          sx.clearRect(0, 0, stripW, H);
+          const step = Math.max(1, Math.round(dpr));
+          const layers = [new Path2D(), new Path2D(), new Path2D()];
+          for (let x = 0; x < stripW; x += step) {
+            const t = s0 + x * secPerPx;
+            const b = Math.floor(t * WAVE_BINS_PER_SEC);
+            if (b < 0 || b >= nbins) continue;
+            // max over the bins this column covers
+            const b2 = Math.min(nbins, Math.max(b + 1, Math.floor((t + secPerPx * step) * WAVE_BINS_PER_SEC)));
+            let lo = 0, mi = 0, hi = 0;
+            for (let k = b; k < b2; k++) {
+              lo = Math.max(lo, bytes[k * 4 + 1]);
+              mi = Math.max(mi, bytes[k * 4 + 2]);
+              hi = Math.max(hi, bytes[k * 4 + 3]);
+            }
+            const hL = (lo / 255) * mid * 0.95, hM = (mi / 255) * mid * 0.75, hH = (hi / 255) * mid * 0.55;
+            layers[0].rect(x, mid - hL, step, hL * 2);
+            layers[1].rect(x, mid - hM, step, hM * 2);
+            layers[2].rect(x, mid - hH, step, hH * 2);
           }
-          const past = t < pos;
-          ctx.globalAlpha = past ? 0.45 : 1;
-          const hL = (lo / 255) * mid * 0.95, hM = (mi / 255) * mid * 0.75, hH = (hi / 255) * mid * 0.55;
-          ctx.fillStyle = colors.deck;
-          ctx.fillRect(x, mid - hL, step, hL * 2);
-          ctx.fillStyle = "rgba(255,255,255,0.45)";
-          ctx.fillRect(x, mid - hM, step, hM * 2);
-          ctx.fillStyle = "rgba(255,255,255,0.85)";
-          ctx.fillRect(x, mid - hH, step, hH * 2);
+          sx.fillStyle = colors.deck;
+          sx.fill(layers[0]);
+          sx.fillStyle = "rgba(255,255,255,0.45)";
+          sx.fill(layers[1]);
+          sx.fillStyle = "rgba(255,255,255,0.85)";
+          sx.fill(layers[2]);
+          strip = { cv, s0, W, H, color: colors.deck };
         }
+        const dx = Math.round((strip.s0 - t0) / secPerPx);
+        // Played part dimmed, the rest full.
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, 0, W / 2, H); ctx.clip();
+        ctx.globalAlpha = 0.45;
+        ctx.drawImage(strip.cv, dx, 0);
+        ctx.restore();
+        ctx.save();
+        ctx.beginPath(); ctx.rect(W / 2, 0, W - W / 2, H); ctx.clip();
+        ctx.drawImage(strip.cv, dx, 0);
+        ctx.restore();
         ctx.globalAlpha = 1;
         // Loaded but not analysed yet (the waveform fills in as the track streams).
         const analysedEnd = nbins / WAVE_BINS_PER_SEC;
@@ -368,14 +399,32 @@ function TempoControl({ deck }: { deck: number }) {
   );
 }
 
-function DeckPanel({ deck }: { deck: number }) {
-  const song = useApp((s) => s.player?.deck_songs[deck] ?? null);
-  const d = useEngine((s) => s.snap?.decks[deck]);
+/** Elapsed / remaining, ticking on its own so the deck around it doesn't redraw 10× a second. */
+function DeckTimes({ deck }: { deck: number }) {
+  const duration = useEngine((s) => s.snap?.decks[deck].duration ?? 0);
+  const buffering = useEngine((s) => s.snap?.decks[deck].buffering ?? false);
   const [pos, setPos] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setPos(livePos(deck)), 100);
+    // Whole seconds are all that's shown: only re-render when one changes.
+    const t = setInterval(() => setPos(Math.floor(livePos(deck))), 100);
     return () => clearInterval(t);
   }, [deck]);
+  return (
+    <div className="deck-times">
+      <span>{fmtTime(pos)}</span>
+      {buffering && <span className="buffering-tag">buffering</span>}
+      <span>-{fmtTime(Math.max(0, duration - pos))}</span>
+    </div>
+  );
+}
+
+function DeckPanel({ deck }: { deck: number }) {
+  const song = useApp((s) => s.player?.deck_songs[deck] ?? null);
+  // Just what this panel shows (a whole-deck selector redrew it on every engine update).
+  const d = useEngine(useShallow((s) => {
+    const x = s.snap?.decks[deck];
+    return x ? { playing: x.playing, synced: x.synced, bpm: x.bpm } : null;
+  }));
   if (!d) return null;
   const nudge = (v: number) => cmd.deckSet(deck, "nudge", v);
 
@@ -393,11 +442,7 @@ function DeckPanel({ deck }: { deck: number }) {
         </div>
       </div>
       <Overview deck={deck} />
-      <div className="deck-times">
-        <span>{fmtTime(pos)}</span>
-        {d.buffering && <span className="buffering-tag">buffering</span>}
-        <span>-{fmtTime(Math.max(0, d.duration - pos))}</span>
-      </div>
+      <DeckTimes deck={deck} />
       <PadSection deck={deck} />
       <StemStrip deck={deck} songId={song?.id} />
       <div className="deck-body">
@@ -408,6 +453,8 @@ function DeckPanel({ deck }: { deck: number }) {
           </button>
           <button className={`deck-btn sync ${d.synced ? "on" : ""}`} disabled={!d.bpm} onClick={async () => { if (!(await cmd.deckSync(deck))) useApp.getState().toast("Can't sync: both decks need a detected BPM within range"); }}
             title={d.synced ? "Synced: following the other deck's tempo and beats. Move the tempo fader to release." : "Match this deck's tempo and beat phase to the other deck, and keep following it"}>SYNC</button>
+          <button className="deck-btn skip" disabled={!song} onClick={() => cmd.skipDeck(deck)}
+            title="Skip: on the deck you're hearing, mix into the next track now; on the other deck, skip the track cued there and cue the one after it (Auto DJ stays on)"><INext size={16} /></button>
           <div className="nudge">
             <button onPointerDown={() => nudge(-0.04)} onPointerUp={() => nudge(0)} onPointerLeave={() => nudge(0)} title="Hold to slow down briefly (pitch bend)">‹‹</button>
             <button onPointerDown={() => nudge(0.04)} onPointerUp={() => nudge(0)} onPointerLeave={() => nudge(0)} title="Hold to speed up briefly (pitch bend)">››</button>

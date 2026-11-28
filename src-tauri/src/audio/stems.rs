@@ -180,8 +180,7 @@ impl Separator {
         // Graph optimisation off: with it on, ONNX Runtime needs 3–5 GB to prepare this model,
         // and it's barely faster.
         fn open(threads: usize) -> ort::Result<Session> {
-            let env = ort::init().with_name("deckify-stems").build()?;
-            Ok(Session::builder(&env)?
+            Ok(Session::builder(&environment()?)?
                 .with_optimization_level(GraphOptimizationLevel::Disable)?
                 .with_intra_threads(threads)?
                 .with_memory_pattern(false)?
@@ -194,6 +193,19 @@ impl Separator {
         let session = open(threads.max(1)).map_err(|e| anyhow!("couldn't load the stem model: {e}"))?;
         Ok(Self { session })
     }
+}
+
+/// ONNX Runtime allows one environment per process, ever (ort refuses a second `build()` even
+/// after the first is dropped), so every worker shares this one. Built on first use.
+fn environment() -> ort::Result<ort::environment::Environment> {
+    static ENV: parking_lot::Mutex<Option<ort::environment::Environment>> = parking_lot::Mutex::new(None);
+    let mut env = ENV.lock();
+    if let Some(e) = env.as_ref() {
+        return Ok(e.clone());
+    }
+    let e = ort::init().with_name("deckify-stems").build()?;
+    *env = Some(e.clone());
+    Ok(e)
 }
 
 fn cpus() -> usize {
@@ -552,5 +564,19 @@ mod tests {
         assert_eq!(h(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         let long = vec![b'a'; 1000];
         assert_eq!(h(&long), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    /// Every worker (and every reload) asks for the environment; only the first builds it.
+    /// Building a second one used to fail with "only one environment is allowed per process".
+    #[test]
+    fn environment_is_shared_between_loads() {
+        let threads: Vec<_> = (0..4).map(|_| std::thread::spawn(|| super::environment().map(|_| ()).map_err(|e| e.to_string()))).collect();
+        for t in threads {
+            t.join().unwrap().expect("environment");
+        }
+        super::environment().expect("again after the others");
     }
 }

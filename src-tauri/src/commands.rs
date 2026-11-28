@@ -154,6 +154,11 @@ pub fn queue_clear(core: S<'_>) {
 }
 
 #[tauri::command]
+pub fn skip_deck(core: S<'_>, deck: usize) {
+    core.skip_deck(deck)
+}
+
+#[tauri::command]
 pub fn next(core: S<'_>) {
     core.next()
 }
@@ -774,4 +779,82 @@ pub fn automix_override(core: S<'_>, o: Option<crate::player::MixOverride>) {
 #[tauri::command]
 pub fn set_stems_auto(core: S<'_>, on: bool) {
     core.set_stems_auto(on)
+}
+
+#[tauri::command]
+pub fn set_stems_parallel(core: S<'_>, n: u32) {
+    core.set_stems_parallel(n)
+}
+
+// ---------- genres ----------
+
+/// For sorting and grouping genre names in the UI: each one's tree sort key and family.
+#[tauri::command]
+pub fn genre_info(genres: Vec<String>) -> std::collections::BTreeMap<String, (String, Option<String>)> {
+    crate::genres::describe(&genres)
+}
+
+/// How far each of `genres` is from `seed` (0 same … 4 unrelated).
+#[tauri::command]
+pub fn genre_distances(seed: String, genres: Vec<String>) -> Vec<u8> {
+    genres.iter().map(|g| crate::genres::distance(&seed, g)).collect()
+}
+
+/// Build a shuffled mix from the library genres within `width` of `genre`, closer genres
+/// weighted up, and keep Auto DJ's radio inside them while it plays.
+#[tauri::command]
+pub async fn genre_mix(core: S<'_>, genre: String, width: u8, size: Option<usize>) -> R<Vec<Song>> {
+    use rand::seq::SliceRandom;
+    let api = core.api.read().clone().ok_or("sign in to a server first")?;
+    let size = size.unwrap_or(300).clamp(20, 2000);
+    let all = api.get("getGenres", &[]).await.map_err(err)?;
+    let list: Vec<(String, f64, u8)> = all
+        .pointer("/genres/genre")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|g| {
+                    let name = g["value"].as_str()?.to_string();
+                    let count = g["songCount"].as_f64().unwrap_or(0.0);
+                    let d = crate::genres::distance(&genre, &name);
+                    (count > 0.0 && d <= width).then_some((name, count, d))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if list.is_empty() {
+        return Err(format!("no songs tagged with a genre near \"{genre}\""));
+    }
+    // Closer genres get more of the mix than their size alone would give them.
+    let pull = |d: u8| [1.0, 0.6, 0.35, 0.2, 0.1][d.min(4) as usize];
+    let weight: f64 = list.iter().map(|(_, c, d)| c.sqrt() * pull(*d)).sum();
+    let fetches = list.iter().map(|(name, count, d)| {
+        let want = ((size as f64 * 1.3 * count.sqrt() * pull(*d) / weight).ceil() as usize).clamp(1, 500).min(*count as usize);
+        let api = api.clone();
+        let name = name.clone();
+        async move {
+            let p = vec![("genre".to_string(), name), ("size".to_string(), want.to_string())];
+            api.get("getRandomSongs", &p).await.ok().and_then(|r| r.pointer("/randomSongs/song").cloned())
+        }
+    });
+    let mut seen = std::collections::HashSet::new();
+    let mut songs: Vec<Song> = futures_util::future::join_all(fetches)
+        .await
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_array().cloned())
+        .flatten()
+        .filter_map(|v| serde_json::from_value::<Song>(v).ok())
+        .filter(|s| seen.insert(s.id.clone()))
+        .collect();
+    songs.shuffle(&mut rand::thread_rng());
+    songs.truncate(size);
+    let genres = list.into_iter().map(|(n, _, _)| n).collect();
+    core.set_genre_focus(Some(crate::player::GenreFocus { seed: genre, width, genres }));
+    Ok(songs)
+}
+
+#[tauri::command]
+pub fn clear_genre_focus(core: S<'_>) {
+    core.set_genre_focus(None)
 }

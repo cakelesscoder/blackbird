@@ -159,7 +159,29 @@ async fn candidates(core: &Core, seed: &Song, profile: &HashSet<String>) -> Vec<
 /// (oldest first; the last one is playing now).
 pub async fn pick(core: &Core, recent: &[Song], queued: &HashSet<String>, bpms: &HashMap<String, f64>) -> Vec<Song> {
     let Some(seed) = recent.last() else { return Vec::new() };
-    let cands = candidates(core, seed, &station_genres(recent).keys().cloned().collect()).await;
+    let mut cands = candidates(core, seed, &station_genres(recent).keys().cloned().collect()).await;
+    // A genre mix is playing (and what's on is still part of it): stay inside its genres.
+    let focus = core.player.lock().genre_focus.clone();
+    if let Some(f) = focus {
+        let inside: HashSet<String> = f.genres.iter().map(|g| crate::genres::norm(g)).collect();
+        let fits = |s: &Song| genres(s).iter().any(|g| inside.contains(&crate::genres::norm(g)));
+        if fits(seed) {
+            let api = core.api.read().clone();
+            if let Some(api) = api {
+                let mut gs = f.genres.clone();
+                {
+                    use rand::seq::SliceRandom;
+                    gs.shuffle(&mut rand::thread_rng());
+                }
+                for g in gs.into_iter().take(6) {
+                    if let Ok(r) = api.get("getRandomSongs", &q(&[("genre", g), ("size", "20".into())])).await {
+                        cands.extend(songs(r.pointer("/randomSongs/song")).into_iter().map(|x| (x, Rel::Genre)));
+                    }
+                }
+            }
+            cands.retain(|(s, _)| fits(s));
+        }
+    }
     rank(cands, recent, queued, bpms, &mut rand::thread_rng())
 }
 

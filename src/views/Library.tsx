@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Album, Artist, cmd, Playlist, Song, sub } from "../lib/api";
 import { useApp } from "../lib/store";
 import { coverUrl, fmtBytes, fmtDuration } from "../lib/util";
@@ -477,8 +477,10 @@ export function Songs() {
     })().catch((e) => live && setError(String(e)));
     return () => { live = false; };
   }, []);
+  // Filtering 50k songs per keystroke: typing stays instant, the list catches up.
+  const lagFilter = useDeferredValue(filter);
   const view = useMemo(() => {
-    const f = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const f = lagFilter.trim().toLowerCase().split(/\s+/).filter(Boolean);
     let v = f.length ? all.filter((s) => {
       const hay = `${s.title} ${s.artist ?? ""} ${s.album ?? ""} ${s.genre ?? ""}`.toLowerCase();
       return f.every((w) => hay.includes(w));
@@ -497,7 +499,7 @@ export function Songs() {
     };
     v.sort(cmp[sort]);
     return v;
-  }, [all, filter, sort, bpms]);
+  }, [all, lagFilter, sort, bpms]);
   if (!all.length) return <div className="page"><Loading error={error} /></div>;
   return (
     <div className="page">

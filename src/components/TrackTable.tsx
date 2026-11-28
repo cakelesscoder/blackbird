@@ -22,7 +22,7 @@ interface Props {
 const ROW_H = 34;
 
 /** Virtualised, compact track list. Double-click plays, right-click for the menu. */
-type SortCol = "title" | "artist" | "album" | "bpm" | "key" | "time" | "num";
+type SortCol = "title" | "artist" | "album" | "genre" | "bpm" | "key" | "time" | "num";
 
 export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wantAlbum = true, showArtist: wantArtist = true, numbered = "index", discs, playlistId }: Props) {
   let showAlbum = wantAlbum;
@@ -55,6 +55,16 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
   });
   // Click a header to sort; again to reverse; a third time for the original order.
   const [sort, setSort] = useState<{ col: SortCol; dir: 1 | -1 } | null>(null);
+  // Sorting by genre follows the genre tree (relatives sit together): keys for the genres here.
+  const [gkeys, setGkeys] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (sort?.col !== "genre") return;
+    const names = [...new Set(input.map((s) => s.genre).filter(Boolean) as string[])].filter((g) => !(g in gkeys));
+    if (!names.length) return;
+    let live = true;
+    cmd.genreInfo(names).then((r) => live && setGkeys((k) => ({ ...k, ...Object.fromEntries(Object.entries(r).map(([g, [key]]) => [g, key])) })));
+    return () => { live = false; };
+  }, [sort?.col, input]);
   const nkObj = nowKey ? { tonic: +nowKey.split(",")[0], minor: nowKey.endsWith("true") } : null;
   const order = useMemo(() => {
     const idx = input.map((_, i) => i);
@@ -74,15 +84,21 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
       title: (a, b) => str(a.title).localeCompare(str(b.title)),
       artist: (a, b) => str(a.artist).localeCompare(str(b.artist)) || str(a.album).localeCompare(str(b.album)) || (a.track ?? 0) - (b.track ?? 0),
       album: (a, b) => str(a.album).localeCompare(str(b.album)) || (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.track ?? 0) - (b.track ?? 0),
+      // Untagged always last; then along the genre tree, artist and album within a genre.
+      genre: (a, b) => {
+        const x = a.genre ? gkeys[a.genre] ?? `~${str(a.genre)}` : null, y = b.genre ? gkeys[b.genre] ?? `~${str(b.genre)}` : null;
+        if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+        return (x.localeCompare(y) || str(a.genre).localeCompare(str(b.genre))) * sort.dir || str(a.artist).localeCompare(str(b.artist)) || str(a.album).localeCompare(str(b.album)) || (a.track ?? 0) - (b.track ?? 0);
+      },
       // Unknown BPMs / keys always last, whichever way round.
       bpm: (a, b) => { const x = bpmOf(a), y = bpmOf(b); return x == null ? (y == null ? 0 : 1) : y == null ? -1 : (x - y) * sort.dir; },
       key: (a, b) => { const x = keyRank(a), y = keyRank(b); return x >= 1e6 ? (y >= 1e6 ? 0 : 1) : y >= 1e6 ? -1 : (x - y) * sort.dir; },
       time: (a, b) => (a.duration ?? 0) - (b.duration ?? 0),
     };
     const f = cmp[sort.col];
-    const signed = sort.col === "bpm" || sort.col === "key";
+    const signed = sort.col === "bpm" || sort.col === "key" || sort.col === "genre";
     return idx.sort((i, j) => (signed ? f(input[i], input[j]) : f(input[i], input[j]) * sort.dir) || i - j);
-  }, [input, sort, info, nowKey]);
+  }, [input, sort, info, nowKey, gkeys]);
   const songs = useMemo(() => order.map((i) => input[i]), [order, input]);
   useEffect(() => { setSel(new Set()); }, [sort]);
   const sortBy = (col: SortCol) =>
@@ -107,6 +123,7 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
   }, []);
   // Drop columns as the table narrows; the artist moves under the title.
   showAlbum = showAlbum && width >= 720;
+  const showGenre = width >= 900 && input.some((s) => s.genre);
   const artistInline = showArtist && width < 500;
   showArtist = showArtist && !artistInline;
 
@@ -173,7 +190,7 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
       songs: sel.has(i) ? [...sel].sort((a, b) => a - b).map((k) => songs[k]) : [songs[i]],
     }));
 
-  const cols = `36px minmax(160px, 2fr) ${showArtist ? "minmax(100px, 1.2fr)" : ""} ${showAlbum ? "minmax(100px, 1.2fr)" : ""} ${dj ? "46px 40px" : ""} 22px 54px`;
+  const cols = `36px minmax(160px, 2fr) ${showArtist ? "minmax(100px, 1.2fr)" : ""} ${showAlbum ? "minmax(100px, 1.2fr)" : ""} ${showGenre ? "minmax(80px, 0.8fr)" : ""} ${dj ? "46px 40px" : ""} 22px 54px`;
   const keyOf = (s: Song) => info[s.id]?.key;
   const nk = nowKey ? { tonic: +nowKey.split(",")[0], minor: nowKey.endsWith("true") } : null;
   const [a, b] = range;
@@ -184,6 +201,7 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
         {head("title", "Title")}
         {showArtist && head("artist", "Artist")}
         {showAlbum && head("album", "Album")}
+        {showGenre && head("genre", "Genre")}
         {dj && head("bpm", "BPM", "bpmcol")}
         {dj && head("key", "Key")}
         <span />
@@ -220,6 +238,7 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
               </span>
               {showArtist && <span className="dim">{s.artist}</span>}
               {showAlbum && <span className="dim">{s.album}</span>}
+              {showGenre && <span className="dim">{s.genre}</span>}
               {dj && (() => {
                 const known = info[s.id]?.bpm;
                 const tag = typeof s.bpm === "number" && s.bpm > 0 ? s.bpm : null;

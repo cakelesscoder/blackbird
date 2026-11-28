@@ -80,6 +80,8 @@ struct Pending {
 }
 
 pub struct Player {
+    /// Set by a genre mix (see `GenreFocus`).
+    pub genre_focus: Option<GenreFocus>,
     pub queue: Vec<Song>,
     pub index: Option<usize>,
     pub repeat: Repeat,
@@ -118,8 +120,19 @@ pub struct Player {
     restore: [Option<DeckResume>; 2],
 }
 
+/// A genre mix in progress: radio keeps to these genres while what's playing is one of them.
+#[derive(Serialize, Clone, Debug)]
+pub struct GenreFocus {
+    /// The genre it was built around, and how wide (0 just that … 4 anything).
+    pub seed: String,
+    pub width: u8,
+    /// The library genres within that width (exact tag spellings).
+    pub genres: Vec<String>,
+}
+
 #[derive(Serialize, Clone)]
 pub struct PlayerView {
+    pub genre_focus: Option<GenreFocus>,
     pub queue: Vec<Song>,
     pub index: Option<usize>,
     pub repeat: Repeat,
@@ -138,12 +151,13 @@ pub struct PlayerView {
     pub cast_reload: bool,
     pub cast_smooth: bool,
     pub stems_auto: bool,
+    pub stems_parallel: u32,
     pub pause_others: bool,
     pub inhibit_idle: bool,
     pub eq: crate::config::EqSettings,
     pub hotcues: [Vec<Option<f64>>; 2],
     /// What's known (from earlier analysis) about songs in the queue: id -> info.
-    pub track_info: std::collections::HashMap<String, TrackInfoView>,
+    pub track_info: std::collections::BTreeMap<String, TrackInfoView>,
     /// The Auto DJ's plan for the next mix, once it has one.
     pub automix: Option<AutoMixView>,
 }
@@ -196,6 +210,7 @@ impl Player {
 
     fn new(settings: Settings) -> Self {
         Self {
+            genre_focus: None,
             queue: Vec::new(),
             index: None,
             repeat: Repeat::parse(&settings.repeat),
@@ -229,6 +244,7 @@ impl Player {
 
     pub fn view(&self) -> PlayerView {
         PlayerView {
+            genre_focus: self.genre_focus.clone(),
             queue: self.queue.clone(),
             index: self.index,
             repeat: self.repeat,
@@ -247,6 +263,7 @@ impl Player {
             cast_reload: self.settings.cast_reload,
             cast_smooth: self.settings.cast_smooth,
             stems_auto: self.settings.stems_auto,
+            stems_parallel: self.settings.stems_parallel,
             pause_others: self.settings.pause_others,
             inhibit_idle: self.settings.inhibit_idle,
             eq: self.settings.eq.clone(),
@@ -357,6 +374,10 @@ pub struct Core {
     #[cfg(target_os = "linux")]
     pub bus: Mutex<Option<std::sync::mpsc::Sender<crate::mediabus::BusCmd>>>,
     ducked: std::sync::atomic::AtomicBool,
+    /// Fingerprint of the queue + track info last sent as a "queue" event: they're sent only
+    /// when they change (a big queue is megabytes of JSON the UI would otherwise re-parse and
+    /// re-render on every player update).
+    queue_sig: Mutex<u64>,
     /// (song id, playing, last position push) last sent to the OS media controls.
     media_last: Mutex<(Option<String>, bool, Instant, f64)>,
     bpm_overrides: Mutex<std::collections::HashMap<String, f64>>,
@@ -400,17 +421,27 @@ pub struct StemJobs {
 /// it fits in free memory (each needs ~1.1 GB) keeping a quarter of RAM (at least 1.5 GB) spare.
 /// `running` workers exist, `loaded` of them already hold their model (and are counted in
 /// what's used); the rest are about to need theirs.
-fn stem_worker_limit(running: usize, loaded: usize, urgent_waiting: bool) -> usize {
+///
+/// `manual` (the Parallel separations setting, 0 = automatic) asks for exactly that many, for
+/// background work too; free memory still caps it, so too many can't run the machine out.
+fn stem_worker_limit(running: usize, loaded: usize, urgent_waiting: bool, manual: usize) -> usize {
     use crate::audio::stems::{cpu_workers, memory_mb, WORKER_MB};
-    if !urgent_waiting {
+    if manual == 0 && !urgent_waiting {
         return 1;
     }
-    let cpu = cpu_workers();
-    let Some((total, avail)) = memory_mb() else { return 1 };
+    let cpu = if manual > 0 { manual } else { cpu_workers() };
+    let Some((total, avail)) = memory_mb() else { return if manual > 0 { manual } else { 1 } };
     let reserve = (total / 4).max(1536);
     let pending = running.saturating_sub(loaded) as u64 * WORKER_MB;
     let room = avail.saturating_sub(reserve + pending) / WORKER_MB;
     cpu.min(running + room as usize).max(1)
+}
+
+/// The queue and what's known about its songs (sent as the "queue" event).
+#[derive(Serialize, Clone)]
+pub struct QueueView {
+    pub queue: Vec<Song>,
+    pub track_info: std::collections::BTreeMap<String, TrackInfoView>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -500,6 +531,7 @@ impl Core {
             #[cfg(target_os = "linux")]
             bus: Mutex::new(None),
             ducked: std::sync::atomic::AtomicBool::new(false),
+            queue_sig: Mutex::new(0),
             media_last: Mutex::new((None, false, Instant::now(), 0.0)),
             bpm_overrides: Mutex::new(config::load(&config::bpm_overrides_path()).unwrap_or_default()),
             loudness: Mutex::new(config::load(&config::loudness_path()).unwrap_or_default()),
@@ -513,8 +545,25 @@ impl Core {
         })
     }
 
+    /// Send the player state. The queue and its track info travel separately, in a "queue"
+    /// event sent only when they've changed; the "player" event carries them empty.
     pub fn emit_player(&self) {
-        let _ = self.app.emit("player", self.player_view());
+        let mut v = self.player_view();
+        let q = QueueView { queue: std::mem::take(&mut v.queue), track_info: std::mem::take(&mut v.track_info) };
+        // Serialising here is cheap (well under a millisecond for thousands of songs); what's
+        // expensive is the webview parsing it and React redrawing from it.
+        if let Ok(json) = serde_json::to_vec(&q) {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            json.hash(&mut h);
+            let sig = h.finish();
+            let mut last = self.queue_sig.lock();
+            if *last != sig {
+                *last = sig;
+                let _ = self.app.emit("queue", &q);
+            }
+        }
+        let _ = self.app.emit("player", v);
     }
 
     /// The player state plus cached BPM/key for queued songs (user corrections win).
@@ -845,6 +894,54 @@ impl Core {
         self.emit_player();
     }
 
+    /// A deck's Skip button. On the deck you're hearing it's Next (with Auto DJ on, a quick
+    /// mix on the next bar). On the other deck it skips the track cued there: that song is
+    /// marked as passed (moved to just before the current one) and the Auto DJ cues the one
+    /// after it instead, staying on. A mix into it that has already begun is called off.
+    pub fn skip_deck(self: &Arc<Self>, deck: usize) {
+        let mut p = self.player.lock();
+        if deck >= 2 {
+            return;
+        }
+        let active = p.active;
+        let hearing_other = {
+            let e = self.engine.lock();
+            !e.decks[active].playing && e.decks[deck].playing && e.transition.is_none()
+        };
+        if deck == active || hearing_other {
+            drop(p);
+            return self.next();
+        }
+        {
+            let mut e = self.engine.lock();
+            if e.transition.as_ref().is_some_and(|t| t.to == deck) {
+                e.abort_transition();
+            }
+            if e.decks[deck].playing {
+                e.pause(deck);
+            }
+        }
+        p.advancing = None;
+        p.preload = None;
+        p.plan = None;
+        p.ramped = None;
+        p.skip_at = None;
+        p.mix_override = None;
+        let cued = p.deck_song[deck].as_ref().map(|s| s.id.clone());
+        if let (Some(ni), Some(cur)) = (p.next_index(true), p.index) {
+            if ni != cur && cued.as_ref().map_or(true, |id| *id == p.queue[ni].id) {
+                // Into the played part of the queue, so "next" is now the song after it.
+                let s = p.queue.remove(ni);
+                let at = if ni < cur { cur - 1 } else { cur };
+                p.queue.insert(at, s);
+                p.index = Some(if ni < cur { cur } else { cur + 1 });
+            }
+        }
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+    }
+
     pub fn prev(self: &Arc<Self>) {
         let mut p = self.player.lock();
         let active = p.active;
@@ -932,6 +1029,24 @@ impl Core {
         self.player.lock().settings.radio = on;
         self.save_settings();
         self.emit_player();
+    }
+
+    pub fn set_genre_focus(&self, f: Option<GenreFocus>) {
+        self.player.lock().genre_focus = f;
+        self.emit_player();
+    }
+
+    /// The Parallel separations setting (0 = automatic).
+    fn stems_parallel(&self) -> usize {
+        self.player.lock().settings.stems_parallel as usize
+    }
+
+    pub fn set_stems_parallel(self: &Arc<Self>, n: u32) {
+        self.player.lock().settings.stems_parallel = n.min(4);
+        self.save_settings();
+        self.emit_player();
+        // More allowed now: start the extra workers for whatever is waiting.
+        self.spawn_stem_workers();
     }
 
     pub fn set_stems_auto(self: &Arc<Self>, on: bool) {
@@ -1132,12 +1247,13 @@ impl Core {
     /// Start another worker if songs are waiting and every running worker is busy
     /// (up to the number of separations allowed side by side).
     fn spawn_stem_workers(self: &Arc<Self>) {
+        let manual = self.stems_parallel();
         let spawn = {
             let mut s = self.stems.lock();
             let busy = s.cancel.len().min(s.running);
             let idle = s.running - busy;
             let urgent_waiting = s.queue.iter().any(|j| j.2);
-            let limit = stem_worker_limit(s.running, s.loaded, urgent_waiting);
+            let limit = stem_worker_limit(s.running, s.loaded, urgent_waiting, manual);
             if s.queue.len() > idle && s.running < limit {
                 s.running += 1;
                 true
@@ -1242,7 +1358,8 @@ impl Core {
             }
             // A model loaded heavy for a song you asked for isn't kept for background work: that
             // would run automatic separations flat out. Reload it light.
-            if sep.is_some() && !urgent && sep_threads > crate::audio::stems::BACKGROUND_THREADS {
+            let manual = self.stems_parallel();
+            if manual == 0 && sep.is_some() && !urgent && sep_threads > crate::audio::stems::BACKGROUND_THREADS {
                 sep = None;
                 self.stems.lock().loaded -= 1;
             }
@@ -1250,12 +1367,15 @@ impl Core {
                 self.stem_job(&id, |j| j.state = "loading".into());
                 // Background (Auto) work stays light; ones you ask for share the CPU minus two cores
                 // between the workers running (all low priority, so playback and the UI come first).
-                let threads = if urgent {
+                let threads = if manual > 0 {
+                    // Your setting: that many side by side, sharing the CPU minus two cores.
+                    crate::audio::stems::urgent_threads(manual)
+                } else if urgent {
                     // Sized for as many workers as may run side by side, so a second one starting
                     // later doesn't oversubscribe the CPU.
                     let workers = {
                         let s = self.stems.lock();
-                        stem_worker_limit(s.running, s.loaded, true)
+                        stem_worker_limit(s.running, s.loaded, true, 0)
                     };
                     crate::audio::stems::urgent_threads(workers)
                 } else {
@@ -2290,6 +2410,9 @@ impl Core {
                                             }
                                             prepare_incoming(&mut e, a, b, &plan);
                                             e.start_mix(a, b, plan.secs, plan.on_beat, plan.style, plan.quantum);
+                                            if plan.sync {
+                                                e.meet_tempo();
+                                            }
                                             p.advancing = Some(Pending { deck: b, load_id: lid, index: ni, song_id: next_song.id.clone() });
                                             p.plan = None;
                                             p.skip_at = None;
@@ -2510,18 +2633,20 @@ pub struct MixPlan {
     pub reason: String,
 }
 
-/// Up to this tempo difference the incoming track simply follows the outgoing one.
-const FOLLOW_MAX: f64 = 0.03;
-/// Up to this difference both tracks move halfway; beyond it, no beat-matching.
-const MEET_MAX: f64 = 0.16;
+/// Below this tempo difference the incoming track simply follows the outgoing one (inaudible).
+const FOLLOW_MAX: f64 = 0.005;
+/// Ramp length scale: 16 bars per 3 % of tempo change (16..32 bars).
+const RAMP_STEP: f64 = 0.03;
+/// Up to this difference the outgoing track ramps to the incoming tempo (with half / double
+/// time every pair of tempos is within ~41 %, so in practice always).
+const MEET_MAX: f64 = 0.45;
 
 /// Decide how to mix from deck `a` into deck `b` given the crossfade length the user set.
 ///
-/// - Tempos within 3 %: the incoming track is synced to the outgoing one.
-/// - Within 16 %: they meet in the middle - the outgoing track eases toward the
-///   new tempo over the bars before the mix, so neither is pitched far.
-/// - Further apart (or no BPM): a short filtered fade dropped in on a bar line,
-///   instead of a long blend of two clashing rhythms.
+/// - Tempos within 0.5 %: the incoming track is synced to the outgoing one.
+/// - Otherwise: the outgoing track eases to the new track's BPM over the bars
+///   before the mix, so the incoming track plays at its own tempo from its first beat.
+/// - Beyond MEET_MAX (can't happen with half / double time): a short filtered fade on a bar line.
 ///
 /// Beat-matched mixes are rounded to whole bars, start on a 4-bar boundary of the
 /// outgoing track and land the incoming one on its first downbeat after any silence.
@@ -2573,11 +2698,13 @@ pub fn plan_mix(e: &Engine, a: usize, b: usize, xf: f64, sync: bool) -> MixPlan 
     }
     plan.sync = true;
     let meet_ratio = if dev > (1.0 + FOLLOW_MAX).ln() {
-        let r = need.sqrt();
-        plan.lead_tempo = Some((da.tempo / r).clamp(0.5, 1.5));
-        // Ramp over ~16 bars at the current tempo.
-        plan.lead_secs = (16.0 * 240.0 / ob).clamp(8.0, 30.0);
-        r
+        // The outgoing track eases all the way to the incoming one's BPM before the
+        // mix, so the new track drops in at its own tempo and stays there. Bigger
+        // changes ramp over more bars (16 bars for 3 %, up to 32) so they're gradual.
+        plan.lead_tempo = Some((da.tempo / need).clamp(0.5, 1.5));
+        let bars = (16.0 * dev / (1.0 + RAMP_STEP).ln()).clamp(16.0, 32.0);
+        plan.lead_secs = (bars * 240.0 / ob).clamp(8.0, 45.0);
+        1.0
     } else {
         need
     };
@@ -2733,11 +2860,15 @@ mod tests {
 
     #[test]
     fn close_tempos_follow_and_round_to_bars() {
-        let e = engine_with(128.0, 126.0, 1.3);
+        let e = engine_with(128.0, 127.6, 1.3);
         let p = plan_mix(&e, 0, 1, 8.0, true);
         assert!(p.sync && p.on_beat && p.lead_tempo.is_none());
         // 8 s at ~128 BPM is ~4.3 bars -> 4 bars at the matched tempo (128).
         assert!((p.secs - 4.0 * 240.0 / 128.0).abs() < 1e-6, "{}", p.secs);
+        // 2 % apart: the outgoing track ramps to 126 rather than pitching the new one.
+        let e = engine_with(128.0, 126.0, 1.3);
+        let p = plan_mix(&e, 0, 1, 8.0, true);
+        assert!((p.lead_tempo.unwrap() - 126.0 / 128.0).abs() < 1e-9);
         assert_eq!(p.style, MixStyle::BassSwap);
         // Starts on a downbeat (multiple of 4 beats from the grid) after the 1.3 s intro.
         let beats = (p.start_secs - 0.1) * 126.0 / 60.0;
@@ -2745,26 +2876,27 @@ mod tests {
     }
 
     #[test]
-    fn wider_gaps_meet_in_the_middle() {
+    fn wider_gaps_ramp_outgoing_to_incoming_tempo() {
         let e = engine_with(120.0, 132.0, 0.0); // 10 % apart
         let p = plan_mix(&e, 0, 1, 16.0, true);
         let lead = p.lead_tempo.expect("outgoing should ramp");
-        let r = (120.0f64 / 132.0).sqrt();
-        assert!((lead - 1.0 / r).abs() < 1e-9, "outgoing speeds up ~5 %");
+        assert!((lead - 132.0 / 120.0).abs() < 1e-9, "outgoing speeds up all the way to 132");
+        // The mix runs at the incoming track's own tempo: 16 s at 132 BPM -> 8 bars.
+        assert!((p.secs - 8.0 * 240.0 / 132.0).abs() < 1e-6, "{}", p.secs);
         assert!(p.lead_secs >= 8.0 && p.sync);
-        // Half time counts as close: 87 vs 174 needs no ramp.
+        // Half time counts as close: 174 into 88 ramps to 176, not to 88.
         let e = engine_with(174.0, 88.0, 0.0);
         let p = plan_mix(&e, 0, 1, 8.0, true);
-        assert!(p.sync && p.lead_tempo.is_none());
+        assert!(p.sync && (p.lead_tempo.unwrap() - 176.0 / 174.0).abs() < 1e-9);
     }
 
     #[test]
-    fn clashing_tempos_get_a_short_filter_fade() {
-        let e = engine_with(100.0, 128.0, 0.0);
+    fn far_apart_tempos_still_beat_match() {
+        // 100 into 130 BPM: the outgoing track ramps 30 % (over 32 bars) to 130.
+        let e = engine_with(100.0, 130.0, 0.0);
         let p = plan_mix(&e, 0, 1, 12.0, true);
-        assert!(!p.sync && p.lead_tempo.is_none());
-        assert_eq!(p.style, MixStyle::Filter);
-        assert!(p.secs <= 6.0 && p.on_beat);
+        assert!(p.sync && (p.lead_tempo.unwrap() - 1.3).abs() < 1e-9);
+        assert!((p.lead_secs - 32.0 * 240.0 / 100.0).abs() < 1e-6 || p.lead_secs == 45.0, "{}", p.lead_secs);
         // Beat-matching off: a plain crossfade of the requested length.
         let p = plan_mix(&e, 0, 1, 12.0, false);
         assert!(p.style == MixStyle::Fade && p.secs == 12.0 && !p.on_beat);

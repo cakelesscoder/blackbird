@@ -14,6 +14,7 @@ import { KeyWheel } from "./components/KeyWheel";
 import { IBack, IDeck, IForward, ISearch } from "./components/Icons";
 import { Login } from "./views/Login";
 import { AnalysePill, Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search, Songs } from "./views/Library";
+import { Genres } from "./views/Genres";
 import { DjView } from "./views/Dj";
 import { Settings } from "./views/Settings";
 import { LocalView } from "./views/Local";
@@ -75,6 +76,7 @@ function RouteView() {
     case "home": return <Home />;
     case "albums": return <Albums />;
     case "songs": return <Songs />;
+    case "genres": return <Genres />;
     case "artists": return <Artists />;
     case "artist": return <ArtistView id={r.id} />;
     case "album": return <AlbumView id={r.id} />;

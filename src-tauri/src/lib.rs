@@ -5,6 +5,7 @@ mod downloads;
 mod library;
 mod cast;
 mod livestream;
+mod genres;
 mod lyrics;
 mod radio;
 mod share;
@@ -131,6 +132,7 @@ pub fn run() {
             commands::queue_clear_played,
             commands::queue_shuffle_upcoming,
             commands::next,
+            commands::skip_deck,
             commands::prev,
             commands::toggle_play,
             commands::seek,
@@ -219,6 +221,11 @@ pub fn run() {
             commands::analyse_cancel,
             commands::automix_override,
             commands::set_stems_auto,
+            commands::set_stems_parallel,
+            commands::genre_info,
+            commands::genre_distances,
+            commands::genre_mix,
+            commands::clear_genre_focus,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

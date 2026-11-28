@@ -70,7 +70,11 @@ export interface EqSettings {
   preset: string;
 }
 
+export interface GenreFocus { seed: string; width: number; genres: string[] }
+
 export interface PlayerView {
+  /** A genre mix is playing: Auto DJ's radio keeps to these genres. */
+  genre_focus: GenreFocus | null;
   queue: Song[];
   index: number | null;
   repeat: Repeat;
@@ -92,6 +96,8 @@ export interface PlayerView {
   cast_smooth: boolean;
   /** DJ mode: separate stems for every track loaded onto a deck. */
   stems_auto: boolean;
+  /** Separations run side by side: 0 = automatic, otherwise exactly this many. */
+  stems_parallel: number;
   pause_others: boolean;
   inhibit_idle: boolean;
   eq: EqSettings;
@@ -240,6 +246,7 @@ export const cmd = {
   queueClearPlayed: () => invoke("queue_clear_played"),
   queueShuffleUpcoming: () => invoke("queue_shuffle_upcoming"),
   next: () => invoke("next"),
+  skipDeck: (deck: number) => invoke("skip_deck", { deck }),
   prev: () => invoke("prev"),
   togglePlay: () => invoke("toggle_play"),
   seek: (secs: number) => invoke("seek", { secs }),
@@ -264,6 +271,13 @@ export const cmd = {
   deckStem: (deck: number, stem: number, gain: number) => invoke("deck_stem", { deck, stem, gain }),
   stemsClearCache: () => invoke("stems_clear_cache"),
   setStemsAuto: (on: boolean) => invoke("set_stems_auto", { on }),
+  setStemsParallel: (n: number) => invoke("set_stems_parallel", { n }),
+  /** Genre name -> [tree sort key, family]. */
+  genreInfo: (genres: string[]) => invoke<Record<string, [string, string | null]>>("genre_info", { genres }),
+  genreDistances: (seed: string, genres: string[]) => invoke<number[]>("genre_distances", { seed, genres }),
+  /** A shuffled mix from genres within `width` of `genre` (0 just it … 4 anything); Auto DJ radio then keeps to them. */
+  genreMix: (genre: string, width: number, size?: number) => invoke<Song[]>("genre_mix", { genre, width, size }),
+  clearGenreFocus: () => invoke("clear_genre_focus"),
   analyseSongs: (songs: Song[]) => invoke("analyse_songs", { songs }),
   analyseCancel: () => invoke("analyse_cancel"),
   automixOverride: (o: { to_song: string; out_at: number | null; in_at: number; bars: number; style: string } | null) => invoke("automix_override", { o }),
