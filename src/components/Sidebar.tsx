@@ -12,6 +12,7 @@ export function Sidebar() {
   const active = useApp((s) => s.progress.filter((p) => p.state !== "error").length);
   const server = useApp((s) => !!s.session);
   const playlists = useApp((s) => s.playlists);
+  const genreFocus = useApp((s) => !!s.player?.genre_focus);
   useEffect(() => {
     if (server) pl.refresh().catch(() => {});
   }, [server]);
@@ -45,7 +46,7 @@ export function Sidebar() {
           {item({ name: "home" }, "Home", <IHome size={16} />)}
           {item({ name: "albums" }, "Albums", <IAlbum size={16} />)}
           {item({ name: "songs" }, "Songs", <IMusic size={16} />)}
-          {item({ name: "genres" }, "Genres", <IMix size={16} />)}
+          {item({ name: "genres" }, "Genres", <IMix size={16} />, genreFocus && <span className="nav-dot" title="A genre mix is steering Auto DJ's radio" />)}
           {item({ name: "artists" }, "Artists", <IArtist size={16} />)}
           {item({ name: "playlists" }, "Playlists", <IList size={16} />)}
           {item({ name: "favorites" }, "Favourites", <IHeart size={16} />)}

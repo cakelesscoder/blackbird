@@ -153,6 +153,12 @@ pub fn queue_clear(core: S<'_>) {
     core.queue_clear()
 }
 
+/// Order songs so each transition mixes smoothly (tempo, key, artist variety).
+#[tauri::command]
+pub fn flow_order(core: S<'_>, songs: Vec<Song>) -> Vec<Song> {
+    core.flow_order(songs)
+}
+
 #[tauri::command]
 pub fn skip_deck(core: S<'_>, deck: usize) {
     core.skip_deck(deck)
@@ -800,7 +806,7 @@ pub fn genre_distances(seed: String, genres: Vec<String>) -> Vec<u8> {
     genres.iter().map(|g| crate::genres::distance(&seed, g)).collect()
 }
 
-/// Build a shuffled mix from the library genres within `width` of `genre`, closer genres
+/// Build and play a mix (smooth running order) from the library genres within `width` of `genre`, closer genres
 /// weighted up, and keep Auto DJ's radio inside them while it plays.
 #[tauri::command]
 pub async fn genre_mix(core: S<'_>, genre: String, width: u8, size: Option<usize>) -> R<Vec<Song>> {
@@ -849,6 +855,13 @@ pub async fn genre_mix(core: S<'_>, genre: String, width: u8, size: Option<usize
         .collect();
     songs.shuffle(&mut rand::thread_rng());
     songs.truncate(size);
+    let songs = core.flow_order(songs);
+    if songs.is_empty() {
+        return Ok(songs);
+    }
+    // Play it with Auto DJ on, then keep Auto DJ's radio inside these genres.
+    core.play_queue(songs.clone(), 0);
+    core.set_auto(true);
     let genres = list.into_iter().map(|(n, _, _)| n).collect();
     core.set_genre_focus(Some(crate::player::GenreFocus { seed: genre, width, genres }));
     Ok(songs)

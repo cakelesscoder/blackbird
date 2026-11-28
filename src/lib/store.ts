@@ -17,7 +17,7 @@ export type Route =
   | { name: "home" }
   | { name: "albums" }
   | { name: "songs" }
-  | { name: "genres" }
+  | { name: "genres"; seed?: string }
   | { name: "artists" }
   | { name: "artist"; id: string }
   | { name: "album"; id: string }
@@ -186,14 +186,21 @@ export async function initStore() {
   // is megabytes): keep the last ones (same object, so lists and memos don't redo their work)
   // and put them back on each player update.
   let q: Pick<PlayerView, "queue" | "track_info"> = { queue: player.queue, track_info: player.track_info };
+  let queueEvents = 0;
   await listen<Pick<PlayerView, "queue" | "track_info">>("queue", (e) => {
     q = e.payload;
+    queueEvents++;
     const cur = useApp.getState().player;
     if (cur) useApp.setState({ player: { ...cur, ...q } });
   });
   await listen<PlayerView>("player", (e) => useApp.setState({ player: { ...e.payload, ...q } }));
   // Anything that changed between the first fetch and listening (a queue update isn't re-sent).
-  cmd.playerState().then((p) => { q = { queue: p.queue, track_info: p.track_info }; useApp.setState({ player: p }); });
+  // A queue event that arrives while this is in flight is newer than the reply's queue: keep it.
+  const before = queueEvents;
+  cmd.playerState().then((p) => {
+    if (queueEvents === before) q = { queue: p.queue, track_info: p.track_info };
+    useApp.setState({ player: { ...p, ...q } });
+  });
   await listen<EngineSnapshot>("engine", (e) => useEngine.setState({ snap: e.payload, at: performance.now() }));
   await listen<string>("toast", (e) => useApp.getState().toast(e.payload));
   await listen<StemJob[]>("stems", (e) => useApp.setState({ stemJobs: e.payload }));

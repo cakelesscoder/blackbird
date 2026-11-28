@@ -35,14 +35,12 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
   // DJ mode: BPM and key columns (what's been detected before, else the file's BPM tag).
   const dj = useApp((s) => s.player?.dj_mode ?? false);
   const [info, setInfo] = useState<Record<string, { bpm: number | null; key: [number, boolean] | null }>>({});
-  // Refetch as background analysis progresses (and when it finishes).
-  const analysed = useApp((s) => s.analysing?.done ?? -1);
-  useEffect(() => {
-    if (!dj || !input.length) return;
-    let live = true;
-    cmd.trackInfo(input.map((s) => s.id)).then((r) => live && setInfo(r)).catch(() => {});
-    return () => { live = false; };
-  }, [dj, input, analysed]);
+  // Refetch as background analysis progresses (every 25 tracks, and when it finishes), not on every tick.
+  const analysed = useApp((s) => (s.analysing ? Math.floor(s.analysing.done / 25) : -1));
+  const fetchInfo = (ids: string[], live: () => boolean) => {
+    if (!ids.length) return;
+    cmd.trackInfo(ids).then((r) => live() && setInfo((cur) => ({ ...cur, ...r }))).catch(() => {});
+  };
   const nowKey = useEngine((s) => {
     const p = useApp.getState().player;
     const k = s.snap?.decks[p?.active ?? 0]?.key;
@@ -100,6 +98,14 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
     return idx.sort((i, j) => (signed ? f(input[i], input[j]) : f(input[i], input[j]) * sort.dir) || i - j);
   }, [input, sort, info, nowKey, gkeys]);
   const songs = useMemo(() => order.map((i) => input[i]), [order, input]);
+  // BPM / key sorting needs every row's info; otherwise only the rows in view are looked up (below).
+  const sortNeedsAll = sort?.col === "bpm" || sort?.col === "key";
+  useEffect(() => {
+    if (!dj || !sortNeedsAll || !input.length) return;
+    let live = true;
+    fetchInfo(input.map((s) => s.id), () => live);
+    return () => { live = false; };
+  }, [dj, sortNeedsAll, input, analysed]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setSel(new Set()); }, [sort]);
   const sortBy = (col: SortCol) =>
     setSort((s) => (!s || s.col !== col ? { col, dir: 1 } : s.dir === 1 ? { col, dir: -1 } : null));
@@ -160,6 +166,18 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
       window.removeEventListener("resize", f);
     };
   }, [rows.length]);
+
+  // Info for the rows in view (with the scroll margin), looked up as they come into view.
+  const visibleIds = useMemo(() => rows.slice(range[0], range[1]).flatMap((r) => (r.kind === "song" ? [songs[r.i].id] : [])).join(","), [rows, songs, range]);
+  const asked = useRef({ analysed, ids: new Set<string>() });
+  useEffect(() => {
+    if (!dj || !visibleIds) return;
+    // Ask for each row once (again after more analysis has finished).
+    if (asked.current.analysed !== analysed) asked.current = { analysed, ids: new Set() };
+    const ids = visibleIds.split(",").filter((id) => !asked.current.ids.has(id));
+    ids.forEach((id) => asked.current.ids.add(id));
+    fetchInfo(ids, () => true);
+  }, [dj, visibleIds, analysed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const click = (e: React.MouseEvent, i: number) => {
     if (consumeDragClick()) return;
@@ -238,7 +256,12 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
               </span>
               {showArtist && <span className="dim">{s.artist}</span>}
               {showAlbum && <span className="dim">{s.album}</span>}
-              {showGenre && <span className="dim">{s.genre}</span>}
+              {showGenre && (
+                <span className="dim">
+                  {s.genre && <a onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); useApp.getState().go({ name: "genres", seed: s.genre! }); }}
+                    title={`Mix ${s.genre} and related genres`}>{s.genre}</a>}
+                </span>
+              )}
               {dj && (() => {
                 const known = info[s.id]?.bpm;
                 const tag = typeof s.bpm === "number" && s.bpm > 0 ? s.bpm : null;

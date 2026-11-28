@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { cmd, Repeat } from "../lib/api";
 import { useLayout } from "../lib/layout";
 import { livePos, useApp, useEngine } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
 import { Visualizer } from "./Visualizer";
 import { Fader } from "./Fader";
+import { GenreFocusChip } from "./GenreFocusChip";
 import { CastButton, ShareButton } from "./Share";
 import {
   IMix, IMute, INext, IPause, IPlay, IPrev, IQueue, IRepeat, IShuffle, ISliders, IVolume,
@@ -138,7 +140,7 @@ export function SeekBar({ deck }: { deck: number }) {
       <div className="seek-bar" ref={bar} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}>
         <div className="seek-track">
           <div className="seek-buffer" style={{ width: `${b}%` }} />
-          <div className="seek-fill" style={{ width: `${p}%` }} />
+          <div className="seek-fill" style={{ transform: `scaleX(${p / 100})` }} />
         </div>
         <div className="seek-thumb" style={{ left: `${p}%` }} />
       </div>
@@ -197,7 +199,7 @@ function CrossfadePop({ onClose }: { onClose: () => void }) {
         {secs === 0
           ? "Tracks play back to back with no gap, exactly as the album intends."
           : p.sync_mix
-            ? "Tracks within ±8% BPM are tempo-matched and dropped in on the beat. Silence at the ends is trimmed."
+            ? "The outgoing track eases to the next track's BPM, then it drops in on the beat (half/double time aware). Silence at the ends is trimmed."
             : "Plain crossfade. Silence at the ends is trimmed."}
       </p>
     </div>
@@ -207,6 +209,8 @@ function CrossfadePop({ onClose }: { onClose: () => void }) {
 // ---------------- DJ mode: both decks + a tiny mixer ----------------
 
 const DECK = ["A", "B"];
+const setXf = (v: number) => cmd.setCrossfader(v);
+const resetXf = () => cmd.setCrossfader(0);
 
 /** DJ-mode player bar: deck A | crossfader, Mix and Auto DJ | deck B. */
 function DjBar() {
@@ -237,7 +241,11 @@ function DjBar() {
 function MiniDeck({ deck }: { deck: number }) {
   const song = useApp((s) => s.player?.deck_songs[deck] ?? null);
   const am = useApp((s) => (s.player?.auto ? s.player.automix : null));
-  const d = useEngine((s) => s.snap?.decks[deck]);
+  // Only the fields shown (the whole deck changes on every engine update).
+  const d = useEngine(useShallow((s) => {
+    const x = s.snap?.decks[deck];
+    return x ? { playing: x.playing, buffering: x.buffering, loaded: x.loaded, duration: x.duration, decoded: x.decoded, bpm: x.bpm, rate: x.rate, tempo: x.tempo, analysis_partial: x.analysis_partial, synced: x.synced } : null;
+  }));
   const [pos, setPos] = useState(0);
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -273,7 +281,7 @@ function MiniDeck({ deck }: { deck: number }) {
         <div className="mdeck-sub">{song?.artist ?? ""}</div>
         <div className="mdeck-seek" ref={bar} onClick={seek}>
           <i className="buf" style={{ width: `${buf}%` }} />
-          <i className="fill" style={{ width: `${p}%` }} />
+          <i className="fill" style={{ transform: `scaleX(${p / 100})` }} />
           {am && dur > 0 && (am.to === deck
             ? <i className="am-in" style={{ left: `${(am.in_at / dur) * 100}%` }} title={`Auto DJ brings this in from ${fmtTime(am.in_at)}${am.reason ? ` (${am.reason})` : ""}`} />
             : am.out_at != null && <i className="am-out" style={{ left: `${(am.out_at / dur) * 100}%`, width: `${((am.secs * d.rate) / dur) * 100}%` }} title={`Auto DJ mixes out at ${fmtTime(am.out_at)}${am.reason ? ` (${am.reason})` : ""}`} />)}
@@ -284,34 +292,43 @@ function MiniDeck({ deck }: { deck: number }) {
   );
 }
 
+const mixPrefs = () => ({
+  bars: Number(localStorage.getItem("deckify-mix-bars") ?? 16),
+  style: (localStorage.getItem("deckify-mix-style") as "fade" | "bass" | "filter") ?? "bass",
+});
+
 function MiniMixer({ auto }: { auto: boolean }) {
-  const s = useEngine((st) => st.snap);
+  const s = useEngine(useShallow((st) => (st.snap ? {
+    playing0: st.snap.decks[0].playing, playing1: st.snap.decks[1].playing, loaded0: st.snap.decks[0].loaded, loaded1: st.snap.decks[1].loaded,
+    crossfader: st.snap.crossfader, mixing: st.snap.mix_progress != null, progress: st.snap.mix_progress ? Math.round(st.snap.mix_progress.progress * 500) / 500 : 0,
+  } : null)));
+  // Length and style are set in the DJ view: re-read them when the pointer comes over the button.
+  const [prefs, setPrefs] = useState(mixPrefs);
   if (!s) return null;
-  const [a, b] = s.decks;
-  const live = a.playing && !(b.playing && s.crossfader > 0) ? 0 : b.playing ? 1 : null;
+  const live = s.playing0 && !(s.playing1 && s.crossfader > 0) ? 0 : s.playing1 ? 1 : null;
   const to = live == null ? null : 1 - live;
-  const ready = to != null && s.decks[to].loaded;
-  const mixing = s.mix_progress;
-  const bars = Number(localStorage.getItem("deckify-mix-bars") ?? 16);
-  const style = (localStorage.getItem("deckify-mix-style") as "fade" | "bass" | "filter") ?? "bass";
+  const ready = to != null && (to === 0 ? s.loaded0 : s.loaded1);
+  const mixing = s.mixing ? { progress: s.progress } : null;
+  const { bars } = prefs;
   return (
     <div className="mmixer">
       <div className="mm-x">
         <span className="deck-chip a">A</span>
         <Fader className="mm-fader" length="100%" min={-1} max={1} center value={s.crossfader}
-          onChange={(v) => cmd.setCrossfader(v)} onReset={() => cmd.setCrossfader(0)} title="Crossfader (double-click to centre)" />
+          onChange={setXf} onReset={resetXf} title="Crossfader (double-click to centre)" />
         <span className="deck-chip b">B</span>
       </div>
       <div className="mm-row">
         {mixing ? (
           <>
-            <div className="mix-progress mm-prog"><i style={{ width: `${mixing.progress * 100}%` }} /></div>
+            <div className="mix-progress mm-prog"><i style={{ transform: `scaleX(${mixing.progress})` }} /></div>
             <button className="text-btn" onClick={() => cmd.mixCancel()} title="Stop the mix where it is">Cancel</button>
           </>
         ) : (
           <button className="btn small accent" disabled={!ready}
-            title={ready ? `Beat-match deck ${DECK[to!]} and mix into it over ${bars} bars (set length and style in the DJ view)` : "Play one deck and load the other to mix"}
-            onClick={async () => { try { await cmd.mixTo(to!, bars, style); } catch (e) { useApp.getState().toast(String(e)); } }}>
+            title={ready ? `Ease both decks to ${DECK[to!]}'s tempo and mix into it over ${bars} bars (set length and style in the DJ view)` : "Play one deck and load the other to mix"}
+            onPointerEnter={() => setPrefs(mixPrefs())}
+            onClick={async () => { const p = mixPrefs(); try { await cmd.mixTo(to!, p.bars, p.style); } catch (e) { useApp.getState().toast(String(e)); } }}>
             {to === 0 ? "◂ Mix A" : `Mix ${to != null ? DECK[to] : ""} ▸`}
           </button>
         )}
@@ -319,6 +336,7 @@ function MiniMixer({ auto }: { auto: boolean }) {
           title="Auto DJ: the queue mixes itself, and carries on with similar songs when it runs out (radio)">
           Auto {auto ? "on" : "off"}
         </button>
+        <GenreFocusChip compact />
       </div>
     </div>
   );

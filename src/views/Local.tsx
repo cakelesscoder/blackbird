@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useDeferredValue } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Album, Artist, cmd, Song } from "../lib/api";
 import { local } from "../lib/source";
@@ -67,7 +67,7 @@ export function LocalView() {
     if (tab === "tracks") local.tracks().then(setTracks);
   }, [tab, sort, version, st?.tracks]);
 
-  const f = filter.toLowerCase();
+  const f = useDeferredValue(filter).toLowerCase();
   const empty = !st?.folders.length;
   return (
     <div className="page">

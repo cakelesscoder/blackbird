@@ -120,6 +120,12 @@ export interface AutoMix {
   reason: string;
   custom: boolean;
   bar_secs: number;
+  /** BPM both tracks play at during the mix (the incoming track's own tempo). */
+  target_bpm: number | null;
+  /** Seconds the outgoing track takes to ease to target_bpm before the mix (0 = no ramp). */
+  lead_secs: number;
+  /** That ramp is under way. */
+  ramping: boolean;
 }
 
 export interface LyricLine { t: number | null; text: string }
@@ -246,6 +252,7 @@ export const cmd = {
   queueClearPlayed: () => invoke("queue_clear_played"),
   queueShuffleUpcoming: () => invoke("queue_shuffle_upcoming"),
   next: () => invoke("next"),
+  flowOrder: (songs: Song[]) => invoke<Song[]>("flow_order", { songs }),
   skipDeck: (deck: number) => invoke("skip_deck", { deck }),
   prev: () => invoke("prev"),
   togglePlay: () => invoke("toggle_play"),

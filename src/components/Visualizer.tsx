@@ -1,10 +1,10 @@
 import { useEffect, useRef } from "react";
 import { useEngine } from "../lib/store";
+import { themeVar } from "../lib/theme";
 import { useArtColors, VizCfg, VizStyle } from "../lib/viz";
 
 export type { VizStyle } from "../lib/viz";
 
-const cssVar = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
 /** Smoothed bass level (0..1) of the master output, for things that pulse with the kick. */
 export function bassLevel(): number {
@@ -46,20 +46,18 @@ export function Visualizer({
     const peak = new Float32Array(bands);
     const wave = new Float32Array(256);
     let parts: { x: number; y: number; vx: number; vy: number; life: number; hue: number; r: number }[] = [];
-    let theme = { a: cssVar("--accent"), b: cssVar("--accent2") };
-    let themeAt = 0;
     let raf = 0;
     let last = performance.now();
     let spinAngle = 0;
+    let drew = true;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
+      // ~30 fps: smooth enough for a visualiser, half the work on 60 Hz screens.
+      if (now - last < 28) return;
       const o = optsRef.current;
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      if (now - themeAt > 1000) {
-        theme = { a: cssVar("--accent"), b: cssVar("--accent2") };
-        themeAt = now;
-      }
+      const theme = { a: themeVar("--accent"), b: themeVar("--accent2") };
       const art = useArtColors.getState().colors;
       const pal = o.palette ?? "theme";
       const [ca, cb] = pal === "custom" ? [o.c1 ?? theme.a, o.c2 ?? theme.b] : pal === "art" && art ? art : [theme.a, theme.b];
@@ -69,7 +67,7 @@ export function Visualizer({
       const dpr = window.devicePixelRatio || 1;
       const W = Math.floor(c.clientWidth * dpr), H = Math.floor(c.clientHeight * dpr);
       if (!W || !H) return;
-      if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+      if (c.width !== W || c.height !== H) { c.width = W; c.height = H; drew = false; }
       const snap = useEngine.getState().snap;
       const spec = snap?.spectrum ?? [];
       const live = spec.length > 0 && snap!.decks.some((d) => d.playing);
@@ -91,8 +89,10 @@ export function Visualizer({
         wave[i] += (t - wave[i]) * (1 - Math.exp(-dt * 25));
         if (Math.abs(wave[i]) > 0.002) any = true;
       }
-      ctx.clearRect(0, 0, W, H);
-      if (!any && !parts.length) return;
+      // Silent: clear once, then leave the empty canvas alone.
+      if (drew) ctx.clearRect(0, 0, W, H);
+      drew = any || parts.length > 0;
+      if (!drew) return;
       ctx.globalAlpha = opacity;
       ctx.shadowBlur = o.glow ? 14 * dpr : 0;
       ctx.shadowColor = ca;

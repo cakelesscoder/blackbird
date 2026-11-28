@@ -1,8 +1,10 @@
+import { memo } from "react";
+
 /**
  * A div-based fader. Native vertical range inputs render badly in WebKitGTK,
  * so all faders/sliders that matter are drawn by hand.
  */
-export function Fader({
+export const Fader = memo(function Fader({
   value, onChange, min = 0, max = 1, vertical, length = 120, color, center, onReset, title, wheelStep, className = "", jump = false, marker,
 }: {
   value: number;
@@ -92,4 +94,4 @@ export function Fader({
       <div className="fader-thumb" style={vertical ? { bottom: `${t * 100}%` } : { left: `${t * 100}%` }} />
     </div>
   );
-}
+});

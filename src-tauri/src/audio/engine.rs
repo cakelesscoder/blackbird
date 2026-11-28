@@ -431,6 +431,8 @@ pub struct Transition {
     /// so the incoming one (following it) arrives at its own BPM. Each track ends up playing at
     /// its native tempo instead of the whole set staying at the first track's.
     pub meet: bool,
+    /// The outgoing deck's tempo before the travelling glide began (to put it back on Cancel).
+    pub meet_from: Option<f64>,
 }
 
 pub struct Engine {
@@ -1096,15 +1098,18 @@ impl Engine {
     }
 
     pub fn cancel_transition_involving(&mut self, deck: usize) {
-        if let Some(t) = &self.transition {
-            if t.from == deck || t.to == deck {
-                self.transition = None;
-            }
+        if self.transition.as_ref().is_some_and(|t| t.from == deck || t.to == deck) {
+            self.cancel_transition();
         }
     }
 
+    /// Drop the transition; a travelling-tempo glide on the outgoing deck stops where it is.
     pub fn cancel_transition(&mut self) {
-        self.transition = None;
+        if let Some(t) = self.transition.take() {
+            if t.meet_from.is_some() {
+                self.decks[t.from].tempo_glide = None;
+            }
+        }
     }
 
     /// The Cancel button: back to how things were before the mix. The incoming deck stops,
@@ -1123,12 +1128,16 @@ impl Engine {
             d.filter = from_filter;
             d.filt.set(from_filter);
         }
+        if let Some(t0) = t.meet_from {
+            // Ease the outgoing track back to the tempo it had before the mix.
+            self.glide_tempo(from, t0, 2.0);
+        }
         self.crossfader = side(from);
     }
 
     /// Gapless: start `to` exactly when `from` ends.
     pub fn arm_handoff(&mut self, from: usize, to: usize) {
-        self.transition = Some(Transition { from, to, kind: TransitionKind::Handoff, style: MixStyle::Fade, meet: false });
+        self.transition = Some(Transition { from, to, kind: TransitionKind::Handoff, style: MixStyle::Fade, meet: false, meet_from: None });
     }
 
     /// Crossfade from `from` to `to` over `secs`. With `on_beat`, the incoming
@@ -1148,6 +1157,7 @@ impl Engine {
             to,
             style,
             meet: false,
+            meet_from: None,
             kind: TransitionKind::Fade {
                 frames,
                 elapsed: 0.0,
@@ -1288,9 +1298,16 @@ impl Engine {
                         }
                         if meet && *on_beat && self.decks[to].synced && self.decks[to].tempo > 0.0 {
                             // The incoming deck follows the outgoing one; take the outgoing deck to where
-                            // the incoming plays at 1.0, over the whole mix.
-                            let target = (self.decks[from].tempo / self.decks[to].tempo).clamp(0.5, 1.5);
-                            self.glide_tempo(from, target, *frames / self.out_rate as f64);
+                            // the incoming plays at 1.0, over the whole mix - but no faster than ~2 % a
+                            // bar (a short mix leaves the rest to the tempo restore afterwards).
+                            let secs = *frames / self.out_rate as f64;
+                            let cur = self.decks[from].tempo;
+                            let want = (cur / self.decks[to].tempo).clamp(0.5, 1.5);
+                            let bar = self.decks[from].live_bpm().map_or(2.0, |b| 240.0 / b.max(1.0));
+                            let max = (1.02f64).ln() * secs / bar;
+                            let target = cur * (want / cur).ln().clamp(-max, max).exp();
+                            tr.meet_from = Some(cur);
+                            self.glide_tempo(from, target, secs);
                         }
                         *started = true;
                     }
@@ -1393,7 +1410,8 @@ impl Engine {
 
             let mut mix = (0.0f32, 0.0f32);
             for (di, d) in self.decks.iter_mut().enumerate() {
-                if let Some((target, per)) = d.tempo_glide {
+                // Glides only move while the deck plays (a paused ramp resumes where it was).
+                if let Some((target, per)) = d.tempo_glide.filter(|_| d.playing) {
                     let delta = target - d.tempo;
                     if delta.abs() <= per {
                         d.tempo = target;
@@ -2106,7 +2124,10 @@ mod tests {
         run(&mut e, 1.0);
         assert!(e.transition.is_none() && !e.decks[0].playing && (e.crossfader - 1.0).abs() < 1e-6);
         assert_eq!(e.decks[0].eq[0], 1.0, "outgoing EQ reset for next time");
-        // Beat-matched mixes travel: the incoming deck is at its own 125 BPM as the mix ends.
+        // Beat-matched mixes travel toward the incoming deck's own 125 BPM, at most ~2 % a bar:
+        // this 1-bar mix gets halfway, and the tempo restore eases in the rest.
+        assert!((e.decks[1].tempo - 0.98).abs() < 0.002, "partway after one bar: {}", e.decks[1].tempo);
+        run(&mut e, 13.0);
         assert!((e.decks[1].tempo - 1.0).abs() < 1e-9, "landed on its own tempo: {}", e.decks[1].tempo);
         assert!((e.decks[1].live_bpm().unwrap() - 125.0).abs() < 1e-6);
         // Far-apart tempos are matched too (125 into 93: the incoming track starts pitched to 125).

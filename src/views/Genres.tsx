@@ -1,7 +1,8 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { cmd, sub } from "../lib/api";
 import { useApp } from "../lib/store";
-import { IMix, IShuffle } from "../components/Icons";
+import { IClose, IMix, IShuffle } from "../components/Icons";
+import { LEAVE_GENRE_TIP } from "../components/GenreFocusChip";
 
 interface Genre { value: string; songCount: number; albumCount: number }
 
@@ -13,17 +14,43 @@ const WIDTHS = [
   { label: "Neighbouring styles", hint: "plus families that blend well with it (Electronic → Pop, Hip Hop)" },
   { label: "Anything", hint: "the whole library" },
 ];
+/** How a matched genre relates to the chosen one, by distance. */
+const DIST = ["same genre", "close subgenre", "same family", "neighbouring style", "far"];
+
+const lastSeed = () => localStorage.getItem("deckify-genre-seed");
+const lastWidth = () => {
+  const w = Number(localStorage.getItem("deckify-genre-width") ?? 1);
+  return Number.isInteger(w) && w >= 0 && w <= 4 ? w : 1;
+};
 
 export function Genres() {
   const focus = useApp((s) => s.player?.genre_focus ?? null);
+  const radio = useApp((s) => s.player?.radio ?? true);
+  const routeSeed = useApp((s) => (s.route.name === "genres" ? s.route.seed : undefined));
   const [genres, setGenres] = useState<Genre[] | null>(null);
   const [info, setInfo] = useState<Record<string, [string, string | null]>>({});
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-  const [seed, setSeed] = useState<string | null>(focus?.seed ?? null);
-  const [width, setWidth] = useState(focus?.width ?? 1);
+  const [seed, setSeed] = useState<string | null>(routeSeed ?? focus?.seed ?? lastSeed());
+  const [width, setWidth] = useState(focus && (!routeSeed || routeSeed === focus.seed) ? focus.width : lastWidth());
   const [dist, setDist] = useState<number[] | null>(null);
+  const [distError, setDistError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [built, setBuilt] = useState<number | null>(null);
+  const mixer = useRef<HTMLElement>(null);
+  useEffect(() => { if (routeSeed) setSeed(routeSeed); }, [routeSeed]);
+  useEffect(() => {
+    if (seed) localStorage.setItem("deckify-genre-seed", seed);
+    else localStorage.removeItem("deckify-genre-seed");
+    localStorage.setItem("deckify-genre-width", String(width));
+  }, [seed, width]);
+  // Picking a genre further down the page: bring the mixer into view.
+  useEffect(() => {
+    if (!seed) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    mixer.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "nearest" });
+    setBuilt(null);
+  }, [seed]);
 
   useEffect(() => {
     let live = true;
@@ -40,9 +67,13 @@ export function Genres() {
   }, []);
 
   useEffect(() => {
-    if (!seed || !genres) return setDist(null);
+    setDist(null);
+    setDistError(null);
+    if (!seed || !genres) return;
     let live = true;
-    cmd.genreDistances(seed, genres.map((g) => g.value)).then((d) => live && setDist(d));
+    cmd.genreDistances(seed, genres.map((g) => g.value))
+      .then((d) => live && setDist(d))
+      .catch((e) => live && setDistError(String(e)));
     return () => { live = false; };
   }, [seed, genres]);
 
@@ -70,11 +101,11 @@ export function Genres() {
     if (!seed) return;
     setBusy(true);
     try {
+      // Builds the mix in a smooth running order, plays it with Auto DJ on and sets the focus.
       const songs = await cmd.genreMix(seed, width);
       if (!songs.length) return useApp.getState().toast("No songs found for that mix");
-      await cmd.playQueue(songs, 0);
-      await cmd.setAuto(true);
-      useApp.getState().toast(`${WIDTHS[width].label}: ${songs.length} songs from ${matched.length} genre${matched.length === 1 ? "" : "s"}; Auto DJ will keep to them`);
+      setBuilt(songs.length);
+      useApp.getState().toast(`${WIDTHS[width].label}: ${songs.length} songs from ${matched.length} genre${matched.length === 1 ? "" : "s"}${radio ? ", then Auto DJ's radio keeps to these genres" : ""}`);
     } catch (e) {
       useApp.getState().toast(String(e));
     } finally {
@@ -98,35 +129,47 @@ export function Genres() {
         <div className="genre-focus">
           <IMix size={14} />
           <span>Auto DJ is keeping to <b>{focus.seed}</b> · {WIDTHS[focus.width]?.label.toLowerCase()} ({focus.genres.length} genre{focus.genres.length === 1 ? "" : "s"})</span>
-          <button className="text-btn" onClick={() => cmd.clearGenreFocus()}>Stop</button>
+          <button className="text-btn" onClick={() => cmd.clearGenreFocus()} title={LEAVE_GENRE_TIP}>Leave genre</button>
         </div>
       )}
 
       {seed && (
-        <section className="genre-mixer">
+        <section className="genre-mixer" ref={mixer}>
           <div className="genre-mixer-head">
             <h2>{seed}</h2>
             <span className="dim">{info[seed]?.[1] ?? "Not on the genre tree: matches by name"}</span>
+            <button className="icon-btn genre-mixer-x" onClick={() => setSeed(null)} title="Deselect this genre"><IClose size={14} /></button>
           </div>
           <label className="genre-width">
             <span className="dim small">Focus</span>
-            <input type="range" min={0} max={4} step={1} value={width} onChange={(e) => setWidth(+e.target.value)} />
+            <input type="range" className="slider" min={0} max={4} step={1} value={width} onChange={(e) => setWidth(+e.target.value)}
+              style={{ ["--p" as string]: `${(width / 4) * 100}%` }} aria-valuetext={WIDTHS[width].label} title={`${WIDTHS[width].label}: ${WIDTHS[width].hint}`} />
             <span className="dim small">Wide</span>
           </label>
           <div className="genre-width-label"><b>{WIDTHS[width].label}</b> <span className="dim small">{WIDTHS[width].hint}</span></div>
           <div className="genre-chips">
-            {matched.slice(0, 60).map(({ g, d }) => (
-              <button key={g.value} className={`genre-chip d${d}`} title={`${g.songCount} songs`} onClick={() => setSeed(g.value)}>{g.value}<span>{g.songCount}</span></button>
-            ))}
+            {distError ? <span className="error small">Couldn't find related genres: {distError}</span>
+              : !dist ? <span className="dim small">Finding related genres…</span>
+              : matched.slice(0, 60).map(({ g, d }) => (
+                <button key={g.value} className={`genre-chip d${d}`} title={`${g.songCount} songs · ${DIST[d] ?? DIST[4]}`} onClick={() => setSeed(g.value)}>{g.value}<span>{g.songCount}</span></button>
+              ))}
             {matched.length > 60 && <span className="dim small">+{matched.length - 60} more</span>}
           </div>
           <div className="genre-mixer-actions">
             <button className="btn accent" disabled={busy || !matched.length} onClick={play}><IShuffle size={14} /> {busy ? "Building…" : "Play mix"}</button>
             <span className="dim small">{matched.length} genre{matched.length === 1 ? "" : "s"} · {total.toLocaleString()} songs</span>
           </div>
+          {!radio && (
+            <div className="genre-radio-hint dim small">
+              <span>Radio is off: the mix stops after {built != null ? `these ${built} songs` : "its songs"}.</span>
+              <button className="text-btn" onClick={() => cmd.setRadio(true)} title="When the queue runs out, Auto DJ carries on with songs from these genres">Turn radio on</button>
+            </div>
+          )}
         </section>
       )}
 
+      {!genres.length && <p className="dim">No genres yet: tag your songs with genres on the server and they'll show up here.</p>}
+      {genres.length > 0 && !families.length && <p className="dim">No genres match “{filter.trim()}”.</p>}
       {families.map(([fam, list]) => (
         <section key={fam} className="genre-family">
           <h3>{fam}</h3>

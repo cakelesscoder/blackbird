@@ -146,7 +146,7 @@ export function Settings() {
           {slider("Crossfade", player.crossfade, 0, 16, 1, (v) => cmd.setCrossfade(v, player.sync_mix), (v) => (v ? `${v}s` : "Gapless"))}
           <label className="set-row check">
             <input type="checkbox" checked={player.sync_mix} onChange={(e) => cmd.setCrossfade(player.crossfade, e.target.checked)} />
-            <span>Beat-match crossfades</span>
+            <span>Beat-match crossfades <span className="dim small">(the outgoing track eases to the next track's BPM, then it drops in on the beat, half/double time aware. Turn on KEY lock to stop big ramps shifting pitch.)</span></span>
           </label>
           <label className="set-row check">
             <input type="checkbox" checked={player.restore_tempo} onChange={(e) => cmd.setRestoreTempo(e.target.checked)} />

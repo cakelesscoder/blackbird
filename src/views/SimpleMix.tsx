@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { themeGeneration, themeVar } from "../lib/theme";
 import { cmd, WAVE_BINS_PER_SEC } from "../lib/api";
 import { livePos, useApp, useEngine, useWaves } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
 import { Fader } from "../components/Fader";
 import { KeyChip } from "../components/KeyChip";
 import { IPause, IPlay } from "../components/Icons";
-import { StemStrip } from "./Dj";
+import { rampText, StemStrip } from "./Dj";
+import { GenreFocusChip } from "../components/GenreFocusChip";
 
 const STYLES: [string, string, string][] = [
   ["fade", "Fade", "A plain crossfade"],
@@ -13,6 +16,8 @@ const STYLES: [string, string, string][] = [
   ["filter", "Filter", "Sweep a filter over the outgoing track as it fades"],
 ];
 const BARS = [4, 8, 16, 32];
+const setXf = (v: number) => cmd.setCrossfader(v);
+const resetXf = () => cmd.setCrossfader(0);
 
 /**
  * A simpler DJ view, in the spirit of Spotify's Mix: what's playing, what's next,
@@ -24,10 +29,11 @@ export function SimpleMix() {
   const am = auto ? p?.automix ?? null : null;
   const a = p?.active ?? 0;
   const b = 1 - a;
-  const snapA = useEngine((s) => s.snap?.decks[a]);
-  const snapB = useEngine((s) => s.snap?.decks[b]);
+  const snapA = useEngine(useShallow((s) => ({ bpm: s.snap?.decks[a].bpm, rate: s.snap?.decks[a].rate ?? 1 })));
+  const snapB = useEngine(useShallow((s) => ({ loaded: s.snap?.decks[b].loaded ?? false })));
   const xf = useEngine((s) => s.snap?.crossfader ?? 0);
-  const mixing = useEngine((s) => s.snap?.mix_progress ?? null);
+  const progress = useEngine((s) => (s.snap?.mix_progress ? Math.round(s.snap.mix_progress.progress * 500) / 500 : null));
+  const mixing = progress != null ? { progress } : null;
   const nextSong = p?.deck_songs[b] ?? null;
 
   // The transition being edited: starts from the Auto DJ's plan.
@@ -83,7 +89,7 @@ export function SimpleMix() {
       <div className="smix-panel">
         <div className="smix-head">
           <b>Transition</b>
-          {am && <span className="dim small">{am.custom ? "your settings" : `Auto DJ's plan${am.reason ? ` · ${am.reason}` : ""}`}</span>}
+          {am && <span className="dim small">{am.custom ? "your settings" : `Auto DJ's plan${am.reason ? ` · ${am.reason}` : ""}`}{rampText(am) ? ` · ${rampText(am)}` : ""}</span>}
           <span className="spacer" />
           {am?.custom && <button className="text-btn" onClick={() => { cmd.automixOverride(null); seeded.current = ""; }}>Reset to Auto DJ's plan</button>}
         </div>
@@ -103,7 +109,7 @@ export function SimpleMix() {
         <div className="smix-actions">
           {mixing ? (
             <>
-              <div className="smix-prog"><i style={{ width: `${mixing.progress * 100}%` }} /></div>
+              <div className="smix-prog"><i style={{ transform: `scaleX(${mixing.progress})` }} /></div>
               <button className="btn" onClick={() => cmd.mixCancel()}>Cancel</button>
             </>
           ) : (
@@ -112,9 +118,10 @@ export function SimpleMix() {
           <button className={`btn ${auto ? "on-soft" : ""}`} onClick={() => cmd.setAuto(!auto)} title="Auto DJ: mixes through the queue on its own (and your edits above apply to the next transition)">
             Auto DJ {auto ? "on" : "off"}
           </button>
+          <GenreFocusChip />
           <div className="smix-xf">
             <span className="deck-chip a">A</span>
-            <Fader value={xf} min={-1} max={1} center onChange={(v) => cmd.setCrossfader(v)} onReset={() => cmd.setCrossfader(0)} length={220} title="Crossfader" />
+            <Fader value={xf} min={-1} max={1} center onChange={setXf} onReset={resetXf} length={220} title="Crossfader" />
             <span className="deck-chip b">B</span>
           </div>
         </div>
@@ -126,7 +133,10 @@ export function SimpleMix() {
 
 function TrackCard({ deck, label }: { deck: number; label: string }) {
   const song = useApp((s) => s.player?.deck_songs[deck] ?? null);
-  const d = useEngine((s) => s.snap?.decks[deck]);
+  const d = useEngine(useShallow((s) => {
+    const x = s.snap?.decks[deck];
+    return x ? { bpm: x.bpm, rate: x.rate, tonic: x.key?.tonic, minor: x.key?.minor, loaded: x.loaded, duration: x.duration, playing: x.playing } : null;
+  }));
   const [pos, setPos] = useState(0);
   useEffect(() => {
     const t = setInterval(() => setPos(livePos(deck)), 250);
@@ -142,7 +152,7 @@ function TrackCard({ deck, label }: { deck: number; label: string }) {
           <div className="dim">{song?.artist}</div>
           <div className="smix-tags">
             {d?.bpm ? <span className="smix-bpm">{(d.bpm * d.rate).toFixed(1)} BPM</span> : null}
-            {d?.key && <KeyChip k={d.key} big />}
+            {d?.tonic != null && <KeyChip k={{ tonic: d.tonic, minor: !!d.minor }} big />}
             {d?.loaded && <span className="dim small">{fmtTime(pos)} / {fmtTime(d.duration)}</span>}
           </div>
         </div>
@@ -166,34 +176,41 @@ function Timeline({ a, b, outAt, inAt, mixSecs, onOut, onIn }: {
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const waves = useWaves((s) => s.waves);
-  const da = useEngine((s) => s.snap?.decks[a]);
-  const db = useEngine((s) => s.snap?.decks[b]);
-  const durA = da?.duration ?? 0;
-  // With no plan (Auto off): the mix would start about now.
-  const out = outAt ?? Math.min(durA, livePos(a) + 4);
+  const lanePick = (deck: number) => (s: ReturnType<typeof useEngine.getState>) => {
+    const x = s.snap?.decks[deck];
+    return { load_id: x?.load_id, bpm: x?.bpm, beat_offset: x?.beat_offset ?? 0, duration: x?.duration ?? 0 };
+  };
+  const da = useEngine(useShallow(lanePick(a)));
+  const db = useEngine(useShallow(lanePick(b)));
+  const durA = da.duration;
+  // With no plan (Auto off): the mix would start about now (worked out per frame, as it moves).
+  const outOf = () => outAt ?? Math.min(durA, livePos(a) + 4);
+  const out = outOf();
   const span = Math.max(40, mixSecs + 30);
-  const t0 = out - 12; // outgoing-track time at the left edge
   const drag = useRef<{ lane: 0 | 1; x: number; v: number } | null>(null);
 
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
-    let raf = 0;
-    const css = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-    let colA = css("--accent"), colB = css("--accent2"), themeAt = 0;
-    const draw = () => {
+    let raf = 0, last = 0;
+    let sig = "";
+    const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
-      if (performance.now() - themeAt > 1000) {
-        colA = css("--accent");
-        colB = css("--accent2");
-        themeAt = performance.now();
-      }
+      if (now - last < 28) return; // ~30 fps is plenty for this
+      last = now;
+      const colA = themeVar("--accent"), colB = themeVar("--accent2"), colText = themeVar("--text");
       const dpr = window.devicePixelRatio || 1;
       const W = Math.floor(c.clientWidth * dpr), H = Math.floor(c.clientHeight * dpr);
+      const pxs = W / span;
+      const out = outOf();
+      const t0 = out - 12; // outgoing-track time at the left edge
+      // Skip frames where nothing moved by a whole pixel.
+      const next = `${W}x${H}:${themeGeneration()}:${Math.round(t0 * pxs)}:${Math.round(livePos(a) * pxs)}`;
+      if (next === sig) return;
+      sig = next;
       if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
       const ctx = c.getContext("2d")!;
       ctx.clearRect(0, 0, W, H);
-      const pxs = W / span;
       const lane = LANE * dpr;
       const xOf = (tOut: number) => (tOut - t0) * pxs;
       // Mix window.
@@ -205,7 +222,7 @@ function Timeline({ a, b, outAt, inAt, mixSecs, onOut, onIn }: {
       for (const [deck, shift, y, col] of lanes) {
         const wd = waves[deck];
         const snap = deck === a ? da : db;
-        if (!wd || !snap || wd.loadId !== snap.load_id) continue;
+        if (!wd || wd.loadId !== snap.load_id) continue;
         const bins = wd.bytes.length / 4;
         ctx.fillStyle = col;
         for (let x = 0; x < W; x += dpr) {
@@ -221,13 +238,15 @@ function Timeline({ a, b, outAt, inAt, mixSecs, onOut, onIn }: {
         // Bar lines on this lane.
         if (snap.bpm) {
           const bar = 240 / snap.bpm;
-          ctx.fillStyle = "rgba(255,255,255,.10)";
+          ctx.fillStyle = colText;
+          ctx.globalAlpha = 0.1;
           for (let k = Math.ceil((t0 + shift - snap.beat_offset) / bar); ; k++) {
             const tb = snap.beat_offset + k * bar - shift;
             const x = xOf(tb);
             if (x > W) break;
             ctx.fillRect(x, y, dpr, lane);
           }
+          ctx.globalAlpha = 1;
         }
       }
       // Fade curves across the window.
@@ -239,11 +258,11 @@ function Timeline({ a, b, outAt, inAt, mixSecs, onOut, onIn }: {
       ctx.beginPath(); ctx.moveTo(x0, 2 * lane + 6 * dpr); ctx.lineTo(x1, lane + 14 * dpr); ctx.stroke();
       // Playhead of the outgoing track.
       const ph = xOf(livePos(a));
-      if (ph >= 0 && ph <= W) { ctx.fillStyle = "#fff"; ctx.fillRect(ph, 0, dpr, lane); }
+      if (ph >= 0 && ph <= W) { ctx.fillStyle = colText; ctx.fillRect(ph, 0, dpr, lane); }
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [waves, da?.load_id, db?.load_id, da?.bpm, db?.bpm, out, inAt, mixSecs, span, t0, a, b]);
+  }, [waves, da, db, outAt, durA, inAt, mixSecs, span, a, b]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const secsPerPx = () => span / (ref.current?.clientWidth || 1);
   const down = (e: React.PointerEvent) => {

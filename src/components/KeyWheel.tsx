@@ -5,17 +5,28 @@ import { camelotColor, camelotNum, fromCamelot, keyName, shiftedKey } from "../l
 /** The Camelot wheel: what each deck is in, and what mixes with it. */
 export function KeyWheel() {
   const open = useApp((s) => s.keyWheel);
-  const decks = useEngine((s) => s.snap?.decks);
+  // Closed: no engine subscription at all.
+  return open ? <Wheel /> : null;
+}
+
+function Wheel() {
+  // The keys heard on each deck, as a string so the wheel only redraws when one changes.
+  const heard = useEngine((s) => (s.snap?.decks ?? [])
+    .map((d, i) => {
+      if (!d.loaded || !d.key) return "";
+      const k = shiftedKey(d.key, d.keylock ? 1 : d.rate).key;
+      return `${i}:${k.tonic}:${k.minor ? 1 : 0}`;
+    })
+    .filter(Boolean).join(","));
   useEffect(() => {
-    if (!open) return;
     const f = (e: KeyboardEvent) => e.key === "Escape" && useApp.setState({ keyWheel: false });
     window.addEventListener("keydown", f);
     return () => window.removeEventListener("keydown", f);
-  }, [open]);
-  if (!open) return null;
-  const playing = (decks ?? [])
-    .map((d, i) => (d.loaded && d.key ? { deck: i, key: shiftedKey(d.key, d.keylock ? 1 : d.rate).key } : null))
-    .filter(Boolean) as { deck: number; key: { tonic: number; minor: boolean } }[];
+  }, []);
+  const playing = (heard ? heard.split(",") : []).map((x) => {
+    const [deck, tonic, minor] = x.split(":").map(Number);
+    return { deck, key: { tonic, minor: minor === 1 } };
+  });
   const marks = (n: number, minor: boolean) => playing.filter((p) => camelotNum(p.key) === n && p.key.minor === minor).map((p) => "AB"[p.deck]);
   const isCompat = (n: number, minor: boolean) =>
     playing.some((p) => {
@@ -38,7 +49,7 @@ export function KeyWheel() {
       const dim = playing.length > 0 && !compat;
       return (
         <g key={`${n}${minor}`} opacity={dim ? 0.32 : 1}>
-          <path d={path} fill={camelotColor(n, minor, here.length ? 1 : 0.85)} stroke={here.length ? "#fff" : "rgba(0,0,0,.35)"} strokeWidth={here.length ? 3 : 1} />
+          <path d={path} fill={camelotColor(n, minor, here.length ? 1 : 0.85)} stroke={here.length ? undefined : "rgba(0,0,0,.35)"} style={here.length ? { stroke: "var(--text)" } : undefined} strokeWidth={here.length ? 3 : 1} />
           <text x={C + rm * Math.cos(mid)} y={C + rm * Math.sin(mid) - 5} textAnchor="middle" className="kw-code">{n}{minor ? "A" : "B"}</text>
           <text x={C + rm * Math.cos(mid)} y={C + rm * Math.sin(mid) + 10} textAnchor="middle" className="kw-name">{keyName(fromCamelot(n, minor))}</text>
           {here.length > 0 && <text x={C + rm * Math.cos(mid)} y={C + rm * Math.sin(mid) + 24} textAnchor="middle" className="kw-deck">{here.join("+")}</text>}

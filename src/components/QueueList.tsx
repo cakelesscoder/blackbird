@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { cmd, Song } from "../lib/api";
 import { beginDrag, consumeDragClick, useDnd } from "../lib/dnd";
 import { useApp, useEngine } from "../lib/store";
@@ -12,12 +13,34 @@ import { playlists, promptText } from "../lib/playlists";
  * drag to reorder (the whole selection moves), Delete to remove, right-click for
  * "Play next". Shows cached BPM and key so you can line up an Auto DJ set.
  */
+const ROW = 44, ROW_COMPACT = 32;
+
+/** What a row needs from the parent that changes (handlers live in a ref, so rows stay memoised). */
+interface Handlers {
+  click: (e: React.MouseEvent, i: number) => void;
+  drag: (e: React.PointerEvent, i: number) => void;
+  menu: (e: React.MouseEvent, i: number) => void;
+}
+
 export function QueueList({ compact = false }: { compact?: boolean }) {
-  const p = useApp((s) => s.player);
+  // Separate subscriptions: player updates that don't touch the queue don't re-render it.
+  const queue = useApp((s) => s.player?.queue) ?? EMPTY;
+  const idx = useApp((s) => s.player?.index ?? -1);
+  const info = useApp((s) => s.player?.track_info) ?? NO_INFO;
+  const [deckA, deckB, active, auto, hasPlayer] = useApp(useShallow((s) => [s.player?.deck_songs[0]?.id, s.player?.deck_songs[1]?.id, s.player?.active ?? 0, s.player?.auto ?? false, !!s.player] as const));
   const over = useDnd((s) => s.drag?.over ?? null);
-  const dragging = useDnd((s) => (s.drag?.payload.kind === "queue" ? s.drag.payload.indices : null));
-  const mixing = useEngine((s) => s.snap?.mix_progress ?? null);
-  const plan = useApp((s) => (s.player?.auto ? s.player.automix : null));
+  const draggingList = useDnd((s) => (s.drag?.payload.kind === "queue" ? s.drag.payload.indices : null));
+  const dragging = useMemo(() => new Set(draggingList ?? []), [draggingList]);
+  const mixing = useEngine((s) => s.snap?.mix_progress != null);
+  // The Auto DJ plan, reduced to the two strings the "next" badge shows.
+  const [planTitle, planLabel] = useApp(useShallow((s) => {
+    const plan = s.player?.auto ? s.player.automix : null;
+    if (!plan) return [undefined, "next"] as const;
+    return [
+      `Auto DJ: ${plan.sync ? "beat-matched" : "quick"} ${plan.style === "BassSwap" ? "bass swap" : plan.style.toLowerCase()} over ${Math.round(plan.secs)} s${plan.out_at != null ? `, mixing out at ${fmtTime(plan.out_at)}` : ""}, in from ${fmtTime(plan.in_at)}${plan.reason ? ` (${plan.reason})` : ""}`,
+      plan.out_at != null ? `mix at ${fmtTime(plan.out_at)}` : "next",
+    ] as const;
+  }));
   const server = useApp((s) => !!s.session);
   const saveAs = async () => {
     const name = await promptText("Save queue as playlist", `Queue ${new Date().toLocaleDateString()}`, "Save");
@@ -28,23 +51,43 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const anchor = useRef<number | null>(null);
-  const idx = p?.index ?? -1;
-  const queue = p?.queue ?? [];
-  const keyOf = (s: Song, i: number) => `${i}:${s.id}`;
+  const rowH = compact ? ROW_COMPACT : ROW;
+
+  // Only the rows in view (plus a margin) are rendered.
+  const [range, setRange] = useState<[number, number]>([0, 40]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const f = () => {
+      const start = Math.max(0, Math.floor(el.scrollTop / rowH) - 8);
+      const end = start + Math.ceil(el.clientHeight / rowH) + 16;
+      setRange(([a, b]) => (a === start && b === end ? [a, b] : [start, end]));
+    };
+    f();
+    el.addEventListener("scroll", f, { passive: true });
+    const ro = new ResizeObserver(f);
+    ro.observe(el);
+    return () => { el.removeEventListener("scroll", f); ro.disconnect(); };
+  }, [rowH]);
 
   // Drop selections that no longer exist after the queue changes.
   useEffect(() => {
     setSel((cur) => {
+      if (!cur.size) return cur;
       const keys = new Set(queue.map(keyOf));
       const next = new Set([...cur].filter((k) => keys.has(k)));
       return next.size === cur.size ? cur : next;
     });
   }, [queue]);
 
+  // Keep the playing track in view.
   useEffect(() => {
-    const el = ref.current?.querySelector(".q-row.current") as HTMLElement | null;
-    el?.scrollIntoView({ block: "nearest" });
-  }, [idx]);
+    const el = ref.current;
+    if (!el || idx < 0) return;
+    const top = idx * rowH;
+    if (top < el.scrollTop) el.scrollTop = top;
+    else if (top + rowH > el.scrollTop + el.clientHeight) el.scrollTop = top + rowH - el.clientHeight;
+  }, [idx, rowH]);
 
   const selected = () => queue.map((s, i) => (sel.has(keyOf(s, i)) ? i : -1)).filter((i) => i >= 0);
   const removable = () => selected().filter((i) => i !== idx);
@@ -86,14 +129,27 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
     const s = selected();
     return s.includes(i) ? s : [i];
   };
+  const handlers = useRef<Handlers>(null!);
+  handlers.current = {
+    click,
+    drag: (e, i) => beginDrag(e, () => ({ kind: "queue", index: i, indices: dragIndices(i), song: queue[i] })),
+    menu: (e, i) => {
+      e.preventDefault();
+      const s = queue[i];
+      let ix = selected().includes(i) ? selected() : [i];
+      ix = ix.filter((j) => j !== idx);
+      if (!selected().includes(i)) setSel(new Set([keyOf(s, i)]));
+      useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: ix.length ? ix.map((j) => queue[j]) : [s], queueIndices: ix.length ? ix : undefined } });
+    },
+  };
+  const totalTime = useMemo(() => queue.reduce((a, s) => a + (s.duration ?? 0), 0), [queue]);
 
-  if (!p) return null;
-  const info = p.track_info ?? {};
-  const deckOf = (s: Song) => [0, 1].filter((d) => p.deck_songs[d]?.id === s.id && (d === p.active || !p.auto));
+  if (!hasPlayer) return null;
   const cur = idx >= 0 ? queue[idx] : null;
-  const curKey = cur && info[cur.id]?.key;
-  const curBpm = cur && info[cur.id]?.bpm;
+  const curKey = cur ? info[cur.id]?.key ?? null : null;
+  const curBpm = cur ? info[cur.id]?.bpm ?? null : null;
   const nSel = sel.size;
+  const [a, b] = range;
 
   return (
     <div className={`qlist ${compact ? "compact" : ""}`}>
@@ -110,7 +166,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
           </>
         ) : (
           <>
-            <span className="dim small">{queue.length} tracks · {fmtTime(queue.reduce((a, s) => a + (s.duration ?? 0), 0))}</span>
+            <span className="dim small">{queue.length} tracks · {fmtTime(totalTime)}</span>
             <span className="spacer" />
             {server && queue.length > 0 && <button className="text-btn" onClick={saveAs} title="Save the whole queue as a new playlist">Save</button>}
             <button className="text-btn" onClick={() => cmd.queueShuffleUpcoming()} title="Shuffle only the tracks still to come">Shuffle rest</button>
@@ -121,60 +177,71 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
       </div>
       <div className="q-list scroll" ref={ref} data-drop="queue">
         {queue.length === 0 && <div className="empty-note">Queue is empty. Double-click a track to start, or drag tracks here.</div>}
-        {queue.map((s, i) => {
-          const ti = info[s.id];
-          const key = ti?.key ? { tonic: ti.key[0], minor: ti.key[1] } : null;
-          const bpmFar = ti?.bpm && curBpm && i !== idx ? bpmDistance(ti.bpm, curBpm) > 0.16 : false;
-          const decks = deckOf(s);
-          const isSel = sel.has(keyOf(s, i));
-          const isNext = i === idx + 1 && p.auto;
-          return (
-            <div
-              key={keyOf(s, i)}
-              data-drop={`queue:${i}`}
-              className={`q-row ${i === idx ? "current" : ""} ${i < idx ? "past" : ""} ${isSel ? "sel" : ""} ${dragging?.includes(i) ? "dragging" : ""} ${over === `queue:${i}` ? "drop-above" : ""}`}
-              onPointerDown={(e) => beginDrag(e, () => ({ kind: "queue", index: i, indices: dragIndices(i), song: s }))}
-              onClick={(e) => click(e, i)}
-              onDoubleClick={() => cmd.playIndex(i)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                let ix = selected().includes(i) ? selected() : [i];
-                ix = ix.filter((j) => j !== idx);
-                if (!selected().includes(i)) setSel(new Set([keyOf(s, i)]));
-                useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: ix.length ? ix.map((j) => queue[j]) : [s], queueIndices: ix.length ? ix : undefined } });
-              }}
-            >
-              {s.coverArt ? <img src={coverUrl(s.coverArt, 64)} alt="" loading="lazy" draggable={false} /> : <div className="q-art" />}
-              <div className="q-meta">
-                <div className="q-title">
-                  {decks.map((d) => <span key={d} className={`deck-chip ${d ? "b" : "a"}`}>{d ? "B" : "A"}</span>)}
-                  {isNext && (
-                    <span className="q-next" title={plan ? `Auto DJ: ${plan.sync ? "beat-matched" : "quick"} ${plan.style === "BassSwap" ? "bass swap" : plan.style.toLowerCase()} over ${Math.round(plan.secs)} s${plan.out_at != null ? `, mixing out at ${fmtTime(plan.out_at)}` : ""}, in from ${fmtTime(plan.in_at)}${plan.reason ? ` (${plan.reason})` : ""}` : undefined}>
-                      {mixing ? "mixing in" : plan?.out_at != null ? `mix at ${fmtTime(plan.out_at)}` : "next"}
-                    </span>
-                  )}
-                  {s.title}
-                </div>
-                <div className="q-artist">{s.artist}</div>
-              </div>
-              <div className="q-tags">
-                {ti?.bpm != null && <span className={`q-bpm ${bpmFar ? "far" : ""}`} title={bpmFar ? "Tempo is far from the current track: Auto DJ will do a short fade rather than a beat-matched blend" : "BPM"}>{Math.round(ti.bpm)}</span>}
-                {key && <KeyChip k={key} against={i !== idx && curKey ? { tonic: curKey[0], minor: curKey[1] } : null} />}
-              </div>
-              <span className="q-dur">{fmtTime(s.duration)}</span>
-              {i !== idx ? (
-                <button className="icon-btn q-del" title="Remove" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); cmd.queueRemove(i); }}>
-                  <ITrash size={13} />
-                </button>
-              ) : <span />}
-            </div>
-          );
-        })}
+        <div className="q-rows" style={{ height: queue.length * rowH }}>
+          {queue.slice(a, b).map((s, k) => {
+            const i = a + k;
+            const ti = info[s.id];
+            // A deck chip where the song is loaded (with Auto DJ on, only on the live deck).
+            const decks = (deckA === s.id && (active === 0 || !auto) ? "A" : "") + (deckB === s.id && (active === 1 || !auto) ? "B" : "");
+            return (
+              <QueueRow key={keyOf(s, i)} s={s} i={i} top={i * rowH} h={handlers}
+                current={i === idx} past={i < idx} sel={sel.has(keyOf(s, i))} dragging={dragging.has(i)} dropAbove={over === `queue:${i}`}
+                decks={decks} next={i === idx + 1 && auto ? (mixing ? "mixing in" : planLabel) : null} nextTitle={planTitle}
+                bpm={ti?.bpm ?? null} k0={ti?.key?.[0] ?? null} k1={ti?.key?.[1] ?? null}
+                curBpm={i !== idx ? curBpm : null} ck0={i !== idx ? curKey?.[0] ?? null : null} ck1={i !== idx ? curKey?.[1] ?? null : null} />
+            );
+          })}
+        </div>
       </div>
       {!compact && <div className="q-hint dim small">Click, Ctrl- or Shift-click to select · drag to reorder · Del removes</div>}
     </div>
   );
 }
+
+const EMPTY: Song[] = [];
+const NO_INFO: Record<string, { bpm: number | null; key: [number, boolean] | null }> = {};
+const keyOf = (s: Song, i: number) => `${i}:${s.id}`;
+
+const QueueRow = memo(function QueueRow({ s, i, top, h, current, past, sel, dragging, dropAbove, decks, next, nextTitle, bpm, k0, k1, curBpm, ck0, ck1 }: {
+  s: Song; i: number; top: number; h: React.MutableRefObject<Handlers>;
+  current: boolean; past: boolean; sel: boolean; dragging: boolean; dropAbove: boolean;
+  decks: string; next: string | null; nextTitle: string | undefined;
+  bpm: number | null; k0: number | null; k1: boolean | null; curBpm: number | null; ck0: number | null; ck1: boolean | null;
+}) {
+  const key = k0 != null ? { tonic: k0, minor: !!k1 } : null;
+  const bpmFar = bpm && curBpm ? bpmDistance(bpm, curBpm) > 0.16 : false;
+  return (
+    <div
+      data-drop={`queue:${i}`}
+      style={{ top }}
+      className={`q-row ${current ? "current" : ""} ${past ? "past" : ""} ${sel ? "sel" : ""} ${dragging ? "dragging" : ""} ${dropAbove ? "drop-above" : ""}`}
+      onPointerDown={(e) => h.current.drag(e, i)}
+      onClick={(e) => h.current.click(e, i)}
+      onDoubleClick={() => cmd.playIndex(i)}
+      onContextMenu={(e) => h.current.menu(e, i)}
+    >
+      {s.coverArt ? <img src={coverUrl(s.coverArt, 64)} alt="" loading="lazy" draggable={false} /> : <div className="q-art" />}
+      <div className="q-meta">
+        <div className="q-title">
+          {[...decks].map((d) => <span key={d} className={`deck-chip ${d === "B" ? "b" : "a"}`}>{d}</span>)}
+          {next && <span className="q-next" title={nextTitle}>{next}</span>}
+          {s.title}
+        </div>
+        <div className="q-artist">{s.artist}</div>
+      </div>
+      <div className="q-tags">
+        {bpm != null && <span className={`q-bpm ${bpmFar ? "far" : ""}`} title={bpmFar ? "Tempo is far from the current track: Auto DJ will do a short fade rather than a beat-matched blend" : "BPM"}>{Math.round(bpm)}</span>}
+        {key && <KeyChip k={key} against={ck0 != null ? { tonic: ck0, minor: !!ck1 } : null} />}
+      </div>
+      <span className="q-dur">{fmtTime(s.duration)}</span>
+      {!current ? (
+        <button className="icon-btn q-del" title="Remove" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); cmd.queueRemove(i); }}>
+          <ITrash size={13} />
+        </button>
+      ) : <span />}
+    </div>
+  );
+});
 
 /** Relative tempo gap, allowing half/double time. */
 function bpmDistance(a: number, b: number) {

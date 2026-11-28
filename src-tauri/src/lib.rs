@@ -6,6 +6,7 @@ mod library;
 mod cast;
 mod livestream;
 mod genres;
+mod flow;
 mod lyrics;
 mod radio;
 mod share;
@@ -133,6 +134,7 @@ pub fn run() {
             commands::queue_shuffle_upcoming,
             commands::next,
             commands::skip_deck,
+            commands::flow_order,
             commands::prev,
             commands::toggle_play,
             commands::seek,
@@ -227,6 +229,14 @@ pub fn run() {
             commands::genre_mix,
             commands::clear_genre_focus,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, ev| {
+            if let tauri::RunEvent::Exit = ev {
+                // Settings are saved shortly after changes; write any still pending.
+                if let Some(core) = app.try_state::<std::sync::Arc<player::Core>>() {
+                    core.flush_settings(true);
+                }
+            }
+        });
 }

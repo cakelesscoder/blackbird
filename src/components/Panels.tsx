@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { cmd, EqSettings } from "../lib/api";
 import { Fader } from "./Fader";
 import { Visualizer } from "./Visualizer";
@@ -126,7 +126,8 @@ export function NowPlayingPanel() {
 
 // ---------------- knob ----------------
 
-export function Knob({
+/** Memoised: pass stable callbacks to skip re-renders when the value hasn't moved. */
+export const Knob = memo(function Knob({
   value, onChange, label, size = 34, bipolar, color, title, defaultValue = 0.5,
 }: {
   value: number; // 0..1
@@ -174,4 +175,4 @@ export function Knob({
       {label && <span className="knob-label">{label}</span>}
     </div>
   );
-}
+});

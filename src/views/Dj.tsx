@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { cmd, Song, sub, WAVE_BINS_PER_SEC } from "../lib/api";
+import { AutoMix, cmd, DeckSnapshot, EngineSnapshot, Song, sub, WAVE_BINS_PER_SEC } from "../lib/api";
 import { livePos, useApp, useEngine, useWaves } from "../lib/store";
 import { coverUrl, fmtTime, gainToKnob, knobToGain } from "../lib/util";
 import { Knob } from "../components/Panels";
@@ -11,11 +11,25 @@ import { QueueList } from "../components/QueueList";
 import { INext, IPause, IPlay, ISearch } from "../components/Icons";
 import { confirmBox } from "../lib/playlists";
 import { SimpleMix } from "./SimpleMix";
+import { GenreFocusChip } from "../components/GenreFocusChip";
 import { camelot, compatibility, compatibleKeys, keyName, shiftedKey, keyColor } from "../lib/music";
+import { themeGeneration, themeVar } from "../lib/theme";
 
 const DECK_NAMES = ["A", "B"];
-const cssVar = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const deckColor = (d: number) => cssVar(d === 0 ? "--accent" : "--accent2");
+const setXf = (v: number) => cmd.setCrossfader(v);
+const resetXf = () => cmd.setCrossfader(0);
+const cssVar = themeVar;
+/** Deck colour for canvas drawing (cached until the theme changes). */
+const deckColor = (d: number) => themeVar(d === 0 ? "--accent" : "--accent2");
+/** Deck colour for DOM styles: a CSS variable, so it follows the theme without re-rendering. */
+const deckVar = (d: number) => (d === 0 ? "var(--accent)" : "var(--accent2)");
+
+/** Whether two frame signatures match (the frame would draw the same, so skip it). */
+function sameSig(a: unknown[] | null, b: unknown[]) {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 export function setDjLayout(l: "full" | "simple") {
   localStorage.setItem("deckify-dj-layout", l);
@@ -83,23 +97,30 @@ function ScrollingWave({ deck }: { deck: number }) {
     const ctx = c.getContext("2d")!;
     let raf = 0;
     let colors = { deck: deckColor(deck), text: cssVar("--text"), dim: cssVar("--text-faint") };
-    let colorAt = performance.now();
+    let gen = themeGeneration();
+    let sig: unknown[] | null = null;
     let strip: { cv: HTMLCanvasElement; s0: number; W: number; H: number; color: string } | null = null;
+    const stripColor = () => `${colors.deck}|${colors.text}`;
     let last = 0;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
       // ~60 fps is plenty for a scrolling waveform (high-refresh screens would double the work).
       if (now - last < 15) return;
       last = now;
-      if (performance.now() - colorAt > 1000) {
+      if (gen !== themeGeneration()) {
         colors = { deck: deckColor(deck), text: cssVar("--text"), dim: cssVar("--text-faint") };
-        colorAt = performance.now();
+        gen = themeGeneration();
       }
       const dpr = window.devicePixelRatio || 1;
       const W = Math.floor(c.clientWidth * dpr), H = Math.floor(c.clientHeight * dpr);
+      const snap = useEngine.getState().snap?.decks[deck];
+      // Nothing moved by a whole pixel and nothing changed: keep the last frame.
+      const next = [W, H, gen, snap?.loaded, snap ? Math.round((livePos(deck) / span) * W) : 0, snap?.decoded, snap?.bpm, snap?.beat_offset,
+        snap?.loop_start, snap?.loop_end, snap?.cue, useApp.getState().player?.hotcues[deck]];
+      if (sameSig(sig, next)) return;
+      sig = next;
       if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
       ctx.clearRect(0, 0, W, H);
-      const snap = useEngine.getState().snap?.decks[deck];
       if (!snap?.loaded) {
         ctx.fillStyle = colors.dim;
         ctx.font = `${12 * dpr}px system-ui`;
@@ -117,7 +138,7 @@ function ScrollingWave({ deck }: { deck: number }) {
         // leaves it (or the size, zoom or data change); each frame just blits it. Drawing every
         // column every frame was thousands of canvas calls per deck per frame.
         const stripW = W * 3;
-        if (!strip || strip.W !== W || strip.H !== H || strip.color !== colors.deck || t0 < strip.s0 || t0 + span > strip.s0 + span * 3) {
+        if (!strip || strip.W !== W || strip.H !== H || strip.color !== stripColor() || t0 < strip.s0 || t0 + span > strip.s0 + span * 3) {
           const s0 = t0 - span;
           const cv = strip?.cv ?? document.createElement("canvas");
           if (cv.width !== stripW || cv.height !== H) { cv.width = stripW; cv.height = H; }
@@ -144,11 +165,14 @@ function ScrollingWave({ deck }: { deck: number }) {
           }
           sx.fillStyle = colors.deck;
           sx.fill(layers[0]);
-          sx.fillStyle = "rgba(255,255,255,0.45)";
+          // Mids and highs in the theme's text colour, so they read on light themes too.
+          sx.fillStyle = colors.text;
+          sx.globalAlpha = 0.45;
           sx.fill(layers[1]);
-          sx.fillStyle = "rgba(255,255,255,0.85)";
+          sx.globalAlpha = 0.85;
           sx.fill(layers[2]);
-          strip = { cv, s0, W, H, color: colors.deck };
+          sx.globalAlpha = 1;
+          strip = { cv, s0, W, H, color: stripColor() };
         }
         const dx = Math.round((strip.s0 - t0) / secPerPx);
         // Played part dimmed, the rest full.
@@ -270,16 +294,25 @@ function Overview({ deck }: { deck: number }) {
     const ctx = c.getContext("2d")!;
     let raf = 0;
     let built: string | null = null;
+    let sig: unknown[] | null = null;
     const draw = () => {
       raf = requestAnimationFrame(draw);
       const dpr = window.devicePixelRatio || 1;
       const W = Math.floor(c.clientWidth * dpr), H = Math.floor(c.clientHeight * dpr);
-      if (c.width !== W || c.height !== H) { c.width = W; c.height = H; built = null; }
       const snap = useEngine.getState().snap?.decks[deck];
+      const player = useApp.getState().player;
+      const am = player?.auto ? player.automix : null;
+      // The playhead moves a pixel every few seconds here: redraw only when something shows a change.
+      const next = [W, H, themeGeneration(), wave, snap?.loaded, snap?.duration, snap ? Math.round((livePos(deck) / (snap.duration || 1)) * W) : 0,
+        snap?.decoded, snap?.cue, snap?.rate, am];
+      if (sameSig(sig, next)) return;
+      sig = next;
+      if (c.width !== W || c.height !== H) { c.width = W; c.height = H; built = null; }
       ctx.clearRect(0, 0, W, H);
       if (!snap?.loaded) return;
       const dur = snap.duration || 1;
-      const key = `${W}x${H}:${wave?.loadId}:${wave?.bytes.length}:${Math.round(dur)}`;
+      const col = deckColor(deck);
+      const key = `${W}x${H}:${wave?.loadId}:${wave?.bytes.length}:${Math.round(dur)}:${col}`;
       if (wave && built !== key) {
         const off = document.createElement("canvas");
         off.width = W; off.height = H;
@@ -287,7 +320,7 @@ function Overview({ deck }: { deck: number }) {
         const n = wave.bytes.length / 4;
         // Map by time, not by bin count: while loading, the waveform covers only part of the track.
         const total = Math.max(n, dur * WAVE_BINS_PER_SEC);
-        o.fillStyle = deckColor(deck);
+        o.fillStyle = col;
         for (let x = 0; x < W; x++) {
           const a = Math.floor((x / W) * total), b = Math.min(n, Math.max(a + 1, Math.floor(((x + 1) / W) * total)));
           if (a >= n) break;
@@ -307,25 +340,28 @@ function Overview({ deck }: { deck: number }) {
         ctx.fillRect(x0, H / 2 - 1, Math.max(0, (snap.decoded / dur) * W - x0), 2);
       }
       const px = (livePos(deck) / dur) * W;
-      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      const text = cssVar("--text");
+      ctx.fillStyle = cssVar("--panel-solid");
+      ctx.globalAlpha = 0.55;
       ctx.fillRect(0, 0, px, H);
-      ctx.fillStyle = cssVar("--text");
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = text;
       ctx.fillRect(px - dpr / 2, 0, Math.max(1, dpr), H);
       ctx.fillStyle = "#ffb020";
       ctx.fillRect((snap.cue / dur) * W - dpr / 2, 0, Math.max(1, dpr), H * 0.3);
       // Auto DJ plan: where this track hands over / where the next one comes in.
-      const am = useApp.getState().player?.auto ? useApp.getState().player?.automix : null;
       if (am) {
-        ctx.fillStyle = "rgba(79, 209, 197, .9)";
+        ctx.fillStyle = text;
+        ctx.globalAlpha = 0.75;
         if (am.to === deck) {
           ctx.fillRect((am.in_at / dur) * W - dpr, 0, 2 * dpr, H);
         } else if (am.out_at != null) {
           const x0 = (am.out_at / dur) * W, x1 = ((am.out_at + am.secs * snap.rate) / dur) * W;
-          ctx.globalAlpha = 0.22;
-          ctx.fillRect(x0, 0, Math.max(2 * dpr, x1 - x0), H);
-          ctx.globalAlpha = 1;
           ctx.fillRect(x0 - dpr / 2, 0, Math.max(1, dpr), H);
+          ctx.globalAlpha = 0.18;
+          ctx.fillRect(x0, 0, Math.max(2 * dpr, x1 - x0), H);
         }
+        ctx.globalAlpha = 1;
       }
     };
     raf = requestAnimationFrame(draw);
@@ -387,7 +423,7 @@ function TempoControl({ deck }: { deck: number }) {
         marker={Math.max(-range, Math.min(range, tempo - 1))}
         onChange={(v) => set(1 + v)}
         onReset={() => { setLocal(null); cmd.deckSet(deck, "tempo_reset", 0); }}
-        color={deckColor(deck)}
+        color={deckVar(deck)}
         wheelStep={0.0005}
         title="Tempo: drag (Shift = fine), scroll for 0.05% steps, double-click to ease back to 0%"
       />
@@ -420,6 +456,8 @@ function DeckTimes({ deck }: { deck: number }) {
 
 function DeckPanel({ deck }: { deck: number }) {
   const song = useApp((s) => s.player?.deck_songs[deck] ?? null);
+  const auto = useApp((s) => s.player?.auto ?? false);
+  const isLive = useApp((s) => (s.player?.active ?? 0) === deck);
   // Just what this panel shows (a whole-deck selector redrew it on every engine update).
   const d = useEngine(useShallow((s) => {
     const x = s.snap?.decks[deck];
@@ -427,6 +465,20 @@ function DeckPanel({ deck }: { deck: number }) {
   }));
   if (!d) return null;
   const nudge = (v: number) => cmd.deckSet(deck, "nudge", v);
+  const skip = async () => {
+    const title = song?.title;
+    try {
+      await cmd.skipDeck(deck);
+      if (title) useApp.getState().toast(`Skipped ${title}`);
+    } catch (e) {
+      useApp.getState().toast(String(e));
+    }
+  };
+  const skipTip = isLive
+    ? "Skip: mix into the next track now"
+    : auto
+      ? "Skip the track cued here: Auto DJ cues the one after it"
+      : "Skipping the cued track needs Auto DJ on (it picks the next one). Load another track here instead.";
 
   return (
     <div className={`deck deck-${deck}`} data-drop={`deck-${deck}`}>
@@ -453,8 +505,7 @@ function DeckPanel({ deck }: { deck: number }) {
           </button>
           <button className={`deck-btn sync ${d.synced ? "on" : ""}`} disabled={!d.bpm} onClick={async () => { if (!(await cmd.deckSync(deck))) useApp.getState().toast("Can't sync: both decks need a detected BPM within range"); }}
             title={d.synced ? "Synced: following the other deck's tempo and beats. Move the tempo fader to release." : "Match this deck's tempo and beat phase to the other deck, and keep following it"}>SYNC</button>
-          <button className="deck-btn skip" disabled={!song} onClick={() => cmd.skipDeck(deck)}
-            title="Skip: on the deck you're hearing, mix into the next track now; on the other deck, skip the track cued there and cue the one after it (Auto DJ stays on)"><INext size={16} /></button>
+          <button className="deck-btn skip" disabled={!song || (!isLive && !auto)} onClick={skip} title={skipTip} aria-label="Skip"><INext size={16} /></button>
           <div className="nudge">
             <button onPointerDown={() => nudge(-0.04)} onPointerUp={() => nudge(0)} onPointerLeave={() => nudge(0)} title="Hold to slow down briefly (pitch bend)">‹‹</button>
             <button onPointerDown={() => nudge(0.04)} onPointerUp={() => nudge(0)} onPointerLeave={() => nudge(0)} title="Hold to speed up briefly (pitch bend)">››</button>
@@ -468,6 +519,7 @@ function DeckPanel({ deck }: { deck: number }) {
 }
 
 const STEMS = ["Vocals", "Drums", "Bass", "Melody"];
+const ALL_ON = [1, 1, 1, 1];
 
 /** Make sure the separation model is downloaded (asking first). */
 async function ensureStemModel(): Promise<boolean> {
@@ -493,7 +545,7 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
   const has = useEngine((s) => s.snap?.decks[deck].stems ?? false);
   const ready = useEngine((s) => s.snap?.decks[deck].stems_ready ?? 0);
   const auto = useApp((s) => s.player?.stems_auto ?? false);
-  const gains = useEngine((s) => s.snap?.decks[deck].stem_gain ?? [1, 1, 1, 1]);
+  const gains = useEngine(useShallow((s) => s.snap?.decks[deck].stem_gain ?? ALL_ON));
   const job = useApp((s) => s.stemJobs.find((j) => j.song_id === songId && j.state !== "done"));
   const dl = useApp((s) => s.stemModel);
   if (!loaded || !songId) return null;
@@ -554,16 +606,23 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
   );
 }
 
+/** Just what the key readout uses, as primitives (`key` is a new object on every update). */
+function keyFields(d: DeckSnapshot | undefined) {
+  return { tonic: d?.key?.tonic, minor: d?.key?.minor, camelot: d?.key?.camelot, loaded: d?.loaded, analyzed: d?.analyzed, partial: d?.analysis_partial, keylock: d?.keylock, rate: d?.rate ?? 1 };
+}
+const keyOf = (f: ReturnType<typeof keyFields>) => (f.tonic != null ? { tonic: f.tonic, minor: !!f.minor, camelot: f.camelot ?? 0 } : null);
+
 function KeyReadout({ deck }: { deck: number }) {
-  const d = useEngine((s) => s.snap?.decks[deck]);
-  const other = useEngine((s) => s.snap?.decks[1 - deck]);
-  if (!d?.key) return d?.loaded && (!d.analyzed || d.analysis_partial) ? <div className="deck-key dim" title="Key is detected once the whole track has loaded">…</div> : null;
-  const { key, semis } = shiftedKey(d.key, d.keylock ? 1 : d.rate);
+  const d = useEngine(useShallow((s) => keyFields(s.snap?.decks[deck])));
+  const o = useEngine(useShallow((s) => keyFields(s.snap?.decks[1 - deck])));
+  const dk = keyOf(d), ok = keyOf(o);
+  if (!dk) return d.loaded && (!d.analyzed || d.partial) ? <div className="deck-key dim" title="Key is detected once the whole track has loaded">…</div> : null;
+  const { key, semis } = shiftedKey(dk, d.keylock ? 1 : d.rate);
   let compat: string | null = null;
-  if (other?.key && other.loaded) compat = compatibility(key, shiftedKey(other.key, other.keylock ? 1 : other.rate).key);
+  if (ok && o.loaded) compat = compatibility(key, shiftedKey(ok, o.keylock ? 1 : o.rate).key);
   return (
     <div className={`deck-key ${compat ?? ""}`} style={{ color: "#0b0b10", background: keyColor(key), cursor: "pointer" }} onClick={() => useApp.setState({ keyWheel: true })}
-      title={`Key ${keyName(d.key)} (${camelot(d.key)})${semis ? `, heard as ${keyName(key)} at this tempo (${semis > 0 ? "+" : ""}${semis} semitone)` : ""}.
+      title={`Key ${keyName(dk)} (${camelot(dk)})${semis ? `, heard as ${keyName(key)} at this tempo (${semis > 0 ? "+" : ""}${semis} semitone)` : ""}.
 Mixes well with ${compatibleKeys(key).join(", ")}.${compat ? ` Versus the other deck: ${compat}.` : ""}`}>
       <b>{camelot(key)}</b>
       <span>{keyName(key)}{semis ? "*" : ""}</span>
@@ -598,7 +657,10 @@ function HotCues({ deck }: { deck: number }) {
 const LOOP_SIZES = [1, 2, 4, 8, 16];
 
 function LoopPads({ deck }: { deck: number }) {
-  const d = useEngine((s) => s.snap?.decks[deck]);
+  const d = useEngine(useShallow((s) => {
+    const x = s.snap?.decks[deck];
+    return x ? { loop_start: x.loop_start, loop_end: x.loop_end, loop_in: x.loop_in, bpm: x.bpm, loaded: x.loaded } : null;
+  }));
   if (!d) return null;
   const active = d.loop_start != null && d.loop_end != null;
   const len = active && d.bpm ? ((d.loop_end! - d.loop_start!) * d.bpm) / 60 : null;
@@ -643,7 +705,10 @@ function PadSection({ deck }: { deck: number }) {
 
 /** BPM display; click to correct (½×, 2×, ⅔×, 1.5×, tap). Corrections stick per song. */
 function BpmReadout({ deck }: { deck: number }) {
-  const d = useEngine((s) => s.snap?.decks[deck]);
+  const d = useEngine(useShallow((s) => {
+    const x = s.snap?.decks[deck];
+    return x ? { bpm: x.bpm, bpm_detected: x.bpm_detected, rate: x.rate, loaded: x.loaded, analyzed: x.analyzed, analysis_partial: x.analysis_partial, analyzed_secs: x.analyzed_secs } : null;
+  }));
   const [open, setOpen] = useState(false);
   const taps = useRef<number[]>([]);
   const [tapBpm, setTapBpm] = useState<number | null>(null);
@@ -712,34 +777,54 @@ function BpmReadout({ deck }: { deck: number }) {
 // ---------------- mixer ----------------
 
 function Channel({ deck }: { deck: number }) {
-  const d = useEngine((s) => s.snap?.decks[deck]);
+  const d = useEngine(useShallow((s) => {
+    const x = s.snap?.decks[deck];
+    return x ? { gain: x.gain, hi: x.eq[2], mid: x.eq[1], low: x.eq[0], filter: x.filter, volume: x.volume } : null;
+  }));
+  // Stable handlers, so the memoised knobs and fader only redraw when their value moves.
+  const on = useMemo(() => {
+    const set = (p: string, v: number) => cmd.deckSet(deck, p, v);
+    return {
+      gain: (v: number) => set("gain", knobToGain(v)),
+      high: (v: number) => set("high", knobToGain(v)),
+      mid: (v: number) => set("mid", knobToGain(v)),
+      low: (v: number) => set("low", knobToGain(v)),
+      filter: (v: number) => set("filter", v * 2 - 1),
+      volume: (v: number) => set("volume", v),
+      volumeReset: () => set("volume", 1),
+    };
+  }, [deck]);
   if (!d) return null;
-  const set = (p: string, v: number) => cmd.deckSet(deck, p, v);
-  const color = deckColor(deck);
+  const color = deckVar(deck);
   return (
     <div className={`channel deck-${deck}`}>
       <div className="ch-knobs">
-        <Knob size={30} label="GAIN" value={gainToKnob(d.gain)} onChange={(v) => set("gain", knobToGain(v))} color={color} bipolar />
-        <Knob size={30} label="HI" value={gainToKnob(d.eq[2])} onChange={(v) => set("high", knobToGain(v))} color={color} bipolar />
-        <Knob size={30} label="MID" value={gainToKnob(d.eq[1])} onChange={(v) => set("mid", knobToGain(v))} color={color} bipolar />
-        <Knob size={30} label="LOW" value={gainToKnob(d.eq[0])} onChange={(v) => set("low", knobToGain(v))} color={color} bipolar />
-        <Knob size={30} label="FILTER" value={(d.filter + 1) / 2} onChange={(v) => set("filter", v * 2 - 1)} color={color} bipolar
+        <Knob size={30} label="GAIN" value={gainToKnob(d.gain)} onChange={on.gain} color={color} bipolar />
+        <Knob size={30} label="HI" value={gainToKnob(d.hi)} onChange={on.high} color={color} bipolar />
+        <Knob size={30} label="MID" value={gainToKnob(d.mid)} onChange={on.mid} color={color} bipolar />
+        <Knob size={30} label="LOW" value={gainToKnob(d.low)} onChange={on.low} color={color} bipolar />
+        <Knob size={30} label="FILTER" value={(d.filter + 1) / 2} onChange={on.filter} color={color} bipolar
           title="Filter: left = low-pass, right = high-pass. Double-click to centre." />
       </div>
       <div className="ch-fader">
-        <Meter level={d.level} />
-        <Fader vertical length={176} value={d.volume} onChange={(v) => set("volume", v)} onReset={() => set("volume", 1)} color={color} title="Channel volume" />
+        <Meter deck={deck} />
+        <Fader vertical length={176} value={d.volume} onChange={on.volume} onReset={on.volumeReset} color={color} title="Channel volume" />
       </div>
     </div>
   );
 }
 
-function Meter({ level }: { level: number }) {
-  const db = level > 0 ? 20 * Math.log10(level) : -60;
-  const h = Math.max(0, Math.min(1, (db + 40) / 40));
+/** Level meter: its own subscription (the level changes on every engine update), in 1% steps. */
+function Meter({ deck }: { deck: number }) {
+  const h = useEngine((s) => {
+    const level = s.snap?.decks[deck].level ?? 0;
+    const db = level > 0 ? 20 * Math.log10(level) : -60;
+    return db > -1 ? 2 : Math.round(Math.max(0, Math.min(1, (db + 40) / 40)) * 100) / 100;
+  });
+  // 2 = clipping (full and hot).
   return (
     <div className="meter">
-      <i style={{ height: `${h * 100}%` }} className={db > -1 ? "hot" : ""} />
+      <i style={{ transform: `scaleY(${Math.min(1, h)})` }} className={h > 1 ? "hot" : ""} />
     </div>
   );
 }
@@ -748,7 +833,6 @@ function Mixer({ auto }: { auto: boolean }) {
   const [more, setMore] = useState(() => localStorage.getItem("deckify-mx-more") === "1");
   const x = useEngine((s) => s.snap?.crossfader ?? -1);
   const transitioning = useEngine((s) => s.snap?.transitioning ?? false);
-  const p = useApp((s) => s.player);
   return (
     <div className="mixer">
       <div className="mixer-channels">
@@ -763,7 +847,7 @@ function Mixer({ auto }: { auto: boolean }) {
       <BeatMatch />
       <div className="xfader">
         <span>A</span>
-        <Fader className="xfader-fader" length="100%" min={-1} max={1} center value={x} onChange={(v) => cmd.setCrossfader(v)} onReset={() => cmd.setCrossfader(0)} title="Crossfader (double-click to centre)" />
+        <Fader className="xfader-fader" length="100%" min={-1} max={1} center value={x} onChange={setXf} onReset={resetXf} title="Crossfader (double-click to centre)" />
         <span>B</span>
       </div>
       <MixButton />
@@ -773,9 +857,33 @@ function Mixer({ auto }: { auto: boolean }) {
           title="Auto DJ: the queue mixes itself using the crossfade settings. Loading a deck manually turns it off.">
           Auto DJ {auto ? "on" : "off"}
         </button>
-        {auto && <span className="dim small">{transitioning ? "mixing…" : p?.crossfade ? `${p.crossfade}s ${p.sync_mix ? "beat-matched" : "fades"}` : "gapless (set a crossfade)"}</span>}
+        <GenreFocusChip />
+        {auto && <AutoStatus transitioning={transitioning} />}
       </div>
     </div>
+  );
+}
+
+/** The deck being eased to the next track's tempo, or about to be. */
+export function rampText(am: AutoMix | null): string | null {
+  if (!am?.target_bpm) return null;
+  if (am.ramping) return `ramping ${DECK_NAMES[1 - am.to]} → ${am.target_bpm.toFixed(1)} BPM`;
+  if (am.lead_secs > 0) return `will ease to ${Math.round(am.target_bpm)} BPM`;
+  return null;
+}
+
+/** What Auto DJ is doing or will do next: mixing, a tempo ramp, or the plan for the next mix. */
+function AutoStatus({ transitioning }: { transitioning: boolean }) {
+  const p = useApp((s) => s.player);
+  const am = p?.automix ?? null;
+  if (transitioning) return <span className="dim small">mixing…</span>;
+  if (!p?.crossfade) return <span className="dim small">gapless (set a crossfade)</span>;
+  const ramp = rampText(am);
+  const kind = am ? (am.sync ? "beat-matched" : "fade") : p.sync_mix ? "beat-matched" : "fade";
+  return (
+    <span className="dim small autodj-status" title={am?.reason ? `Next mix: ${am.reason}` : undefined}>
+      {ramp ?? `${Math.round(am?.secs ?? p.crossfade)}s ${kind}`}{am?.reason && !ramp ? ` · ${am.reason}` : ""}
+    </span>
   );
 }
 
@@ -819,20 +927,22 @@ function RestoreTempoToggle() {
 
 /** One-button transition: tempo-match, start on the beat, mix across in N bars. */
 function MixButton() {
-  const s = useEngine((st) => st.snap);
+  const s = useEngine(useShallow((st) => (st.snap ? {
+    playing0: st.snap.decks[0].playing, playing1: st.snap.decks[1].playing, loaded0: st.snap.decks[0].loaded, loaded1: st.snap.decks[1].loaded,
+    xfRight: st.snap.crossfader > 0, mixTo: st.snap.mix_progress?.to ?? null, progress: st.snap.mix_progress ? Math.round(st.snap.mix_progress.progress * 500) / 500 : 0,
+  } : null)));
   const [bars, setBars] = useState(() => Number(localStorage.getItem("deckify-mix-bars") ?? 16));
   const [style, setStyle] = useState<MixStyleUi>(() => (localStorage.getItem("deckify-mix-style") as MixStyleUi) ?? "bass");
   useEffect(() => { localStorage.setItem("deckify-mix-bars", String(bars)); localStorage.setItem("deckify-mix-style", style); }, [bars, style]);
   if (!s) return null;
-  const [a, b] = s.decks;
-  const live = a.playing && !(b.playing && s.crossfader > 0) ? 0 : b.playing ? 1 : null;
+  const live = s.playing0 && !(s.playing1 && s.xfRight) ? 0 : s.playing1 ? 1 : null;
   const to = live == null ? null : 1 - live;
-  const ready = to != null && s.decks[to].loaded;
-  const mixing = s.mix_progress;
+  const ready = to != null && (to === 0 ? s.loaded0 : s.loaded1);
+  const mixing = s.mixTo != null ? { to: s.mixTo, progress: s.progress } : null;
   if (mixing) {
     return (
       <div className="mixbtn mixing">
-        <div className="mix-progress"><i style={{ width: `${mixing.progress * 100}%` }} /></div>
+        <div className="mix-progress"><i style={{ transform: `scaleX(${mixing.progress})` }} /></div>
         <span className="small">Mixing into {DECK_NAMES[mixing.to]}… {Math.round(mixing.progress * 100)}%</span>
         <button className="text-btn" onClick={() => cmd.mixCancel()} title="Stop the automatic mix where it is">Cancel</button>
       </div>
@@ -841,7 +951,7 @@ function MixButton() {
   return (
     <div className="mixbtn">
       <button className="btn small accent" disabled={!ready}
-        title={ready ? `Tempo-match deck ${DECK_NAMES[to!]}, drop it on the beat and mix across over ${bars} bars` : "Play one deck and load the other to mix"}
+        title={ready ? `Ease both decks to ${DECK_NAMES[to!]}'s tempo, drop it on the beat and mix across over ${bars} bars` : "Play one deck and load the other to mix"}
         onClick={async () => { try { await cmd.mixTo(to!, bars, style); } catch (e) { useApp.getState().toast(String(e)); } }}>
         Mix ▸ {to != null ? DECK_NAMES[to] : ""}
       </button>
@@ -860,11 +970,11 @@ const ECHO_BEATS = [0.25, 0.5, 0.75, 1, 2];
 const beatLabel = (b: number) => ({ 0.25: "¼", 0.5: "½", 0.75: "¾", 1: "1", 2: "2" } as Record<number, string>)[b] ?? String(b);
 
 function FxRow() {
-  const decks = useEngine((s) => s.snap?.decks);
-  if (!decks) return null;
+  const f = useEngine(useShallow((s) => (s.snap ? s.snap.decks.flatMap((d) => [d.echo, d.reverb, d.echo_beats]) : null)));
+  if (!f) return null;
   const fx = (deck: number) => {
-    const d = decks[deck];
-    const color = deckColor(deck);
+    const d = { echo: f[deck * 3], reverb: f[deck * 3 + 1], echo_beats: f[deck * 3 + 2] };
+    const color = deckVar(deck);
     const next = ECHO_BEATS[(ECHO_BEATS.indexOf(d.echo_beats) + 1) % ECHO_BEATS.length] ?? 0.75;
     return (
       <div className={`fx deck-${deck}`}>
@@ -879,10 +989,11 @@ function FxRow() {
 }
 
 function CueRow() {
-  const s = useEngine((st) => st.snap);
+  const s = useEngine(useShallow((st) => (st.snap ? { pfl0: st.snap.decks[0].pfl, pfl1: st.snap.decks[1].pfl, cue_split: st.snap.cue_split, cue_volume: st.snap.cue_volume } : null)));
   if (!s) return null;
+  const isOn = (deck: number) => (deck === 0 ? s.pfl0 : s.pfl1);
   const pfl = (deck: number) => (
-    <button className={`pfl-btn deck-${deck} ${s.decks[deck].pfl ? "on" : ""}`} onClick={() => cmd.deckSet(deck, "pfl", s.decks[deck].pfl ? 0 : 1)}
+    <button className={`pfl-btn deck-${deck} ${isOn(deck) ? "on" : ""}`} onClick={() => cmd.deckSet(deck, "pfl", isOn(deck) ? 0 : 1)}
       title={`Headphone cue for deck ${DECK_NAMES[deck]}: hear it in your cue ear before the crowd does`}>
       🎧 {DECK_NAMES[deck]}
     </button>
@@ -940,8 +1051,18 @@ function BeatMatch() {
 
 // ---------------- sampler ----------------
 
+type PadInfo = EngineSnapshot["pads"][number];
+/** Pads flattened to primitives (progress in 2% steps), so unchanged pads don't re-render. */
+const PAD_FIELDS = 7;
+const flatPads = (pads: PadInfo[] | undefined) => (pads ?? []).flatMap((p) => [p.loaded, p.name, p.playing, p.looped, p.beats, p.gain, Math.round(p.progress * 50) / 50]);
+const unflatPads = (f: unknown[]): PadInfo[] => Array.from({ length: f.length / PAD_FIELDS }, (_, i) => {
+  const [loaded, name, playing, looped, beats, gain, progress] = f.slice(i * PAD_FIELDS, (i + 1) * PAD_FIELDS);
+  return { loaded, name, playing, looped, beats, gain, progress } as PadInfo;
+});
+
 function SamplerPads({ deck }: { deck: number }) {
-  const pads = useEngine((s) => s.snap?.pads ?? []);
+  const flat = useEngine(useShallow((s) => flatPads(s.snap?.pads)));
+  const pads = useMemo(() => unflatPads(flat), [flat]);
   const [menu, setMenu] = useState<{ pad: number; x: number; y: number } | null>(null);
   const toast = useApp.getState().toast;
   const capture = async (pad: number, beats?: number) => {
@@ -1049,9 +1170,13 @@ function Coach({ on, toggle }: { on: boolean; toggle: () => void }) {
   useEffect(() => {
     if (!on) return;
     const t = setInterval(() => {
-      setTips(coachTips());
+      const next = coachTips();
+      setTips((cur) => (cur.length === next.length && cur.every((x, i) => x.text === next[i].text && x.tone === next[i].tone) ? cur : next));
       const s = useEngine.getState().snap;
-      if (s) setBars([0, 1].map((d) => (s.decks[d].loaded ? barPos(s.decks[d], livePos(d)) : null)));
+      if (!s) return;
+      const nb = [0, 1].map((d) => (s.decks[d].loaded ? barPos(s.decks[d], livePos(d)) : null));
+      const same = (x: ReturnType<typeof barPos>, y: ReturnType<typeof barPos>) => x === y || (!!x && !!y && x.bar === y.bar && x.beat === y.beat && x.toPhrase === y.toPhrase);
+      setBars((cur) => (same(cur[0], nb[0]) && same(cur[1], nb[1]) ? cur : nb));
     }, 150);
     return () => clearInterval(t);
   }, [on]);

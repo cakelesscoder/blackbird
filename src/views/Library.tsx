@@ -110,7 +110,9 @@ export function Home() {
   const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const mix = async () => {
     const r = await sub("getRandomSongs", { size: 100 });
-    cmd.playQueue(r.randomSongs?.song ?? [], 0);
+    // Analysed songs come back in a smooth running order (tempo, key, artist variety).
+    const songs = await cmd.flowOrder(r.randomSongs?.song ?? []);
+    cmd.playQueue(songs, 0);
   };
   return (
     <div className="page">
@@ -187,7 +189,8 @@ export function Artists() {
   );
   const [filter, setFilter] = useState("");
   if (!data) return <div className="page"><Loading error={error} /></div>;
-  const f = filter.toLowerCase();
+  // Big libraries: typing stays instant, the list catches up.
+  const f = useDeferredValue(filter).toLowerCase();
   return (
     <div className="page">
       <div className="page-head">
@@ -448,8 +451,14 @@ export function PlaylistView({ id }: { id: string }) {
 
 // ---------------- all songs ----------------
 
-type SongSort = "added" | "title" | "artist" | "album" | "year" | "duration" | "plays" | "bpm";
-const SONG_SORTS: [SongSort, string][] = [["added", "Recently added"], ["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["year", "Year"], ["duration", "Length"], ["plays", "Most played"], ["bpm", "BPM"]];
+type SongSort = "added" | "title" | "artist" | "album" | "genre" | "year" | "duration" | "plays" | "bpm";
+const SONG_SORTS: [SongSort, string][] = [["added", "Recently added"], ["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["genre", "Genre"], ["year", "Year"], ["duration", "Length"], ["plays", "Most played"], ["bpm", "BPM"]];
+
+/** Lower-cased search text per song, built once as songs arrive. */
+const hayOf = new WeakMap<Song, string>();
+/** Case-insensitive, number-aware text order; and the default order for genre tree keys. */
+const byText = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+const byKey = new Intl.Collator();
 
 /** Every song in the library: sortable, filterable, loads in the background. */
 export function Songs() {
@@ -460,20 +469,45 @@ export function Songs() {
   const [filter, setFilter] = useState("");
   const bpms = useApp((s) => s.player?.track_info);
   useEffect(() => { localStorage.setItem("deckify-songs-sort", sort); }, [sort]);
+  // Genre order follows the genre tree: fetch keys for the genres seen so far.
+  const [gkeys, setGkeys] = useState<Record<string, string> | null>(null);
+  useEffect(() => {
+    if (sort !== "genre") return;
+    const names = [...new Set(all.map((s) => s.genre).filter(Boolean) as string[])].filter((g) => !gkeys || !(g in gkeys));
+    if (!names.length) return;
+    let live = true;
+    cmd.genreInfo(names)
+      .then((r) => live && setGkeys((k) => ({ ...k, ...Object.fromEntries(names.map((g) => [g, r[g]?.[0] ?? `~${g.toLowerCase()}`])) })))
+      .catch(() => live && setGkeys((k) => k ?? {}));
+    return () => { live = false; };
+  }, [sort, all]); // eslint-disable-line
+  // Until the first keys arrive, keep the previous order rather than jumping twice.
+  const shownSort = useRef<SongSort>(sort === "genre" ? "added" : sort);
+  if (sort !== "genre" || gkeys) shownSort.current = sort;
+  const applied = shownSort.current;
   useEffect(() => {
     let live = true;
     (async () => {
       const page = 500;
       const got: Song[] = [];
+      let shown = 0, count = 0;
       for (let off = 0; off < 100000; off += page) {
         const r = await sub("search3", { query: "", songCount: page, songOffset: off, artistCount: 0, albumCount: 0 });
         const s = (r.searchResult3?.song ?? []) as Song[];
+        for (const x of s) hayOf.set(x, `${x.title} ${x.artist ?? ""} ${x.album ?? ""} ${x.genre ?? ""}`.toLowerCase());
         got.push(...s);
         if (!live) return;
-        setAll([...got]);
+        // Re-sorting 50k songs per page is the expensive part: publish the first page, then every ~half second.
+        if (!shown || performance.now() - shown > 500 || s.length < page) {
+          setAll([...got]);
+          shown = performance.now();
+          count = got.length;
+        }
         if (s.length < page) break;
       }
-      if (live) setDone(true);
+      if (!live) return;
+      if (count !== got.length) setAll([...got]);
+      setDone(true);
     })().catch((e) => live && setError(String(e)));
     return () => { live = false; };
   }, []);
@@ -482,24 +516,31 @@ export function Songs() {
   const view = useMemo(() => {
     const f = lagFilter.trim().toLowerCase().split(/\s+/).filter(Boolean);
     let v = f.length ? all.filter((s) => {
-      const hay = `${s.title} ${s.artist ?? ""} ${s.album ?? ""} ${s.genre ?? ""}`.toLowerCase();
+      const hay = hayOf.get(s) ?? "";
       return f.every((w) => hay.includes(w));
     }) : [...all];
-    const str = (x?: string) => (x ?? "").toLowerCase();
+    const c = (x?: string, y?: string) => byText.compare(x ?? "", y ?? "");
     const bpm = (s: Song) => (typeof s.bpm === "number" && s.bpm > 0 ? s.bpm : bpms?.[s.id]?.bpm ?? 0);
     const cmp: Record<SongSort, (a: Song, b: Song) => number> = {
-      added: (a, b) => String(b.created ?? "").localeCompare(String(a.created ?? "")),
-      title: (a, b) => str(a.title).localeCompare(str(b.title)),
-      artist: (a, b) => str(a.artist).localeCompare(str(b.artist)) || str(a.album).localeCompare(str(b.album)) || (a.track ?? 0) - (b.track ?? 0),
-      album: (a, b) => str(a.album).localeCompare(str(b.album)) || (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.track ?? 0) - (b.track ?? 0),
-      year: (a, b) => (b.year ?? 0) - (a.year ?? 0) || str(a.album).localeCompare(str(b.album)) || (a.track ?? 0) - (b.track ?? 0),
+      // ISO timestamps: a plain comparison is right (and much cheaper than a locale one).
+      added: (a, b) => { const x = String(a.created ?? ""), y = String(b.created ?? ""); return x < y ? 1 : x > y ? -1 : 0; },
+      title: (a, b) => c(a.title, b.title),
+      artist: (a, b) => c(a.artist, b.artist) || c(a.album, b.album) || (a.track ?? 0) - (b.track ?? 0),
+      album: (a, b) => c(a.album, b.album) || (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.track ?? 0) - (b.track ?? 0),
+      year: (a, b) => (b.year ?? 0) - (a.year ?? 0) || c(a.album, b.album) || (a.track ?? 0) - (b.track ?? 0),
       duration: (a, b) => (b.duration ?? 0) - (a.duration ?? 0),
       plays: (a, b) => Number(b.playCount ?? 0) - Number(a.playCount ?? 0),
       bpm: (a, b) => (bpm(a) || 999) - (bpm(b) || 999),
+      // Untagged last; along the tree, then artist and album within a genre.
+      genre: (a, b) => {
+        const x = a.genre ? gkeys?.[a.genre] ?? `~${a.genre.toLowerCase()}` : null, y = b.genre ? gkeys?.[b.genre] ?? `~${b.genre.toLowerCase()}` : null;
+        if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+        return byKey.compare(x, y) || c(a.genre, b.genre) || cmp.artist(a, b);
+      },
     };
-    v.sort(cmp[sort]);
+    v.sort(cmp[applied]);
     return v;
-  }, [all, lagFilter, sort, bpms]);
+  }, [all, lagFilter, applied, bpms, gkeys]);
   if (!all.length) return <div className="page"><Loading error={error} /></div>;
   return (
     <div className="page">

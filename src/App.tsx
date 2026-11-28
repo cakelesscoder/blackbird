@@ -91,8 +91,11 @@ function RouteView() {
 }
 
 function TopBar() {
-  const { back, forward, go, history, future, route } = useApp();
-  const [q, setQ] = useState(route.name === "search" ? route.q : "");
+  // Narrow selectors: the whole store changes on every player update.
+  const { back, forward, go } = useApp.getState();
+  const canBack = useApp((s) => s.history.length > 0);
+  const canForward = useApp((s) => s.future.length > 0);
+  const [q, setQ] = useState(() => { const r = useApp.getState().route; return r.name === "search" ? r.q : ""; });
   useEffect(() => {
     if (!q.trim()) return;
     const t = setTimeout(() => go({ name: "search", q }), 300);
@@ -100,8 +103,8 @@ function TopBar() {
   }, [q, go]);
   return (
     <div className="topbar">
-      <button className="icon-btn" disabled={!history.length} onClick={back}><IBack size={16} /></button>
-      <button className="icon-btn" disabled={!future.length} onClick={forward}><IForward size={16} /></button>
+      <button className="icon-btn" disabled={!canBack} onClick={back}><IBack size={16} /></button>
+      <button className="icon-btn" disabled={!canForward} onClick={forward}><IForward size={16} /></button>
       <div className="search-box">
         <ISearch size={14} />
         <input id="global-search" placeholder="Search artists, albums, tracks  (Ctrl+F)" value={q} onChange={(e) => setQ(e.target.value)} />

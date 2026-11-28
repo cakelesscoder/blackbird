@@ -206,6 +206,21 @@ export function palette(s: ThemeState): Palette {
   return p;
 }
 
+// Canvas code reads theme colours every frame: cache them, cleared whenever the theme changes.
+const varCache = new Map<string, string>();
+let generation = 0;
+/** A theme CSS variable's value (cached until the theme is next applied). */
+export function themeVar(n: string): string {
+  let v = varCache.get(n);
+  if (v === undefined) {
+    v = getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    varCache.set(n, v);
+  }
+  return v;
+}
+/** Bumped on every theme change, so cached drawings know to redo themselves. */
+export const themeGeneration = () => generation;
+
 export function applyTheme(s: ThemeState) {
   const p = palette(s);
   const light = lum(p.bg) > 0.4;
@@ -225,6 +240,10 @@ export function applyTheme(s: ThemeState) {
   r.setProperty("--accent-text", lum(p.accent) > 0.45 ? "#111" : "#fff");
   r.setProperty("--accent2", p.accent2);
   r.setProperty("--accent2-soft", rgba(p.accent2, 0.16));
+  r.setProperty("--accent2-text", lum(p.accent2) > 0.45 ? "#111" : "#fff");
+  r.setProperty("--ok", light ? "#1f9d3a" : "#6bdc6b");
+  r.setProperty("--warn", light ? "#b86e00" : "#ffb020");
+  r.setProperty("--danger", light ? "#d02f2f" : "#ff6b6b");
   r.setProperty("--gap", `${s.gap}px`);
   r.setProperty("--radius", `${s.radius}px`);
   r.setProperty("--radius-sm", `${Math.max(3, Math.round(s.radius * 0.55))}px`);
@@ -232,7 +251,11 @@ export function applyTheme(s: ThemeState) {
   r.setProperty("--wall-blur", `${s.wallBlur}px`);
   r.setProperty("--wall-dim", String(s.wallDim));
   r.setProperty("--panel-blur", s.wallpaper && s.wallpaperUrl ? "18px" : "0px");
+  // No wallpaper: no backdrop filter at all (even blur(0) makes every panel a compositing layer).
+  r.setProperty("--panel-backdrop", s.wallpaper && s.wallpaperUrl ? "blur(18px)" : "none");
   r.setProperty("color-scheme", light ? "light" : "dark");
+  varCache.clear();
+  generation++;
 }
 
 // ---------- pywal ----------

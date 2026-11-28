@@ -190,6 +190,12 @@ pub struct AutoMixView {
     pub custom: bool,
     /// Bar length (seconds) at the mix tempo.
     pub bar_secs: f64,
+    /// BPM both tracks play at during the mix (the incoming track's own, half/double time aware).
+    pub target_bpm: Option<f64>,
+    /// The outgoing track eases to `target_bpm` over this many seconds before the mix (0: no ramp).
+    pub lead_secs: f64,
+    /// That ramp is under way.
+    pub ramping: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -243,9 +249,14 @@ impl Player {
     }
 
     pub fn view(&self) -> PlayerView {
+        self.view_with(true)
+    }
+
+    /// The player state; `with_queue = false` leaves the (possibly huge) queue out.
+    pub fn view_with(&self, with_queue: bool) -> PlayerView {
         PlayerView {
             genre_focus: self.genre_focus.clone(),
-            queue: self.queue.clone(),
+            queue: if with_queue { self.queue.clone() } else { Vec::new() },
             index: self.index,
             repeat: self.repeat,
             shuffle: self.shuffle,
@@ -284,6 +295,9 @@ impl Player {
                 reason: m.reason.clone(),
                 custom: self.mix_override.is_some(),
                 bar_secs: m.bar_secs,
+                target_bpm: m.target_bpm,
+                lead_secs: if m.lead_tempo.is_some() { m.lead_secs } else { 0.0 },
+                ramping: self.plan.as_ref().is_some_and(|(id, _)| self.ramped == Some(*id)),
             }),
         }
     }
@@ -378,6 +392,8 @@ pub struct Core {
     /// when they change (a big queue is megabytes of JSON the UI would otherwise re-parse and
     /// re-render on every player update).
     queue_sig: Mutex<u64>,
+    /// Settings changed at this time and aren't saved yet (saved ~0.4 s after the last change).
+    settings_dirty: Mutex<Option<Instant>>,
     /// (song id, playing, last position push) last sent to the OS media controls.
     media_last: Mutex<(Option<String>, bool, Instant, f64)>,
     bpm_overrides: Mutex<std::collections::HashMap<String, f64>>,
@@ -426,10 +442,12 @@ pub struct StemJobs {
 /// background work too; free memory still caps it, so too many can't run the machine out.
 fn stem_worker_limit(running: usize, loaded: usize, urgent_waiting: bool, manual: usize) -> usize {
     use crate::audio::stems::{cpu_workers, memory_mb, WORKER_MB};
-    if manual == 0 && !urgent_waiting {
+    // Powerful machines (12+ threads, 16+ GB) always run two at once, even in the background.
+    let powerful = std::thread::available_parallelism().map_or(false, |n| n.get() >= 12) && memory_mb().is_some_and(|(t, _)| t >= 15_000);
+    if manual == 0 && !urgent_waiting && !powerful {
         return 1;
     }
-    let cpu = if manual > 0 { manual } else { cpu_workers() };
+    let cpu = if manual > 0 { manual } else if urgent_waiting { cpu_workers().max(if powerful { 2 } else { 1 }) } else { 2 };
     let Some((total, avail)) = memory_mb() else { return if manual > 0 { manual } else { 1 } };
     let reserve = (total / 4).max(1536);
     let pending = running.saturating_sub(loaded) as u64 * WORKER_MB;
@@ -532,6 +550,7 @@ impl Core {
             bus: Mutex::new(None),
             ducked: std::sync::atomic::AtomicBool::new(false),
             queue_sig: Mutex::new(0),
+            settings_dirty: Mutex::new(None),
             media_last: Mutex::new((None, false, Instant::now(), 0.0)),
             bpm_overrides: Mutex::new(config::load(&config::bpm_overrides_path()).unwrap_or_default()),
             loudness: Mutex::new(config::load(&config::loudness_path()).unwrap_or_default()),
@@ -548,21 +567,35 @@ impl Core {
     /// Send the player state. The queue and its track info travel separately, in a "queue"
     /// event sent only when they've changed; the "player" event carries them empty.
     pub fn emit_player(&self) {
-        let mut v = self.player_view();
-        let q = QueueView { queue: std::mem::take(&mut v.queue), track_info: std::mem::take(&mut v.track_info) };
-        // Serialising here is cheap (well under a millisecond for thousands of songs); what's
-        // expensive is the webview parsing it and React redrawing from it.
-        if let Ok(json) = serde_json::to_vec(&q) {
+        // Held throughout, so two threads can't send their queues out of order.
+        let mut last = self.queue_sig.lock();
+        // Cheap fingerprint of what the "queue" event carries (song ids + their BPM/key),
+        // taken without cloning the queue. Only when it moves is the queue rebuilt and sent.
+        let (sig, mut v) = {
             use std::hash::{Hash, Hasher};
+            let p = self.player.lock();
+            let info = self.track_info.lock();
+            let grids = self.grids.lock();
+            let over = self.bpm_overrides.lock();
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            json.hash(&mut h);
-            let sig = h.finish();
-            let mut last = self.queue_sig.lock();
-            if *last != sig {
-                *last = sig;
-                let _ = self.app.emit("queue", &q);
+            for s in p.queue.iter().chain(p.deck_song.iter().flatten()) {
+                s.id.hash(&mut h);
+                s.title.hash(&mut h);
+                let cached = info.get(&s.id);
+                let bpm = grids.get(&s.id).map(|g| g.0).or_else(|| over.get(&s.id).copied()).or(cached.and_then(|c| c.bpm));
+                bpm.map(f64::to_bits).hash(&mut h);
+                cached.and_then(|c| c.key).hash(&mut h);
             }
+            (h.finish(), p.view_with(false))
+        };
+        let changed = *last != sig;
+        *last = sig;
+        if changed {
+            let mut full = self.player_view();
+            let q = QueueView { queue: std::mem::take(&mut full.queue), track_info: std::mem::take(&mut full.track_info) };
+            let _ = self.app.emit("queue", &q);
         }
+        v.track_info = Default::default();
         let _ = self.app.emit("player", v);
     }
 
@@ -603,9 +636,39 @@ impl Core {
         let _ = self.app.emit("toast", msg.into());
     }
 
+    /// Settings are written shortly after the last change (sliders send dozens a second).
     pub fn save_settings(&self) {
-        let s = self.player.lock().settings.clone();
-        let _ = config::save(&config::settings_path(), &s);
+        *self.settings_dirty.lock() = Some(Instant::now());
+    }
+
+    pub fn flush_settings(&self, force: bool) {
+        let due = {
+            let mut d = self.settings_dirty.lock();
+            let due = d.is_some_and(|t| force || t.elapsed() >= Duration::from_millis(400));
+            if due {
+                *d = None;
+            }
+            due
+        };
+        if due {
+            let s = self.player.lock().settings.clone();
+            let _ = config::save(&config::settings_path(), &s);
+        }
+    }
+
+    /// Write the BPM / key cache (serialised under the lock, written outside it).
+    fn save_track_info(&self) {
+        let bytes = serde_json::to_vec(&*self.track_info.lock());
+        if let Ok(b) = bytes {
+            let path = config::track_info_path();
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let tmp = path.with_extension("tmp");
+            if std::fs::write(&tmp, b).is_ok() {
+                let _ = std::fs::rename(tmp, path);
+            }
+        }
     }
 
     pub fn snapshot(&self) -> EngineSnapshot {
@@ -735,17 +798,14 @@ impl Core {
                 }
             }
             unsaved += 1;
-            if unsaved >= 5 {
+            if unsaved >= 25 {
                 unsaved = 0;
-                let cache = self.track_info.lock();
-                let _ = config::save(&config::track_info_path(), &*cache);
+                self.save_track_info();
             }
             // Lists refresh their BPM / key columns from this.
             self.emit_player();
         }
-        let cache = self.track_info.lock();
-        let _ = config::save(&config::track_info_path(), &*cache);
-        drop(cache);
+        self.save_track_info();
         self.emit_bulk();
         self.emit_player();
     }
@@ -827,7 +887,12 @@ impl Core {
 
     pub fn play_queue(self: &Arc<Self>, songs: Vec<Song>, index: usize) {
         let mut p = self.player.lock();
+        // A new queue ends any genre focus (genre_mix sets it again after this).
+        p.genre_focus = None;
         p.queue = songs;
+        if p.queue.is_empty() {
+            p.index = None;
+        }
         p.shuffle = false;
         p.unshuffled = None;
         p.bad.clear();
@@ -855,7 +920,10 @@ impl Core {
         // Already preloaded? Then it's an instant switch.
         if let Some(pre) = p.preload.take() {
             if pre.song_id == song.id && e.decks[pre.deck].load_id == pre.load_id && e.decks[pre.deck].track.is_some() {
-                e.decks[pre.deck].pos = 0.0;
+                // Mid-mix it's already playing: carry on from where it is.
+                if !e.decks[pre.deck].playing {
+                    e.decks[pre.deck].pos = 0.0;
+                }
                 p.takeover = Some(Pending { index: i, ..pre });
                 return;
             }
@@ -928,7 +996,8 @@ impl Core {
         p.skip_at = None;
         p.mix_override = None;
         let cued = p.deck_song[deck].as_ref().map(|s| s.id.clone());
-        if let (Some(ni), Some(cur)) = (p.next_index(true), p.index) {
+        // (Not the repeat-one "next": that's the current song again.)
+        if let (Some(ni), Some(cur)) = (p.next_index(false), p.index) {
             if ni != cur && cued.as_ref().map_or(true, |id| *id == p.queue[ni].id) {
                 // Into the played part of the queue, so "next" is now the song after it.
                 let s = p.queue.remove(ni);
@@ -1117,7 +1186,7 @@ impl Core {
     fn save_resume(&self, last: &mut (u64, String)) {
         let (queue_hash, queue, resume) = {
             let p = self.player.lock();
-            let e = self.engine.lock();
+            // Queue work first: the engine lock is shared with the audio callback.
             let qh = {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1127,6 +1196,7 @@ impl Core {
                 h.finish()
             };
             let queue = (qh != last.0).then(|| p.queue.clone());
+            let e = self.engine.lock();
             let decks = std::array::from_fn(|i| {
                 let d = &e.decks[i];
                 // A restore that hasn't been applied yet keeps its saved state.
@@ -1879,7 +1949,7 @@ impl Core {
     /// Drop everything before the current song.
     pub fn queue_clear_played(self: &Arc<Self>) {
         let mut p = self.player.lock();
-        if let Some(i) = p.index {
+        if let Some(i) = p.index.filter(|&i| i < p.queue.len()) {
             p.queue.drain(..i);
             p.index = Some(0);
         }
@@ -1889,11 +1959,40 @@ impl Core {
     }
 
     /// Shuffle only what's still to come (the history and current song stay put).
-    pub fn queue_shuffle_upcoming(self: &Arc<Self>) {
+    /// Known BPM / key for every queued song (taken without holding the player lock).
+    fn queue_info(&self) -> std::collections::HashMap<String, TrackInfoView> {
+        let ids: Vec<String> = self.player.lock().queue.iter().map(|s| s.id.clone()).collect();
+        self.track_info_for(&ids)
+    }
+
+    /// Shuffle for mixing: when most songs are analysed, a smooth running order
+    /// (tempo, key, artist variety) instead of a plain shuffle.
+    fn flow_shuffle(from: Option<&Song>, mut songs: Vec<Song>, info: &std::collections::HashMap<String, TrackInfoView>) -> Vec<Song> {
         use rand::seq::SliceRandom;
+        match crate::flow::order(from, songs.clone(), info) {
+            Some(v) => v,
+            None => {
+                songs.shuffle(&mut rand::thread_rng());
+                songs
+            }
+        }
+    }
+
+    /// Order songs for smooth mixing (Random mix, genre mixes); unchanged if too few are analysed.
+    pub fn flow_order(&self, songs: Vec<Song>) -> Vec<Song> {
+        let ids: Vec<String> = songs.iter().map(|s| s.id.clone()).collect();
+        let info = self.track_info_for(&ids);
+        crate::flow::order(None, songs.clone(), &info).unwrap_or(songs)
+    }
+
+    pub fn queue_shuffle_upcoming(self: &Arc<Self>) {
+        let info = self.queue_info();
         let mut p = self.player.lock();
         let start = p.index.map_or(0, |i| i + 1).min(p.queue.len());
-        p.queue[start..].shuffle(&mut rand::thread_rng());
+        let rest = p.queue.split_off(start);
+        let from = p.index.and_then(|i| p.queue.get(i).cloned());
+        let rest = Self::flow_shuffle(from.as_ref(), rest, &info);
+        p.queue.extend(rest);
         self.revalidate_next(&mut p);
         drop(p);
         self.emit_player();
@@ -1912,19 +2011,19 @@ impl Core {
     }
 
     pub fn set_shuffle(self: &Arc<Self>, on: bool) {
+        let info = if on { self.queue_info() } else { Default::default() };
         let mut p = self.player.lock();
         if on == p.shuffle {
             return;
         }
         let current = p.index.and_then(|i| p.queue.get(i).cloned());
         if on {
-            use rand::seq::SliceRandom;
             p.unshuffled = Some(p.queue.clone());
             let mut rest: Vec<Song> = p.queue.clone();
-            if let Some(i) = p.index {
+            if let Some(i) = p.index.filter(|&i| i < rest.len()) {
                 rest.remove(i);
             }
-            rest.shuffle(&mut rand::thread_rng());
+            let rest = Self::flow_shuffle(current.as_ref(), rest, &info);
             p.queue = current.iter().cloned().chain(rest).collect();
             p.index = current.map(|_| 0);
         } else if let Some(orig) = p.unshuffled.take() {
@@ -2131,6 +2230,7 @@ impl Core {
             return;
         }
         if !on {
+            p.genre_focus = None;
             self.leave_auto(&mut p);
         } else {
             // Continue from whichever deck is audible.
@@ -2176,6 +2276,7 @@ impl Core {
                 let mut saved = (0u64, String::new());
                 let mut last_save = Instant::now();
                 loop {
+                    me.flush_settings(false);
                     if last_save.elapsed() >= Duration::from_secs(3) {
                         last_save = Instant::now();
                         me.save_resume(&mut saved);
@@ -2392,7 +2493,14 @@ impl Core {
                                             if p.ramped != Some(lid) && lead_due && e.decks[a].playing {
                                                 // Meet in the middle: ease the outgoing track toward the next one's tempo first.
                                                 let left = until.unwrap_or(rem - window);
-                                                e.glide_tempo(a, lead, plan.lead_secs.min(left.max(2.0)));
+                                                let secs = plan.lead_secs.min(left.max(2.0));
+                                                // No faster than ~2 % a bar: short of time, the mix itself
+                                                // travels the rest of the way.
+                                                let cur = e.decks[a].tempo;
+                                                let bar = e.decks[a].live_bpm().map_or(plan.bar_secs, |b| 240.0 / b.max(1.0));
+                                                let max = (1.02f64).ln() * secs / bar;
+                                                let lead = cur * (lead / cur).ln().clamp(-max, max).exp();
+                                                e.glide_tempo(a, lead, secs);
                                                 p.ramped = Some(lid);
                                             }
                                         }
@@ -2560,9 +2668,8 @@ impl Core {
                 if finished && known.is_none() {
                     if let Some(id) = &id {
                         let info = TrackInfo::from_analysis(&a);
-                        let mut cache = self.track_info.lock();
-                        cache.insert(id.clone(), info);
-                        let _ = config::save(&config::track_info_path(), &*cache);
+                        self.track_info.lock().insert(id.clone(), info);
+                        self.save_track_info();
                     }
                 }
                 let a = Arc::new(a);
@@ -2624,6 +2731,8 @@ pub struct MixPlan {
     /// Ease the outgoing deck to this tempo before the mix (meet in the middle).
     pub lead_tempo: Option<f64>,
     pub lead_secs: f64,
+    /// BPM the mix runs at (the incoming track's own tempo, half/double time aware).
+    pub target_bpm: Option<f64>,
     /// Where the incoming track starts (seconds).
     pub start_secs: f64,
     /// Where in the outgoing track the mix starts (its position, seconds), chosen
@@ -2663,6 +2772,7 @@ pub fn plan_mix(e: &Engine, a: usize, b: usize, xf: f64, sync: bool) -> MixPlan 
         sync: false,
         lead_tempo: None,
         lead_secs: 0.0,
+        target_bpm: None,
         start_secs: intro,
         out_at: None,
         reason: String::new(),
@@ -2697,6 +2807,7 @@ pub fn plan_mix(e: &Engine, a: usize, b: usize, xf: f64, sync: bool) -> MixPlan 
         return plan;
     }
     plan.sync = true;
+    plan.target_bpm = Some(ob / need);
     let meet_ratio = if dev > (1.0 + FOLLOW_MAX).ln() {
         // The outgoing track eases all the way to the incoming one's BPM before the
         // mix, so the new track drops in at its own tempo and stays there. Bigger
@@ -2810,12 +2921,19 @@ fn apply_override(plan: &mut MixPlan, e: &Engine, a: usize, b: usize, o: &MixOve
 
 /// Put the incoming deck in position for `plan`.
 pub fn prepare_incoming(e: &mut Engine, a: usize, b: usize, plan: &MixPlan) {
-    e.reset_mixer_channel(b);
+    // Started by hand already (play on the cued deck): leave it where and how it plays.
+    let started = e.decks[b].playing;
+    if !started {
+        e.reset_mixer_channel(b);
+    }
     if plan.sync {
         if let (Some(ob), Some(ib)) = (e.decks[a].live_bpm(), e.decks[b].bpm()) {
             e.decks[b].tempo = octave_ratio(ob, ib);
         }
         e.make_follower(b);
+    }
+    if started {
+        return;
     }
     if plan.style == MixStyle::BassSwap {
         e.decks[b].eq[0] = 0.0;
