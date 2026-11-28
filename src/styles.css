@@ -177,7 +177,12 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .page-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .shelf { display: flex; flex-direction: column; gap: 10px; }
 .shelf-head { display: flex; align-items: baseline; justify-content: space-between; }
-.shelf-row { display: grid; grid-auto-flow: column; grid-auto-columns: 150px; gap: 14px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+.shelf-row { display: grid; grid-auto-flow: column; grid-auto-columns: 150px; gap: 14px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; scrollbar-color: var(--panel-3) transparent; }
+/* A real (space-taking) scrollbar under the cards: the default overlay one grows over the
+   artist names whenever the pointer comes near them. */
+.shelf-row::-webkit-scrollbar { height: 10px; }
+.shelf-row::-webkit-scrollbar-thumb { background: var(--panel-3); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+.shelf-row::-webkit-scrollbar-thumb:hover { background-color: var(--text-dim); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; }
 .card { cursor: pointer; min-width: 0; }
 .card-art { position: relative; aspect-ratio: 1; border-radius: var(--radius-sm); overflow: hidden; background: var(--panel-2); margin-bottom: 7px; }
@@ -1108,3 +1113,44 @@ body.dbg-nomixer .mixer { visibility: hidden; }
 body.dbg-nodecks .deck { visibility: hidden; }
 body.dbg-nocv .grid .card, body.dbg-nocv .artist-index { content-visibility: visible; }
 body.dbg-noambient .pb-ambient { display: none; }
+
+/* ---------------- DJ console scales with the room it has ----------------
+   --mx grows in steps with the DJ view's width, capped by the window height, and the
+   console's sizes (knobs, faders, jog, buttons, waveforms, text) follow it. Below 1100 px
+   the compact rules above take over. */
+:root { --mxh: 1; }
+@media (min-height: 900px) { :root { --mxh: 1.15; } }
+@media (min-height: 1050px) { :root { --mxh: 1.3; } }
+@media (min-height: 1250px) { :root { --mxh: 1.45; } }
+@media (min-height: 1450px) { :root { --mxh: 1.6; } }
+.dj-waves, .dj-console { --mxw: 1; --mx: min(var(--mxw), var(--mxh)); }
+@container dj (min-width: 1400px) { .dj-waves, .dj-console { --mxw: 1.15; } }
+@container dj (min-width: 1650px) { .dj-waves, .dj-console { --mxw: 1.3; } }
+@container dj (min-width: 1950px) { .dj-waves, .dj-console { --mxw: 1.45; } }
+@container dj (min-width: 2250px) { .dj-waves, .dj-console { --mxw: 1.6; } }
+@container dj (min-width: 1101px) {
+  .wave-strip { height: calc(74px * var(--mx)); }
+  .dj-console { font-size: calc(1em * (1 + (var(--mx) - 1) * .7)); gap: calc(8px * var(--mx)); }
+  .deck { padding: calc(10px * var(--mx)); gap: calc(6px * var(--mx)); }
+  .deck-art { width: calc(42px * var(--mx)); height: calc(42px * var(--mx)); }
+  .overview { height: calc(34px * var(--mx)); }
+  .deck-body { justify-content: center; gap: calc(10px * var(--mx)); }
+  .deck-buttons { flex: 0 0 calc(72px * var(--mx)); grid-template-columns: 1fr calc(26px * var(--mx)); gap: calc(5px * var(--mx)); }
+  .deck-buttons .deck-btn { height: calc(32px * var(--mx)); }
+  .nudge button { height: calc(26px * var(--mx)); }
+  .jog { max-width: calc(128px * var(--mx)); min-width: calc(84px * var(--mx)); }
+  .tempo { width: calc(52px * var(--mx)); }
+  .tempo .fader.v { height: calc(78px * var(--mx)) !important; }
+  .mixer { padding: calc(8px * var(--mx)) calc(12px * var(--mx)); gap: calc(6px * var(--mx)); }
+  .mixer-channels { gap: calc(16px * var(--mx)); }
+  .mixer .knob svg { width: calc(26px * var(--mx)); height: calc(26px * var(--mx)); }
+  .mixer .ch-knobs .knob svg { width: calc(30px * var(--mx)); height: calc(30px * var(--mx)); }
+  .knob-label { font-size: calc(8.5px * var(--mx)); }
+  .ch-fader .fader.v { height: calc(176px * var(--mx)) !important; }
+  .meter { width: calc(5px * var(--mx)); }
+  .beatmatch { min-width: calc(180px * var(--mx)); }
+  .xfader-fader .fader-track { height: calc(6px * var(--mx)); top: calc(50% - 3px * var(--mx)); }
+  .xfader-fader .fader-thumb { width: calc(20px * var(--mx)); }
+  .mixbtn select { height: calc(24px * var(--mx)); }
+}
+.deck-buttons .deck-btn.sync { font-size: .85em; letter-spacing: 0; }

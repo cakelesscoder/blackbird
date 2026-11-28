@@ -167,7 +167,7 @@ export const Knob = memo(function Knob({
   return (
     <div className="knob" title={title ?? label} onDoubleClick={() => onChange(defaultValue)}
       onWheel={(e) => onChange(Math.max(0, Math.min(1, value - Math.sign(e.deltaY) * 0.03)))}>
-      <svg width={size} height={size} onPointerDown={onDown}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} onPointerDown={onDown}>
         <path d={arc(-135, 135)} className="knob-track" />
         {Math.abs(ang - from) > 0.5 && <path d={arc(Math.min(from, ang), Math.max(from, ang))} className="knob-fill" style={color ? { stroke: color } : undefined} />}
         <circle cx={c} cy={c} r={r - 5} className="knob-cap" />

@@ -356,6 +356,13 @@ fn state(core: &Arc<Core>, rev: Option<u64>) -> Value {
                 "volume": d.volume,
                 "synced": d.synced,
                 "loaded": d.loaded,
+                "key": d.key.as_ref().map(|k| format!("{}{}", k.camelot, if k.minor { "A" } else { "B" })),
+                "eq": d.eq,
+                "filter": d.filter,
+                "tempo": d.tempo,
+                "stems": d.stems,
+                "stems_ready": d.stems_ready,
+                "stem_gain": d.stem_gain,
             })
         })
         .collect();
@@ -370,6 +377,9 @@ fn state(core: &Arc<Core>, rev: Option<u64>) -> Value {
         "crossfade": view.crossfade,
         "crossfader": snap.crossfader,
         "mixing": snap.mix_progress.as_ref().map(|m| json!({ "to": m.to, "progress": m.progress })),
+        "mix_play": view.mix_play,
+        "mix_stems": view.mix_stems,
+        "automix": view.automix.as_ref().map(|m| json!({ "to": m.to, "out_at": m.out_at, "secs": m.secs, "style": m.style, "reason": m.reason })),
         "perms": perms,
     });
     if rev != Some(qrev) {
@@ -463,13 +473,59 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
         }
         "deck_eq" => {
             need(p.mix, "mixing")?;
-            let band = match v["band"].as_str() {
-                Some("low") => "low",
-                Some("mid") => "mid",
-                Some("high") => "high",
+            let (band, lo, hi, def) = match v["band"].as_str() {
+                Some("low") => ("low", 0.0, 2.0, 1.0),
+                Some("mid") => ("mid", 0.0, 2.0, 1.0),
+                Some("high") => ("high", 0.0, 2.0, 1.0),
+                Some("filter") => ("filter", -1.0, 1.0, 0.0),
                 _ => return Err(anyhow!("bad band")),
             };
-            core.engine.lock().set_param(deck()?, band, v["v"].as_f64().unwrap_or(1.0));
+            core.engine.lock().set_param(deck()?, band, v["v"].as_f64().unwrap_or(def).clamp(lo, hi));
+        }
+        "deck_tempo" => {
+            need(p.mix, "mixing")?;
+            let d = deck()?;
+            match v["v"].as_f64() {
+                Some(t) => core.engine.lock().set_param(d, "tempo", t.clamp(0.84, 1.16)),
+                None => core.engine.lock().set_param(d, "tempo_reset", 1.0),
+            }
+        }
+        "deck_seek" => {
+            need(p.mix, "mixing")?;
+            core.engine.lock().seek(deck()?, v["secs"].as_f64().unwrap_or(0.0).max(0.0));
+        }
+        "deck_stem" => {
+            need(p.mix, "mixing")?;
+            let stem = v["stem"].as_u64().filter(|s| *s < 4).ok_or_else(|| anyhow!("bad stem"))? as usize;
+            core.engine.lock().set_stem(deck()?, stem, v["v"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32);
+        }
+        "stems_separate" => {
+            need(p.mix, "mixing")?;
+            core.stems_separate(deck()?)?;
+        }
+        "deck_load" => {
+            need(p.mix, "mixing")?;
+            let d = deck()?;
+            let song: Song = match v.get("song").filter(|s| !s.is_null()) {
+                Some(s) => serde_json::from_value(s.clone()).context("bad song")?,
+                None => core.player_view().queue.get(idx("i")?).cloned().ok_or_else(|| anyhow!("no such song"))?,
+            };
+            if core.engine.lock().decks[d].playing {
+                return Err(anyhow!("Deck {} is playing: pause it first", ["A", "B"][d]));
+            }
+            core.deck_load(d, song);
+        }
+        "mix_play" => {
+            need(p.mix, "mixing")?;
+            core.set_mix_play(v["v"].as_str().unwrap_or("varied"));
+        }
+        "mix_stems" => {
+            need(p.mix, "mixing")?;
+            core.set_mix_stems(v["on"].as_bool().unwrap_or(true));
+        }
+        "replan" => {
+            need(p.queue, "queue editing")?;
+            return Ok(json!({ "ok": true, "replanned": core.queue_replan() }));
         }
         "deck_sync" => {
             need(p.mix, "mixing")?;

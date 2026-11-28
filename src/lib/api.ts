@@ -99,7 +99,7 @@ export interface PlayerView {
   /** DJ mode: separate stems for every track loaded onto a deck. */
   stems_auto: boolean;
   /** How much of each track Auto DJ plays before mixing out. */
-  mix_play: "full" | "medium" | "short";
+  mix_play: "full" | "medium" | "short" | "varied";
   /** Auto DJ blends on separated stems when both tracks have them. */
   mix_stems: boolean;
   /** Separations run side by side: 0 = automatic, otherwise exactly this many. */
@@ -278,7 +278,7 @@ export const cmd = {
   setDjMode: (on: boolean) => invoke("set_dj_mode", { on }),
   setNormalize: (mode: string) => invoke("set_normalize", { mode }),
   setRestoreTempo: (on: boolean) => invoke("set_restore_tempo", { on }),
-  setMixPlay: (play: "full" | "medium" | "short") => invoke("set_mix_play", { play }),
+  setMixPlay: (play: "full" | "medium" | "short" | "varied") => invoke("set_mix_play", { play }),
   setMixStems: (on: boolean) => invoke("set_mix_stems", { on }),
   setRadio: (on: boolean) => invoke("set_radio", { on }),
   setCastReload: (on: boolean) => invoke("set_cast_reload", { on }),

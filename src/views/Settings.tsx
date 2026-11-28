@@ -153,10 +153,10 @@ export function Settings() {
             <span>Return to original tempo after mixing <span className="dim small">(Auto DJ and the Mix button ease the new track back to its own BPM)</span></span>
           </label>
           <div className="set-row">
-            <span title="Where Auto DJ mixes out of each track. Full plays to the outro; Medium mixes out after the second chorus or drop; Short after the first, with a quicker blend. Falls back to the outro when a track has no clear sections.">Auto DJ plays</span>
+            <span title="Where Auto DJ mixes out of each track. Varied picks differently for each track (some short, some most of the way, some in full) and sometimes brings the next track in early or late; Full plays to the outro; Most of it mixes out after the second chorus or drop; Highlights after the first, with a quicker blend. Falls back to the outro when a track has no clear sections.">Auto DJ plays</span>
             <div className="seg">
-              {([["full", "Full track"], ["medium", "Most of it"], ["short", "Highlights"]] as const).map(([k, l]) => (
-                <button key={k} className={(player.mix_play ?? "medium") === k ? "on" : ""} onClick={() => cmd.setMixPlay(k)}>{l}</button>
+              {([["varied", "Varied"], ["full", "Full track"], ["medium", "Most of it"], ["short", "Highlights"]] as const).map(([k, l]) => (
+                <button key={k} className={(player.mix_play ?? "varied") === k ? "on" : ""} onClick={() => cmd.setMixPlay(k)}>{l}</button>
               ))}
             </div>
           </div>

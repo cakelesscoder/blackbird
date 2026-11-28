@@ -1676,7 +1676,7 @@ impl Core {
     }
 
     pub fn set_mix_play(&self, play: &str) {
-        let play = match play { "full" | "short" => play, _ => "medium" };
+        let play = match play { "full" | "short" | "medium" => play, _ => "varied" };
         self.player.lock().settings.mix_play = play.to_string();
         self.save_settings();
         self.emit_player();
@@ -3104,6 +3104,9 @@ pub enum PlayLength {
     Medium,
     /// Out after the first one, with a quicker blend.
     Short,
+    /// A different one for each track (some short, most medium, some full), and the next
+    /// track sometimes comes in early or late too.
+    Varied,
 }
 
 impl PlayLength {
@@ -3111,9 +3114,34 @@ impl PlayLength {
         match s {
             "full" => PlayLength::Full,
             "short" => PlayLength::Short,
-            _ => PlayLength::Medium,
+            "medium" => PlayLength::Medium,
+            _ => PlayLength::Varied,
         }
     }
+
+    /// Varied picks one of the others from `roll` (0..1).
+    fn resolve(self, roll: f64) -> Self {
+        match self {
+            PlayLength::Varied if roll < 0.3 => PlayLength::Short,
+            PlayLength::Varied if roll < 0.7 => PlayLength::Medium,
+            PlayLength::Varied => PlayLength::Full,
+            p => p,
+        }
+    }
+}
+
+/// Two numbers in 0..1 fixed for this pairing of loaded tracks: the plan is redone every
+/// tick, and a varied choice mustn't change its mind halfway.
+fn mix_rolls(a: u64, b: u64) -> (f64, f64) {
+    let mut x = a.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ b.rotate_left(29) ^ 0xD1B5_4A32_D192_ED03;
+    let mut next = || {
+        x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = x;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    };
+    (next(), next())
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -3126,6 +3154,9 @@ pub struct MixOpts {
 /// `plan_mix` with the Auto DJ's play length and stem options.
 pub fn plan_mix_with(e: &Engine, a: usize, b: usize, xf: f64, sync: bool, opts: MixOpts) -> MixPlan {
     let (da, db) = (&e.decks[a], &e.decks[b]);
+    let varied = opts.play == PlayLength::Varied;
+    let (roll_out, roll_in) = mix_rolls(da.load_id, db.load_id);
+    let opts = MixOpts { play: opts.play.resolve(roll_out), ..opts };
     let intro = db.analysis.as_ref().map_or(0.0, |an| an.intro_start.max(0.0));
     let mut plan = MixPlan {
         secs: xf,
@@ -3213,7 +3244,15 @@ pub fn plan_mix_with(e: &Engine, a: usize, b: usize, xf: f64, sync: bool, opts: 
             plan.start_secs = bi;
             why.push("skips the beatless intro");
         }
-        if let Some(drop) = cb.drop {
+        // Varied: now and then come in from the first beat (a longer run-up), or late, with
+        // the second big section landing as the mix ends (skipping the first verse and chorus).
+        let late = cb.peaks.get(1).map(|&(s, _)| s - bars * b_bar).filter(|&s| s > plan.start_secs && s < cb.end * 0.45);
+        if varied && roll_in >= 0.8 && late.is_some() {
+            plan.start_secs = late.unwrap();
+            why.push("comes in late, at its second section");
+        } else if varied && roll_in < 0.25 {
+            // From the beat in, as set above.
+        } else if let Some(drop) = cb.drop {
             let s = drop - bars * b_bar;
             if s >= plan.start_secs - 1e-6 {
                 plan.start_secs = s;
@@ -3253,6 +3292,7 @@ fn place_out(plan: &mut MixPlan, da: &crate::audio::engine::Deck, ca: Option<&cr
         PlayLength::Full => None,
         PlayLength::Medium => early_outs(c, 1, 0.45, 90.0),
         PlayLength::Short => early_outs(c, 0, 0.25, 45.0),
+        PlayLength::Varied => unreachable!("resolved before placing"),
     }
     // The first still ahead, and never later than the outro would be.
     .and_then(|v| v.into_iter().find(|&t| fits(t) && c.outro.map_or(true, |o| t < o)));
@@ -3484,6 +3524,22 @@ mod tests {
         assert_eq!(medium, 128.0, "after the second chorus");
         assert_eq!(short, 64.0, "after the first chorus");
         assert!(plan(PlayLength::Short).secs <= 16.0 + 1e-9);
+    }
+
+    #[test]
+    fn varied_play_lengths_spread_and_stay_put() {
+        let mut seen = [0usize; 3];
+        for a in 1..200u64 {
+            let (r, _) = mix_rolls(a, a + 1);
+            assert_eq!(mix_rolls(a, a + 1).0, r, "same pairing, same roll");
+            match PlayLength::Varied.resolve(r) {
+                PlayLength::Short => seen[0] += 1,
+                PlayLength::Medium => seen[1] += 1,
+                PlayLength::Full => seen[2] += 1,
+                PlayLength::Varied => unreachable!(),
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 30), "{seen:?}");
     }
 
     #[test]
