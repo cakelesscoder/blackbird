@@ -1037,6 +1037,14 @@ h1.editable:hover { text-decoration: underline dotted var(--text-faint); }
 .genres-page .page-tools input.input { width: min(260px, 100%); }
 .genre-family h3 { margin: 0 0 8px; font-size: .85em; text-transform: uppercase; letter-spacing: .06em; color: var(--text-faint); }
 .genre-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Whole families and styles (wide picks) sit above the individual tags. */
+.genre-wide { margin-bottom: 8px; }
+.genre-chip.wide { background: var(--panel-2); border-color: transparent; font-weight: 650; }
+.genre-chip.wide:hover { border-color: var(--accent); }
+.genre-chip.wide.on { background: var(--accent); }
+.genre-songs { display: flex; flex-direction: column; gap: 8px; }
+/* A wide pick covers dozens of tags: tint them instead of a wall of solid colour. */
+.genre-chips.covered .genre-chip.d0 { background: var(--accent-soft); color: inherit; border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .genre-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); background: transparent; color: inherit; font: inherit; font-size: .95em; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s; }
 .genre-chip span { opacity: .55; font-size: .85em; }
 .genre-chip:hover { border-color: var(--accent); }

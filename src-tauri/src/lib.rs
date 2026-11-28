@@ -134,6 +134,7 @@ pub fn run() {
             commands::next,
             commands::skip_deck,
             commands::flow_order,
+            commands::queue_scatter,
             commands::debug_flags,
             commands::prev,
             commands::toggle_play,
@@ -227,6 +228,7 @@ pub fn run() {
             commands::genre_info,
             commands::genre_distances,
             commands::genre_mix,
+            commands::genre_songs,
             commands::clear_genre_focus,
         ])
         .build(tauri::generate_context!())

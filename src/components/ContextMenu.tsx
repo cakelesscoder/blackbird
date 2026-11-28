@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { cmd, Song, sub } from "../lib/api";
+import { cmd, playShuffled, Song, sub } from "../lib/api";
 import { Menu, useApp } from "../lib/store";
 import { getAlbum, getArtist, isLocal } from "../lib/source";
 import { confirmBox, playlists, promptText } from "../lib/playlists";
@@ -19,15 +19,6 @@ export async function menuSongs(m: Menu): Promise<Song[]> {
   }
   return [];
 }
-
-const shuffle = <T,>(a: T[]) => {
-  const b = [...a];
-  for (let i = b.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [b[i], b[j]] = [b[j], b[i]];
-  }
-  return b;
-};
 
 export const spotifyUrl = (s: { title?: string; name?: string; artist?: string }) =>
   "https://open.spotify.com/search/" + encodeURIComponent([s.title ?? s.name, s.artist].filter(Boolean).join(" "));
@@ -139,9 +130,13 @@ export function ContextMenu() {
       ) : (
         <>
           <Item icon={<IPlay size={14} />} onClick={withSongs((s) => cmd.playQueue(s, 0))}>Play</Item>
-          {(!one || m.album || m.artist || m.playlist) && <Item icon={<IShuffle size={14} />} onClick={withSongs((s) => cmd.playQueue(shuffle(s), 0))}>Shuffle</Item>}
+          {(!one || m.album || m.artist || m.playlist) && <Item icon={<IShuffle size={14} />} onClick={withSongs((s) => playShuffled(s))}>Shuffle</Item>}
           <Item icon={<INext size={14} />} onClick={withSongs((s) => cmd.queueAdd(s, true))}>Play next</Item>
-          <Item icon={<IQueue size={14} />} onClick={withSongs((s) => cmd.queueAdd(s, false))}>Add to queue</Item>
+          <Item icon={<IQueue size={14} />} onClick={withSongs((s) => cmd.queueAdd(s, false))}>Add to end of queue</Item>
+          <Item icon={<IShuffle size={14} />} onClick={withSongs(async (s) => {
+            const n = await cmd.queueScatter(s);
+            toast(n ? `Mixed ${n} song${n === 1 ? "" : "s"} into the queue` : "Already in the queue");
+          })}>Mix into queue</Item>
           {m.queueIndex != null && <Item icon={<ITrash size={14} />} onClick={act(() => cmd.queueRemove(m.queueIndex!))}>Remove from queue</Item>}
           {(one || m.artist) && <Item icon={<IMix size={14} />} onClick={startRadio}>Start radio</Item>}
         </>

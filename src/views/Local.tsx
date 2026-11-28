@@ -1,6 +1,6 @@
 import { useEffect, useState, useDeferredValue } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Album, Artist, cmd, Song } from "../lib/api";
+import { Album, Artist, cmd, playShuffled, Song } from "../lib/api";
 import { local } from "../lib/source";
 import { useApp } from "../lib/store";
 import { coverUrl } from "../lib/util";
@@ -87,7 +87,7 @@ export function LocalView() {
             )}
             <input className="input" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} />
             <span className="spacer" />
-            <button className="btn accent" onClick={async () => { const t = await local.tracks(); cmd.playQueue([...t].sort(() => Math.random() - 0.5), 0); }}>
+            <button className="btn accent" onClick={async () => playShuffled(await local.tracks())}>
               <IShuffle size={14} /> Shuffle all
             </button>
           </>

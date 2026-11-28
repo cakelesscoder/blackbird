@@ -255,6 +255,8 @@ export const cmd = {
   queueShuffleUpcoming: () => invoke("queue_shuffle_upcoming"),
   next: () => invoke("next"),
   debugFlags: () => invoke<string[]>("debug_flags"),
+  /** Mix songs into the rest of the queue, spread through it; resolves to how many were added. */
+  queueScatter: (songs: Song[]) => invoke<number>("queue_scatter", { songs }),
   flowOrder: (songs: Song[]) => invoke<Song[]>("flow_order", { songs }),
   skipDeck: (deck: number) => invoke("skip_deck", { deck }),
   prev: () => invoke("prev"),
@@ -283,9 +285,11 @@ export const cmd = {
   setStemsAuto: (on: boolean) => invoke("set_stems_auto", { on }),
   setStemsParallel: (n: number) => invoke("set_stems_parallel", { n }),
   /** Genre name -> [tree sort key, family]. */
-  genreInfo: (genres: string[]) => invoke<Record<string, [string, string | null]>>("genre_info", { genres }),
+  genreInfo: (genres: string[]) => invoke<Record<string, [string, string | null, string | null]>>("genre_info", { genres }),
   genreDistances: (seed: string, genres: string[]) => invoke<number[]>("genre_distances", { seed, genres }),
   /** A shuffled mix from genres within `width` of `genre` (0 just it … 4 anything); Auto DJ radio then keeps to them. */
+  /** Songs to browse for a picked genre (narrow or wide), and whether the list was cut short. */
+  genreSongs: (genre: string, width: number, limit?: number) => invoke<[Song[], boolean]>("genre_songs", { genre, width, limit }),
   genreMix: (genre: string, width: number, size?: number) => invoke<Song[]>("genre_mix", { genre, width, size }),
   clearGenreFocus: () => invoke("clear_genre_focus"),
   analyseSongs: (songs: Song[]) => invoke("analyse_songs", { songs }),
@@ -359,4 +363,16 @@ export interface MidiStatus {
   bindings: Record<string, MidiBinding>;
   learning: [string, number] | null;
   actions: [string, string, boolean][];
+}
+
+/** Shuffle and play: a random order that, where the songs are analysed, is arranged so each
+ *  transition is close in tempo and key (unanalysed songs are shuffled in after them). */
+export async function playShuffled(songs: Song[], limit?: number) {
+  const a = [...songs];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  const pick = limit ? a.slice(0, limit) : a;
+  await cmd.playQueue(await cmd.flowOrder(pick).catch(() => pick), 0);
 }

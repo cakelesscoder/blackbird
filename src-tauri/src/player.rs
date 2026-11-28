@@ -728,6 +728,8 @@ impl Core {
         let cancel = Arc::new(AtomicBool::new(false));
         p.deck_cancel[deck] = Some(cancel.clone());
         p.deck_load[deck] = load_id;
+        // A saved position / mixer state waiting for the track that was here doesn't apply to this one.
+        p.restore[deck] = None;
         {
             // The Auto DJ reuses a deck: back to the track's own tempo (the last mix may have left
             // it ramped). Key lock goes off again if the Auto DJ was the one that turned it on.
@@ -1219,15 +1221,26 @@ impl Core {
             bpms.extend(over.iter().map(|(k, v)| (k.clone(), *v)));
             (queued, bpms, recent)
         };
-        let picks = crate::radio::pick(&self, &recent, &queued, &bpms).await;
-        let n = picks.len();
+        let mut picks = crate::radio::pick(&self, &recent, &queued, &bpms).await;
         {
             let mut p = self.player.lock();
             p.radio_busy = false;
-            if p.auto {
-                p.queue.extend(picks);
+            // The queue may have been replaced while the station was being put together (a genre
+            // mix, an album…): its picks belong to what was playing then, not to this queue.
+            let still = p.queue.last().is_some_and(|s| s.id == seed.id) || p.index.and_then(|i| p.queue.get(i)).is_some_and(|s| s.id == seed.id);
+            if !p.auto || !still {
+                return;
             }
+            // A genre mix is on: nothing from outside its genres gets in.
+            if let Some(f) = &p.genre_focus {
+                let inside: HashSet<String> = f.genres.iter().map(|g| crate::genres::norm(g)).collect();
+                picks.retain(|s| crate::radio::genres(s).iter().any(|g| inside.contains(&crate::genres::norm(g))));
+            }
+            let have: HashSet<&str> = p.queue.iter().map(|s| s.id.as_str()).collect();
+            picks.retain(|s| !have.contains(s.id.as_str()));
+            p.queue.extend(picks.iter().cloned());
         }
+        let n = picks.len();
         if n > 0 {
             self.toast(format!("Radio: added {n} songs to follow \"{}\"", seed.title));
         } else {
@@ -2039,6 +2052,28 @@ impl Core {
         crate::flow::order(None, songs.clone(), &info).unwrap_or(songs)
     }
 
+    /// Mix songs into what's coming up: spread evenly through the rest of the queue (each
+    /// where it fits its neighbours best, when analysed) instead of added as a block.
+    pub fn queue_scatter(self: &Arc<Self>, songs: Vec<Song>) -> usize {
+        let mut ids: Vec<String> = songs.iter().map(|s| s.id.clone()).collect();
+        ids.extend(self.player.lock().queue.iter().map(|s| s.id.clone()));
+        let info = self.track_info_for(&ids);
+        let mut p = self.player.lock();
+        let before = p.queue.len();
+        if let Some(orig) = &mut p.unshuffled {
+            orig.extend(songs.iter().cloned());
+        }
+        let start = p.index.map_or(0, |i| i + 1).min(p.queue.len());
+        let rest = p.queue.split_off(start);
+        let rest = crate::flow::scatter(rest, songs, &info);
+        p.queue.extend(rest);
+        let added = p.queue.len() - before;
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+        added
+    }
+
     pub fn queue_shuffle_upcoming(self: &Arc<Self>) {
         let info = self.queue_info();
         let mut p = self.player.lock();
@@ -2167,7 +2202,8 @@ impl Core {
             }))
         };
         let snap = self.engine.lock().snapshot();
-        let v = serde_json::json!({ "player": view, "engine": snap, "extra": extra });
+        let share = crate::share::status(self).url;
+        let v = serde_json::json!({ "player": view, "engine": snap, "extra": extra, "share_url": share });
         let path = std::path::Path::new(&dir).join("state.json");
         let _ = std::fs::write(path.with_extension("tmp"), v.to_string()).and_then(|_| std::fs::rename(path.with_extension("tmp"), &path));
     }

@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Album, Artist, cmd, Playlist, Song, sub } from "../lib/api";
+import { Album, Artist, cmd, playShuffled, Playlist, Song, sub } from "../lib/api";
 import { useApp } from "../lib/store";
 import { coverUrl, fmtBytes, fmtDuration } from "../lib/util";
 import { TrackTable } from "../components/TrackTable";
@@ -241,8 +241,8 @@ export function ArtistView({ id }: { id: string }) {
   const fullAlbums = full.data ? [...full.data].sort(order) : null;
   const playAll = async (shuffle: boolean) => {
     const all = (fullAlbums ?? (await Promise.all(albums.map((a) => getAlbum(a.id))))).flatMap((al) => (al.song ?? []) as Song[]);
-    if (shuffle) all.sort(() => Math.random() - 0.5);
-    cmd.playQueue(all, 0);
+    if (shuffle) await playShuffled(all);
+    else cmd.playQueue(all, 0);
   };
   const years = albums.map((a) => a.year).filter(Boolean) as number[];
   const span = years.length ? (Math.min(...years) === Math.max(...years) ? `${years[0]}` : `${Math.min(...years)}–${Math.max(...years)}`) : "";
@@ -360,8 +360,9 @@ export function AlbumView({ id }: { id: string }) {
           </div>
           <div className="hero-actions">
             <button className="btn accent" onClick={() => cmd.playQueue(songs, 0)}><IPlay size={14} /> Play</button>
-            <button className="btn" onClick={() => cmd.playQueue([...songs].sort(() => Math.random() - 0.5), 0)}><IShuffle size={14} /> Shuffle</button>
+            <button className="btn" onClick={() => playShuffled(songs)}><IShuffle size={14} /> Shuffle</button>
             <button className="btn" onClick={() => cmd.queueAdd(songs)}>Add to queue</button>
+            <button className="btn" onClick={async () => { const n = await cmd.queueScatter(songs); useApp.getState().toast(n ? `Mixed ${n} song${n === 1 ? "" : "s"} into the queue` : "Already in the queue"); }} title="Spread these songs through the rest of the queue">Mix into queue</button>
             {!isLocal(id) && <DownloadButton songs={songs} />}
             <AnalyseButton songs={songs} />
           </div>
@@ -433,7 +434,7 @@ export function PlaylistView({ id }: { id: string }) {
           <div className="dim">{songs.length} tracks · {fmtDuration(data.duration)}</div>
           <div className="hero-actions">
             <button className="btn accent" disabled={!songs.length} onClick={() => cmd.playQueue(songs, 0)}><IPlay size={14} /> Play</button>
-            <button className="btn" disabled={!songs.length} onClick={() => cmd.playQueue([...songs].sort(() => Math.random() - 0.5), 0)}><IShuffle size={14} /> Shuffle</button>
+            <button className="btn" disabled={!songs.length} onClick={() => playShuffled(songs)}><IShuffle size={14} /> Shuffle</button>
             {songs.length > 0 && <DownloadButton songs={songs} />}
             {songs.length > 0 && <AnalyseButton songs={songs} />}
             <button className="btn" onClick={(e) => playlistMenu(e, data)}>More…</button>
@@ -552,7 +553,7 @@ export function Songs() {
             {SONG_SORTS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
           </select>
           <button className="btn accent" disabled={!view.length} onClick={() => cmd.playQueue(view.slice(0, 1000), 0)}><IPlay size={14} /> Play</button>
-          <button className="btn" disabled={!view.length} onClick={() => cmd.playQueue([...view].sort(() => Math.random() - 0.5).slice(0, 500), 0)}><IShuffle size={14} /> Shuffle</button>
+          <button className="btn" disabled={!view.length} onClick={() => playShuffled(view, 500)}><IShuffle size={14} /> Shuffle</button>
           <AnalyseButton songs={view} />
         </div>
       </div>

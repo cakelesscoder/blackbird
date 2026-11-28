@@ -159,6 +159,12 @@ pub fn debug_flags() -> Vec<String> {
     std::env::var("DECKIFY_DEBUG_FLAGS").map(|v| v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect()).unwrap_or_default()
 }
 
+/// Mix songs into the rest of the queue, spread through it. Returns how many were added.
+#[tauri::command]
+pub fn queue_scatter(core: S<'_>, songs: Vec<Song>) -> usize {
+    core.queue_scatter(songs)
+}
+
 /// Order songs so each transition mixes smoothly (tempo, key, artist variety).
 #[tauri::command]
 pub fn flow_order(core: S<'_>, songs: Vec<Song>) -> Vec<Song> {
@@ -799,16 +805,70 @@ pub fn set_stems_parallel(core: S<'_>, n: u32) {
 
 // ---------- genres ----------
 
-/// For sorting and grouping genre names in the UI: each one's tree sort key and family.
+/// For sorting and grouping genre names in the UI: each one's tree sort key, family and style.
 #[tauri::command]
-pub fn genre_info(genres: Vec<String>) -> std::collections::BTreeMap<String, (String, Option<String>)> {
+pub fn genre_info(genres: Vec<String>) -> std::collections::BTreeMap<String, (String, Option<String>, Option<String>)> {
     crate::genres::describe(&genres)
 }
 
-/// How far each of `genres` is from `seed` (0 same … 4 unrelated).
+/// How far each of `genres` is from the picked `seed` (0 the pick and everything under it … 4 unrelated).
 #[tauri::command]
 pub fn genre_distances(seed: String, genres: Vec<String>) -> Vec<u8> {
-    genres.iter().map(|g| crate::genres::distance(&seed, g)).collect()
+    genres.iter().map(|g| crate::genres::spread(&seed, g)).collect()
+}
+
+/// Songs to browse for a picked genre (narrow or wide): every library genre within `width`
+/// of it, closest first. Returns the songs (each once, however many of the genres it's in)
+/// and whether the list was cut short: past `limit` tagged entries, each genre gives a share.
+#[tauri::command]
+pub async fn genre_songs(core: S<'_>, genre: String, width: u8, limit: Option<usize>) -> R<(Vec<Song>, bool)> {
+    let api = core.api.read().clone().ok_or("sign in to a server first")?;
+    let limit = limit.unwrap_or(15_000).clamp(50, 40_000);
+    let all = api.get("getGenres", &[]).await.map_err(err)?;
+    let mut list: Vec<(String, usize, u8)> = all
+        .pointer("/genres/genre")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|g| {
+                    let name = g["value"].as_str()?.to_string();
+                    let count = g["songCount"].as_u64().unwrap_or(0) as usize;
+                    let d = crate::genres::spread(&genre, &name);
+                    (count > 0 && d <= width).then_some((name, count, d))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    list.sort_by(|a, b| a.2.cmp(&b.2).then(b.1.cmp(&a.1)));
+    let total: usize = list.iter().map(|g| g.1).sum();
+    let share = if total > limit { limit as f64 / total as f64 } else { 1.0 };
+    let fetches = list.iter().map(|(name, count, _)| {
+        let want = ((*count as f64 * share).ceil() as usize).clamp(1, *count);
+        let api = api.clone();
+        let name = name.clone();
+        async move {
+            // The server pages genre listings at 500.
+            let mut out: Vec<Value> = Vec::new();
+            while out.len() < want {
+                let p = vec![("genre".to_string(), name.clone()), ("count".to_string(), (want - out.len()).min(500).to_string()), ("offset".to_string(), out.len().to_string())];
+                let Some(page) = api.get("getSongsByGenre", &p).await.ok().and_then(|r| r.pointer("/songsByGenre/song").and_then(Value::as_array).cloned()) else { break };
+                if page.is_empty() {
+                    break;
+                }
+                out.extend(page);
+            }
+            out
+        }
+    });
+    let mut seen = std::collections::HashSet::new();
+    let songs: Vec<Song> = futures_util::future::join_all(fetches)
+        .await
+        .into_iter()
+        .flatten()
+        .filter_map(|v| serde_json::from_value::<Song>(v).ok())
+        .filter(|s| seen.insert(s.id.clone()))
+        .collect();
+    Ok((songs, total > limit))
 }
 
 /// Build and play a mix (smooth running order) from the library genres within `width` of `genre`, closer genres
@@ -827,7 +887,7 @@ pub async fn genre_mix(core: S<'_>, genre: String, width: u8, size: Option<usize
                 .filter_map(|g| {
                     let name = g["value"].as_str()?.to_string();
                     let count = g["songCount"].as_f64().unwrap_or(0.0);
-                    let d = crate::genres::distance(&genre, &name);
+                    let d = crate::genres::spread(&genre, &name);
                     (count > 0.0 && d <= width).then_some((name, count, d))
                 })
                 .collect()

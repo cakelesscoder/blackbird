@@ -388,6 +388,29 @@ pub fn distance(a: &str, b: &str) -> u8 {
     }
 }
 
+/// How far `g` is from a genre someone picked. Like [`distance`], except that everything
+/// filed under the pick counts as the pick itself: choosing "Rock" (a family) or "Punk"
+/// (a style) covers all of its subgenres at 0, so wide genres can be picked as well as
+/// narrow ones.
+pub fn spread(seed: &str, g: &str) -> u8 {
+    let (ps, ks) = place(seed);
+    let (pg, kg) = place(g);
+    if ks && kg && pg.len() >= ps.len() && pg[..ps.len()] == ps[..] {
+        return 0;
+    }
+    distance(seed, g)
+}
+
+/// The style (second level of the tree, e.g. "House" or "Punk") a genre sits under.
+pub fn style(genre: &str) -> Option<String> {
+    let t = tree();
+    let (path, known) = place(genre);
+    if !known || path.len() < 2 {
+        return None;
+    }
+    t.by_name.get(&path[1]).filter(|&&id| t.nodes[id].path == path[..2]).map(|&id| t.nodes[id].name.clone())
+}
+
 /// A key that sorts genres along the tree, so related ones sit together
 /// ("0003/0012/deep house"; off-tree genres after all of it, alphabetically).
 pub fn sort_key(genre: &str) -> String {
@@ -415,8 +438,8 @@ pub fn family(genre: &str) -> Option<String> {
 }
 
 /// Sort keys and families for a batch of genres (for the UI).
-pub fn describe(genres: &[String]) -> BTreeMap<String, (String, Option<String>)> {
-    genres.iter().map(|g| (g.clone(), (sort_key(g), family(g)))).collect()
+pub fn describe(genres: &[String]) -> BTreeMap<String, (String, Option<String>, Option<String>)> {
+    genres.iter().map(|g| (g.clone(), (sort_key(g), family(g), style(g)))).collect()
 }
 
 #[cfg(test)]
@@ -458,6 +481,16 @@ mod tests {
         assert_eq!(family("Alternative R&B").as_deref(), Some("R&B and Soul"));
         assert_eq!(family("Experimental Rock").as_deref(), Some("Rock"));
         assert_eq!(family("Gothic").as_deref(), Some("Rock"));
+        // Picking a wide genre covers everything under it.
+        assert_eq!(spread("Rock", "Grunge"), 0);
+        assert_eq!(spread("Rock", "Pop Punk"), 0);
+        assert_eq!(spread("Punk", "Pop Punk"), 0);
+        assert_eq!(spread("Punk", "Rock"), 1, "its parent");
+        assert_eq!(spread("Punk", "Grunge"), 2, "same family, another style");
+        assert_eq!(spread("Rock", "Death Metal"), distance("Rock", "Death Metal"));
+        assert_eq!(spread("Grunge", "Rock"), 2, "narrow picks don't swallow their family");
+        assert_eq!(style("Pop Punk").as_deref(), Some("Punk"));
+        assert_eq!(style("Rock"), None);
     }
 
     #[test]

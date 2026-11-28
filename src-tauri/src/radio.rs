@@ -30,7 +30,7 @@ fn s<'a>(song: &'a Song, k: &str) -> Option<&'a str> {
 }
 
 /// All of a song's genres, lower-cased ("genres" list from OpenSubsonic, else "genre").
-fn genres(song: &Song) -> HashSet<String> {
+pub fn genres(song: &Song) -> HashSet<String> {
     let mut g: HashSet<String> = song
         .extra
         .get("genres")

@@ -157,6 +157,66 @@ pub fn order(from: Option<&Song>, songs: Vec<Song>, info: &HashMap<String, Track
     Some(out)
 }
 
+/// Spread `new` songs through `upcoming` (what's queued after the playing track): one in
+/// each stretch of the queue, so they come up evenly rather than in a block, and, where the
+/// songs are analysed, at the spot in its stretch where it mixes best with its neighbours.
+/// The very next song (already cued on the other deck) keeps its place.
+pub fn scatter(upcoming: Vec<Song>, new: Vec<Song>, info: &HashMap<String, TrackInfoView>) -> Vec<Song> {
+    let mut rng = rand::thread_rng();
+    let have: std::collections::HashSet<&str> = upcoming.iter().map(|s| s.id.as_str()).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut new: Vec<Song> = new.into_iter().filter(|s| !have.contains(s.id.as_str()) && seen.insert(s.id.clone())).collect();
+    new.shuffle(&mut rng);
+    let (m, n) = (upcoming.len(), new.len());
+    if n == 0 {
+        return upcoming;
+    }
+    if m == 0 {
+        return order(None, new.clone(), info).unwrap_or(new);
+    }
+    let f = |s: &Song| feat(info.get(&s.id));
+    let known = |x: &Feat| x.bpm.is_some();
+    // Gap g = just before upcoming[g]; gap m = the end. Gap 0 would displace the cued track.
+    let mut placed: Vec<(usize, Song)> = Vec::with_capacity(n);
+    for (k, s) in new.into_iter().enumerate() {
+        let lo = 1 + k * m / n;
+        // (Stretches don't share a gap, so two new songs never land back to back.)
+        let hi = ((k + 1) * m / n).clamp(lo.min(m), m);
+        let sf = f(&s);
+        let mut best = (f64::MAX, lo.min(m));
+        for g in lo.min(m)..=hi {
+            let before = f(&upcoming[g - 1]);
+            let after = upcoming.get(g).map(f);
+            let c = if known(&sf) && known(&before) {
+                let sa = artist(&s);
+                let join = |x: &Feat, y: &Feat, same: bool| cost(x, y, same);
+                let mut c = join(&before, &sf, !sa.is_empty() && sa == artist(&upcoming[g - 1]));
+                if let Some(a) = after.filter(known) {
+                    c += join(&sf, &a, !sa.is_empty() && sa == artist(&upcoming[g])) - join(&before, &a, false);
+                }
+                c + rng.gen::<f64>() * 1.5
+            } else {
+                rng.gen::<f64>() * 10.0
+            };
+            if c < best.0 {
+                best = (c, g);
+            }
+        }
+        placed.push((best.1, s));
+    }
+    placed.sort_by_key(|(g, _)| *g);
+    let mut out = Vec::with_capacity(m + n);
+    let mut placed = placed.into_iter().peekable();
+    for (g, s) in upcoming.into_iter().enumerate() {
+        while placed.peek().is_some_and(|(pg, _)| *pg <= g) {
+            out.push(placed.next().unwrap().1);
+        }
+        out.push(s);
+    }
+    out.extend(placed.map(|(_, s)| s));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +243,25 @@ mod tests {
         let ordered = order(None, songs.clone(), &info).unwrap();
         assert_eq!(ordered.len(), songs.len());
         assert!(total(&ordered) < random * 0.6, "{} vs {}", total(&ordered), random);
+    }
+
+    #[test]
+    fn scatter_spreads_new_songs_through_the_queue() {
+        let info = HashMap::new();
+        let upcoming: Vec<Song> = (0..20).map(|i| song(&format!("q{i}"), "x")).collect();
+        let new: Vec<Song> = (0..5).map(|i| song(&format!("n{i}"), "y")).chain([song("q3", "x")]).collect();
+        let out = scatter(upcoming.clone(), new, &info);
+        assert_eq!(out.len(), 25, "the duplicate of q3 isn't added again");
+        assert_eq!(out[0].id, "q0", "the cued track stays next");
+        // The queue's own order is untouched...
+        let kept: Vec<&str> = out.iter().filter(|s| s.id.starts_with('q')).map(|s| s.id.as_str()).collect();
+        assert_eq!(kept, upcoming.iter().map(|s| s.id.as_str()).collect::<Vec<_>>());
+        // ...and the new ones are spread out: one in each fifth of it.
+        let at: Vec<usize> = out.iter().enumerate().filter(|(_, s)| s.id.starts_with('n')).map(|(i, _)| i).collect();
+        assert!(at.windows(2).all(|w| w[1] - w[0] >= 2), "{at:?}");
+        assert!(at[0] <= 5 && *at.last().unwrap() >= 19, "{at:?}");
+        // Nothing queued yet: they just become the queue.
+        assert_eq!(scatter(Vec::new(), vec![song("a", "y"), song("b", "y")], &info).len(), 2);
     }
 
     #[test]
