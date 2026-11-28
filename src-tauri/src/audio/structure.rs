@@ -20,6 +20,8 @@ pub struct Cues {
     pub outro: Option<f64>,
     /// Phrase boundaries (seconds), for snapping.
     pub phrases: Vec<f64>,
+    /// Full-energy sections (choruses / drops) as (start, end) on phrase lines, in order.
+    pub peaks: Vec<(f64, f64)>,
     /// End of audible audio.
     pub end: f64,
 }
@@ -124,8 +126,29 @@ pub fn cues(an: &Analysis) -> Option<Cues> {
         }
     }
 
+    // Full-energy sections: runs of phrases at (near) full energy.
+    let mut peaks = Vec::new();
+    let mut run: Option<usize> = None;
+    for (k, &b) in starts.iter().enumerate() {
+        let hot = phrase(b) >= 0.85 * main;
+        match (hot, run) {
+            (true, None) => run = Some(b),
+            (false, Some(s)) => {
+                peaks.push((time(s), time(b)));
+                run = None;
+            }
+            _ => {}
+        }
+        if k + 1 == starts.len() {
+            if let Some(s) = run {
+                peaks.push((time(s), time(n)));
+            }
+        }
+    }
+
     Some(Cues {
         bar_secs: bar,
+        peaks,
         beat_in,
         drop,
         outro,

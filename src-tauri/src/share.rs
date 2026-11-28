@@ -478,11 +478,7 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
         "mix" => {
             need(p.mix, "mixing")?;
             use crate::audio::engine::MixStyle;
-            let style = match v["style"].as_str() {
-                Some("bass") => MixStyle::BassSwap,
-                Some("filter") => MixStyle::Filter,
-                _ => MixStyle::Fade,
-            };
+            let style = MixStyle::parse(v["style"].as_str().unwrap_or(""));
             let bars = v["bars"].as_f64().unwrap_or(8.0).clamp(1.0, 32.0);
             core.mix_to(deck()?, bars, style).map_err(|e| anyhow!(e.to_string()))?;
         }

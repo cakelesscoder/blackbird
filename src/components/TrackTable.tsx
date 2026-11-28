@@ -6,6 +6,7 @@ import { camelotNum, compatibility } from "../lib/music";
 import { beginDrag, consumeDragClick } from "../lib/dnd";
 import { fmtTime } from "../lib/util";
 import { ICheck, IPlay } from "./Icons";
+import { AlbumLink, ArtistLink } from "./Links";
 
 interface Props {
   songs: Song[];
@@ -253,10 +254,10 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
               </span>
               <span className="title">
                 {s.title}
-                {artistInline && <span className="sub">{s.artist}</span>}
+                {artistInline && <span className="sub"><ArtistLink id={s.artistId} name={s.artist} /></span>}
               </span>
-              {showArtist && <span className="dim">{s.artist}</span>}
-              {showAlbum && <span className="dim">{s.album}</span>}
+              {showArtist && <span className="dim"><ArtistLink id={s.artistId} name={s.artist} /></span>}
+              {showAlbum && <span className="dim"><AlbumLink id={s.albumId} name={s.album} /></span>}
               {showGenre && (
                 <span className="dim">
                   {s.genre && <a onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); useApp.getState().go({ name: "genres", seed: s.genre! }); }}

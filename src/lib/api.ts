@@ -98,6 +98,10 @@ export interface PlayerView {
   cast_smooth: boolean;
   /** DJ mode: separate stems for every track loaded onto a deck. */
   stems_auto: boolean;
+  /** How much of each track Auto DJ plays before mixing out. */
+  mix_play: "full" | "medium" | "short";
+  /** Auto DJ blends on separated stems when both tracks have them. */
+  mix_stems: boolean;
   /** Separations run side by side: 0 = automatic, otherwise exactly this many. */
   stems_parallel: number;
   pause_others: boolean;
@@ -255,6 +259,7 @@ export const cmd = {
   queueMoveMany: (indices: number[], to: number | null) => invoke("queue_move_many", { indices, to }),
   queueClearPlayed: () => invoke("queue_clear_played"),
   queueShuffleUpcoming: () => invoke("queue_shuffle_upcoming"),
+  queueReplan: () => invoke<boolean>("queue_replan"),
   next: () => invoke("next"),
   debugFlags: () => invoke<string[]>("debug_flags"),
   /** Mix songs into the rest of the queue, spread through it; resolves to how many were added. */
@@ -273,6 +278,8 @@ export const cmd = {
   setDjMode: (on: boolean) => invoke("set_dj_mode", { on }),
   setNormalize: (mode: string) => invoke("set_normalize", { mode }),
   setRestoreTempo: (on: boolean) => invoke("set_restore_tempo", { on }),
+  setMixPlay: (play: "full" | "medium" | "short") => invoke("set_mix_play", { play }),
+  setMixStems: (on: boolean) => invoke("set_mix_stems", { on }),
   setRadio: (on: boolean) => invoke("set_radio", { on }),
   setCastReload: (on: boolean) => invoke("set_cast_reload", { on }),
   setCastSmooth: (on: boolean) => invoke("set_cast_smooth", { on }),
@@ -309,7 +316,7 @@ export const cmd = {
   deckSync: (deck: number) => invoke<boolean>("deck_sync", { deck }),
   deckSetBpm: (deck: number, bpm: number | null) => invoke("deck_set_bpm", { deck, bpm }),
   deckLoop: (deck: number, action: "beats" | "halve" | "double" | "mark" | "exit", beats?: number) => invoke("deck_loop", { deck, action, beats }),
-  mixTo: (to: number, bars: number, style: "fade" | "bass" | "filter") => invoke<number>("mix_to", { to, bars, style }),
+  mixTo: (to: number, bars: number, style: "fade" | "bass" | "filter" | "stems") => invoke<number>("mix_to", { to, bars, style }),
   mixCancel: () => invoke("mix_cancel"),
   deckKeylock: (deck: number, on: boolean) => invoke("deck_keylock", { deck, on }),
   padTrigger: (pad: number) => invoke("pad_trigger", { pad }),

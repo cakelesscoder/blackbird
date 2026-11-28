@@ -14,6 +14,7 @@ import { SimpleMix } from "./SimpleMix";
 import { GenreFocusChip } from "../components/GenreFocusChip";
 import { camelot, compatibility, compatibleKeys, keyName, shiftedKey, keyColor } from "../lib/music";
 import { themeGeneration, themeVar } from "../lib/theme";
+import { ArtistLink } from "../components/Links";
 
 const DECK_NAMES = ["A", "B"];
 const setXf = (v: number) => cmd.setCrossfader(v);
@@ -486,7 +487,7 @@ function DeckPanel({ deck }: { deck: number }) {
         {song?.coverArt ? <img className="deck-art" src={coverUrl(song.coverArt, 96)} alt="" /> : <div className="deck-art empty">{DECK_NAMES[deck]}</div>}
         <div className="deck-meta">
           <div className="deck-title">{song?.title ?? "Empty deck"}</div>
-          <div className="deck-artist">{song?.artist ?? "Drag a track here"}</div>
+          <div className="deck-artist">{song ? <ArtistLink id={song.artistId} name={song.artist} /> : "Drag a track here"}</div>
         </div>
         <div className="deck-stats">
           <BpmReadout deck={deck} />
@@ -887,11 +888,12 @@ function AutoStatus({ transitioning }: { transitioning: boolean }) {
   );
 }
 
-type MixStyleUi = "fade" | "bass" | "filter";
+type MixStyleUi = "fade" | "bass" | "filter" | "stems";
 const MIX_STYLES: [MixStyleUi, string, string][] = [
   ["bass", "Bass swap", "Incoming bass stays cut until halfway, then the basslines swap on the beat"],
   ["fade", "Fade", "Plain crossfade"],
   ["filter", "Filter", "The outgoing track is filtered away as it fades"],
+  ["stems", "Stems", "On separated stems: the new track arrives as drums and music, the old vocal bows out first, basslines swap halfway, old drums go last (a bass swap if either track's stems aren't ready)"],
 ];
 
 function RecordButton() {

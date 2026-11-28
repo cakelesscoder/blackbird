@@ -8,6 +8,7 @@ import { SeekBar } from "./PlayerBar";
 import { QueueList } from "./QueueList";
 import { CastButton, ShareButton } from "./Share";
 import { IChevronDown, ILyrics, INext, IPause, IPlay, IPrev, IQueue, IRefresh, ISparkle } from "./Icons";
+import { AlbumLink, ArtistLink } from "./Links";
 
 const EASE = "cubic-bezier(.16,1,.3,1)";
 const CENTRED = new Set(["radial", "rings", "particles"]);
@@ -138,7 +139,7 @@ function NowPlaying() {
           </div>
           <div className="npv-meta npv-fade">
             <div className="npv-title">{song?.title ?? "Nothing playing"}</div>
-            <div className="npv-artist dim">{song?.artist}{song?.album ? <span> · {song.album}</span> : null}</div>
+            <div className="npv-artist dim"><ArtistLink id={song?.artistId} name={song?.artist} />{song?.album ? <span> · <AlbumLink id={song.albumId} name={song.album} /></span> : null}</div>
           </div>
           <div className="npv-seek npv-fade"><SeekBar deck={active} /></div>
           <div className="npv-controls npv-fade">
@@ -146,7 +147,7 @@ function NowPlaying() {
             <button className="play-btn big" onClick={() => cmd.togglePlay()}>{playing ? <IPause size={24} /> : <IPlay size={24} />}</button>
             <button className="icon-btn" onClick={() => cmd.next()}><INext size={22} /></button>
           </div>
-          {next && <div className="npv-next dim npv-fade">Up next: <b>{next.title}</b> · {next.artist}</div>}
+          {next && <div className="npv-next dim npv-fade">Up next: <b>{next.title}</b> · <ArtistLink id={next.artistId} name={next.artist} /></div>}
         </div>
         {side && (
           <div className="npv-side npv-fade">

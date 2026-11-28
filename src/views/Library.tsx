@@ -1,11 +1,12 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Album, Artist, cmd, playShuffled, Playlist, Song, sub } from "../lib/api";
-import { useApp } from "../lib/store";
+import { mixIntoQueue, useApp } from "../lib/store";
 import { coverUrl, fmtBytes, fmtDuration } from "../lib/util";
 import { TrackTable } from "../components/TrackTable";
 import { IDownload, IPlay, IShuffle, ITrash } from "../components/Icons";
 import { getAlbum, getArtist, isLocal, local } from "../lib/source";
 import { playlists, promptText } from "../lib/playlists";
+import { ArtistLink } from "../components/Links";
 
 function useAsync<T>(f: () => Promise<T>, deps: unknown[]): { data: T | null; error: string | null; loading: boolean } {
   const [st, set] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: true });
@@ -85,7 +86,7 @@ export function AlbumCard({ a }: { a: Album }) {
         <button className="card-play" title="Play" onClick={play}><IPlay size={16} /></button>
       </div>
       <div className="card-title" title={a.name}>{a.name}</div>
-      <div className="card-sub">{a.artist}{a.year ? ` · ${a.year}` : ""}</div>
+      <div className="card-sub"><ArtistLink id={a.artistId} name={a.artist} />{a.year ? ` · ${a.year}` : ""}</div>
     </div>
   );
 }
@@ -362,7 +363,7 @@ export function AlbumView({ id }: { id: string }) {
             <button className="btn accent" onClick={() => cmd.playQueue(songs, 0)}><IPlay size={14} /> Play</button>
             <button className="btn" onClick={() => playShuffled(songs)}><IShuffle size={14} /> Shuffle</button>
             <button className="btn" onClick={() => cmd.queueAdd(songs)}>Add to queue</button>
-            <button className="btn" onClick={async () => { const n = await cmd.queueScatter(songs); useApp.getState().toast(n ? `Mixed ${n} song${n === 1 ? "" : "s"} into the queue` : "Already in the queue"); }} title="Spread these songs through the rest of the queue">Mix into queue</button>
+            <button className="btn" onClick={() => mixIntoQueue(songs)} title="Spread these songs through the rest of the queue">Mix into queue</button>
             {!isLocal(id) && <DownloadButton songs={songs} />}
             <AnalyseButton songs={songs} />
           </div>

@@ -30,6 +30,9 @@ export type Route =
   | { name: "settings" }
   | { name: "local" };
 
+export interface ToastAction { label: string; run: () => void }
+export interface Toast { id: number; text: string; action?: ToastAction }
+
 interface AppState {
   session: SessionInfo | null;
   ready: boolean;
@@ -41,7 +44,7 @@ interface AppState {
   eqOpen: boolean;
   downloads: Map<string, DownloadEntry>;
   progress: DownloadProgress[];
-  toasts: { id: number; text: string }[];
+  toasts: Toast[];
   /** `queueIndices`: the menu was opened on queue rows (not the playing one). */
   menu: Menu | null;
   /** Server playlists (for the sidebar and "Add to playlist"). */
@@ -77,7 +80,7 @@ interface AppState {
   go: (r: Route) => void;
   back: () => void;
   forward: () => void;
-  toast: (text: string) => void;
+  toast: (text: string, action?: ToastAction) => void;
   refreshDownloads: () => Promise<void>;
 }
 
@@ -145,10 +148,10 @@ export const useApp = create<AppState>((set, get) => ({
     if (!f.length) return;
     set({ route: f[0], future: f.slice(1), history: [...get().history, get().route] });
   },
-  toast: (text) => {
+  toast: (text, action) => {
     const id = Date.now() + Math.random();
-    set({ toasts: [...get().toasts, { id, text }] });
-    setTimeout(() => set({ toasts: get().toasts.filter((t) => t.id !== id) }), 5000);
+    set({ toasts: [...get().toasts, { id, text, action }] });
+    setTimeout(() => set({ toasts: get().toasts.filter((t) => t.id !== id) }), action ? 8000 : 5000);
   },
   refreshDownloads: async () => {
     const list = await cmd.listDownloads();
@@ -251,4 +254,19 @@ export function livePos(deck: number): number {
   if (!d.playing || d.buffering) return d.pos;
   const dt = (performance.now() - at) / 1000;
   return Math.min(d.pos + Math.min(dt, 0.25) * d.rate, d.duration || Infinity);
+}
+
+/** Re-plan the rest of the queue into one smooth running order. */
+export async function replanQueue() {
+  const ok = await cmd.queueReplan().catch(() => false);
+  useApp.getState().toast(ok ? "Queue replanned for smooth mixing" : "Too few upcoming tracks are analysed to plan");
+}
+
+/** Mix songs through the rest of the queue, with a toast offering to replan the lot. */
+export async function mixIntoQueue(songs: Song[]) {
+  const n = await cmd.queueScatter(songs);
+  useApp.getState().toast(
+    n ? `Mixed ${n} song${n === 1 ? "" : "s"} into the queue` : "Already in the queue",
+    n ? { label: "Replan", run: replanQueue } : undefined,
+  );
 }

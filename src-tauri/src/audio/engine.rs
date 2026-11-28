@@ -167,6 +167,20 @@ impl Deck {
         self.track.as_ref().map_or(44100.0, |t| t.sample_rate as f64)
     }
 
+    /// Are the separated stems ready from here through the next `secs` of the mix (checked at
+    /// a few points; the separator works ahead of the playhead)?
+    pub fn stems_cover(&self, secs: f64) -> bool {
+        let Some(st) = self.stems.as_ref() else { return false };
+        let ratio = super::stems::RATE as f64 / self.src_rate();
+        let span = secs * self.rate().max(0.1);
+        let at = self.pos_secs().max(0.0);
+        (0..=8).all(|k| {
+            let s = (at + span * k as f64 / 8.0) * self.src_rate() * ratio;
+            let i = (s as usize).min(st.frames.saturating_sub(1));
+            st.ready_at(i)
+        })
+    }
+
     pub fn pos_secs(&self) -> f64 {
         (self.pos - self.ks_lag_frames()) / self.src_rate()
     }
@@ -407,6 +421,11 @@ pub enum TransitionKind {
         /// where the DJ left them instead of snapping them back to neutral first.
         from_filter: f32,
         from_low: f32,
+        /// Stem blend running on separated stems (both decks had them for the whole mix when it
+        /// began); false falls back to a bass swap. With the stem gains each deck had then.
+        stem_mode: bool,
+        from_stems: [f32; 4],
+        to_stems: [f32; 4],
     },
 }
 
@@ -419,6 +438,34 @@ pub enum MixStyle {
     BassSwap,
     /// Outgoing deck gets a rising high-pass filter as it fades.
     Filter,
+    /// On separated stems: the incoming track arrives as drums and music only, the outgoing
+    /// vocal bows out before the incoming one comes in, the basslines swap halfway and the
+    /// outgoing drums go last. Without stems for both tracks, a bass swap.
+    Stems,
+}
+
+impl MixStyle {
+    /// From the names the UI and remote use ("fade" for anything unknown).
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "bass" => MixStyle::BassSwap,
+            "filter" => MixStyle::Filter,
+            "stems" => MixStyle::Stems,
+            _ => MixStyle::Fade,
+        }
+    }
+}
+
+/// Stem gains (vocals, drums, bass, other) for the incoming and outgoing deck at mix progress `t`.
+pub fn stem_blend(t: f32) -> ([f32; 4], [f32; 4]) {
+    let ramp = |a: f32, b: f32| {
+        let k = ((t - a) / (b - a)).clamp(0.0, 1.0);
+        k * k * (3.0 - 2.0 * k)
+    };
+    let swap = ramp(0.45, 0.55);
+    let inc = [ramp(0.6, 0.8), ramp(0.0, 0.1), swap, ramp(0.1, 0.45)];
+    let out = [1.0 - ramp(0.0, 0.35), 1.0 - ramp(0.7, 1.0), 1.0 - swap, 1.0 - ramp(0.55, 0.9)];
+    (inc, out)
 }
 
 #[derive(Debug, Clone)]
@@ -1111,6 +1158,10 @@ impl Engine {
     /// Drop the transition; a travelling-tempo glide on the outgoing deck stops where it is.
     pub fn cancel_transition(&mut self) {
         if let Some(t) = self.transition.take() {
+            if let TransitionKind::Fade { started: true, stem_mode: true, from_stems, to_stems, .. } = t.kind {
+                self.decks[t.from].stem_target = from_stems;
+                self.decks[t.to].stem_target = to_stems;
+            }
             if t.meet_from.is_some() {
                 self.decks[t.from].tempo_glide = None;
             }
@@ -1123,9 +1174,13 @@ impl Engine {
     pub fn abort_transition(&mut self) {
         let Some(t) = self.transition.take() else { return };
         let (from, to) = (t.from, t.to);
-        if let TransitionKind::Fade { started: true, from_filter, from_low, .. } = t.kind {
+        if let TransitionKind::Fade { started: true, from_filter, from_low, stem_mode, from_stems, to_stems, .. } = t.kind {
             if self.decks[to].playing {
                 self.decks[to].stop();
+            }
+            if stem_mode {
+                self.decks[from].stem_target = from_stems;
+                self.decks[to].stem_target = to_stems;
             }
             self.decks[to].eq[0] = 1.0;
             let d = &mut self.decks[from];
@@ -1181,6 +1236,9 @@ impl Engine {
                 max_wait,
                 from_filter: 0.0,
                 from_low: 1.0,
+                stem_mode: false,
+                from_stems: [1.0; 4],
+                to_stems: [1.0; 4],
             },
         });
     }
@@ -1228,7 +1286,7 @@ impl Engine {
                 on_beat = true;
             }
         }
-        if !self.decks[to].playing && style == MixStyle::BassSwap {
+        if !self.decks[to].playing && matches!(style, MixStyle::BassSwap | MixStyle::Stems) {
             self.decks[to].eq[0] = 0.0;
         }
         let secs = match live_bpm {
@@ -1288,7 +1346,7 @@ impl Engine {
                     done = true;
                 }
             }
-            TransitionKind::Fade { frames, elapsed, start_x, started, on_beat, waited, last_beat, quantum, max_wait, from_filter, from_low } => {
+            TransitionKind::Fade { frames, elapsed, start_x, started, on_beat, waited, last_beat, quantum, max_wait, from_filter, from_low, stem_mode, from_stems, to_stems } => {
                 if !*started {
                     let go = if *on_beat {
                         let b = self.decks[from].beat_index();
@@ -1303,6 +1361,16 @@ impl Engine {
                     if go {
                         *from_filter = self.decks[from].filter;
                         *from_low = self.decks[from].eq[0];
+                        if style == MixStyle::Stems {
+                            let secs = *frames / self.out_rate as f64;
+                            *stem_mode = self.decks[from].stems_cover(secs) && self.decks[to].stems_cover(secs);
+                            *from_stems = self.decks[from].stem_target;
+                            *to_stems = self.decks[to].stem_target;
+                            if *stem_mode {
+                                // The stems do the low-end swap; the EQ stays where it is.
+                                self.decks[to].eq[0] = 1.0;
+                            }
+                        }
                         self.decks[to].start(*frames > RAMP_FRAMES as f64 * 4.0 && !*on_beat);
                         if *on_beat {
                             self.decks[to].env = 1.0;
@@ -1329,10 +1397,29 @@ impl Engine {
                     // Eased (smoothstep): the outgoing track glides out with a gentle tail rather
                     // than still falling steeply when it stops, and the new one eases in.
                     let ease = t * t * (3.0 - 2.0 * t);
-                    self.crossfader = *start_x + (side(to) - *start_x) * ease;
+                    let stems_now = style == MixStyle::Stems && *stem_mode;
+                    let x = if stems_now {
+                        // Both decks sit at the centre for the middle of the mix: the stems are
+                        // what move, so neither has to be faded down to keep things clear.
+                        let s = |a: f32| {
+                            let k = ((t - a) / 0.3).clamp(0.0, 1.0);
+                            k * k * (3.0 - 2.0 * k)
+                        };
+                        0.5 * s(0.0) + 0.5 * s(0.7)
+                    } else {
+                        ease
+                    };
+                    self.crossfader = *start_x + (side(to) - *start_x) * x;
                     match style {
                         MixStyle::Fade => {}
-                        MixStyle::BassSwap => {
+                        MixStyle::Stems if stems_now => {
+                            let (inc, out) = stem_blend(t);
+                            for k in 0..4 {
+                                self.decks[to].stem_target[k] = to_stems[k] * inc[k];
+                                self.decks[from].stem_target[k] = from_stems[k] * out[k];
+                            }
+                        }
+                        MixStyle::BassSwap | MixStyle::Stems => {
                             // Swap the low end exactly halfway (the EQ smoothing makes it a ~10 ms move).
                             // The basslines trade places across the middle tenth of the mix (about a
                             // bar of an 8-bar mix); the outgoing low end stays where the DJ had it until then.
@@ -1367,6 +1454,10 @@ impl Engine {
                             let secs = ((self.decks[to].tempo - 1.0).abs() * 100.0 * 3.0).clamp(6.0, 24.0);
                             self.decks[to].synced = false;
                             self.glide_tempo(to, 1.0, secs);
+                        }
+                        if stems_now {
+                            self.decks[from].stem_target = [1.0; 4];
+                            self.decks[to].stem_target = *to_stems;
                         }
                         if style != MixStyle::Fade {
                             // Leave both channels neutral for the next mix.

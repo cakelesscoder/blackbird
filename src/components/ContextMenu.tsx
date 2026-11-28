@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cmd, playShuffled, Song, sub } from "../lib/api";
-import { Menu, useApp } from "../lib/store";
+import { Menu, mixIntoQueue, useApp } from "../lib/store";
 import { getAlbum, getArtist, isLocal } from "../lib/source";
 import { confirmBox, playlists, promptText } from "../lib/playlists";
 import {
@@ -151,10 +151,7 @@ export function ContextMenu() {
           {(!one || m.album || m.artist || m.playlist) && <Item icon={<IShuffle size={14} />} onClick={withSongs((s) => playShuffled(s))}>Shuffle</Item>}
           <Item icon={<INext size={14} />} onClick={withSongs((s) => cmd.queueAdd(s, true))}>Play next</Item>
           <Item icon={<IQueue size={14} />} onClick={withSongs((s) => cmd.queueAdd(s, false))}>Add to end of queue</Item>
-          <Item icon={<IShuffle size={14} />} onClick={withSongs(async (s) => {
-            const n = await cmd.queueScatter(s);
-            toast(n ? `Mixed ${n} song${n === 1 ? "" : "s"} into the queue` : "Already in the queue");
-          })}>Mix into queue</Item>
+          <Item icon={<IShuffle size={14} />} onClick={withSongs(mixIntoQueue)}>Mix into queue</Item>
           {m.queueIndex != null && <Item icon={<ITrash size={14} />} onClick={act(() => cmd.queueRemove(m.queueIndex!))}>Remove from queue</Item>}
           {m.artist && byWho > 0 && <Item icon={<ITrash size={14} />} onClick={removeArtist}>Remove from queue ({byWho})</Item>}
           {(one || m.artist) && <Item icon={<IMix size={14} />} onClick={startRadio}>Start radio</Item>}
@@ -285,7 +282,12 @@ export function Toasts() {
   return (
     <div className="toasts">
       {toasts.map((t) => (
-        <div key={t.id} className="toast">{t.text}</div>
+        <div key={t.id} className="toast">
+          {t.text}
+          {t.action && (
+            <button className="toast-act" onClick={() => { t.action!.run(); useApp.setState({ toasts: useApp.getState().toasts.filter((x) => x.id !== t.id) }); }}>{t.action.label}</button>
+          )}
+        </div>
       ))}
     </div>
   );

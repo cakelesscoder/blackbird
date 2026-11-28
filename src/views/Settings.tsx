@@ -152,6 +152,18 @@ export function Settings() {
             <input type="checkbox" checked={player.restore_tempo} onChange={(e) => cmd.setRestoreTempo(e.target.checked)} />
             <span>Return to original tempo after mixing <span className="dim small">(Auto DJ and the Mix button ease the new track back to its own BPM)</span></span>
           </label>
+          <div className="set-row">
+            <span title="Where Auto DJ mixes out of each track. Full plays to the outro; Medium mixes out after the second chorus or drop; Short after the first, with a quicker blend. Falls back to the outro when a track has no clear sections.">Auto DJ plays</span>
+            <div className="seg">
+              {([["full", "Full track"], ["medium", "Most of it"], ["short", "Highlights"]] as const).map(([k, l]) => (
+                <button key={k} className={(player.mix_play ?? "medium") === k ? "on" : ""} onClick={() => cmd.setMixPlay(k)}>{l}</button>
+              ))}
+            </div>
+          </div>
+          <label className="set-row check">
+            <input type="checkbox" checked={player.mix_stems ?? true} onChange={(e) => cmd.setMixStems(e.target.checked)} />
+            <span>Stem blends in Auto DJ <span className="dim small">(when both tracks have stems: vocals hand over without clashing, basslines swap, drums carry the mix. Pair with "Separate stems automatically".)</span></span>
+          </label>
           <label className="set-row check">
             <input type="checkbox" checked={player.stems_auto} onChange={(e) => cmd.setStemsAuto(e.target.checked)} disabled={!player.stems_auto && !player.dj_mode} />
             <span>Separate stems automatically <span className="dim small">(every track loaded onto a deck in DJ mode, in the background, so stems are ready when you want them)</span></span>

@@ -7,10 +7,12 @@ import { coverUrl, fmtTime } from "../lib/util";
 import { Visualizer } from "./Visualizer";
 import { Fader } from "./Fader";
 import { GenreFocusChip } from "./GenreFocusChip";
+import { KeyChip } from "./KeyChip";
 import { CastButton, ShareButton } from "./Share";
 import {
   IMix, IMute, INext, IPause, IPlay, IPrev, IQueue, IRepeat, IShuffle, ISliders, IVolume,
 } from "./Icons";
+import { AlbumLink, ArtistLink } from "./Links";
 
 export function PlayerBar() {
   const dj = useApp((s) => s.player?.dj_mode ?? false);
@@ -19,7 +21,6 @@ export function PlayerBar() {
 
 function ListenBar() {
   const player = useApp((s) => s.player);
-  const go = useApp((s) => s.go);
   const toggle = useLayout((s) => s.toggle);
   const queueOpen = useLayout((s) => s.panels.queue.open);
   const eqOpen = useLayout((s) => s.panels.eq.open);
@@ -27,6 +28,10 @@ function ListenBar() {
   const playing = useEngine((s) => s.snap?.decks[active].playing ?? false);
   const buffering = useEngine((s) => s.snap?.decks[active].buffering ?? false);
   const song = player?.deck_songs[active] ?? (player?.index != null ? player.queue[player.index] : null);
+  const tk = useEngine(useShallow((s) => {
+    const x = s.snap?.decks[active];
+    return x?.loaded ? { bpm: x.bpm ? x.bpm * x.rate : null, partial: x.analysis_partial, tonic: x.key?.tonic ?? null, minor: x.key?.minor ?? false } : null;
+  }));
   const [xfOpen, setXfOpen] = useState(false);
   const ambient = useApp((s) => s.ambientViz);
 
@@ -44,17 +49,17 @@ function ListenBar() {
           {song?.coverArt ? <img className="pb-art" src={coverUrl(song.coverArt, 128)} alt="" /> : <div className="pb-art empty" />}
         </button>
         <div className="pb-meta">
-          <div className="pb-title" title={song?.title}>{song?.title ?? "Nothing playing"}</div>
+          <div className="pb-title-row">
+            <div className="pb-title" title={song?.title}>{song?.title ?? "Nothing playing"}</div>
+            {song && tk?.bpm != null && <span className={`pb-bpm ${tk.partial ? "provisional" : ""}`} title="BPM">{tk.bpm.toFixed(0)}</span>}
+            {song && tk?.tonic != null && <KeyChip k={{ tonic: tk.tonic, minor: tk.minor }} />}
+          </div>
           <div className="pb-artist">
-            {song?.artistId ? (
-              <a onClick={() => go({ name: "artist", id: song.artistId! })}>{song.artist}</a>
-            ) : (
-              song?.artist
-            )}
-            {song?.album && song.albumId && (
+            <ArtistLink id={song?.artistId} name={song?.artist} />
+            {song?.album && (
               <>
                 {" · "}
-                <a onClick={() => go({ name: "album", id: song.albumId! })}>{song.album}</a>
+                <AlbumLink id={song.albumId} name={song.album} />
               </>
             )}
           </div>
@@ -244,7 +249,12 @@ function MiniDeck({ deck }: { deck: number }) {
   // Only the fields shown (the whole deck changes on every engine update).
   const d = useEngine(useShallow((s) => {
     const x = s.snap?.decks[deck];
-    return x ? { playing: x.playing, buffering: x.buffering, loaded: x.loaded, duration: x.duration, decoded: x.decoded, bpm: x.bpm, rate: x.rate, tempo: x.tempo, analysis_partial: x.analysis_partial, synced: x.synced } : null;
+    return x ? { playing: x.playing, buffering: x.buffering, loaded: x.loaded, duration: x.duration, decoded: x.decoded, bpm: x.bpm, rate: x.rate, tempo: x.tempo, analysis_partial: x.analysis_partial, synced: x.synced, tonic: x.key?.tonic ?? null, minor: x.key?.minor ?? false } : null;
+  }));
+  // The other deck's key, to show whether the two mix well.
+  const other = useEngine(useShallow((s) => {
+    const x = s.snap?.decks[1 - deck];
+    return x?.loaded && x.key ? { tonic: x.key.tonic, minor: x.key.minor } : null;
   }));
   const [pos, setPos] = useState(0);
   const bar = useRef<HTMLDivElement>(null);
@@ -275,10 +285,11 @@ function MiniDeck({ deck }: { deck: number }) {
         <div className="mdeck-top">
           <span className="mdeck-title" title={song?.title}>{song?.title ?? `Deck ${DECK[deck]} - drop a track`}</span>
           {live != null && <span className={`mdeck-bpm ${d.analysis_partial ? "provisional" : ""}`} title={d.tempo !== 1 ? `${(d.tempo * 100 - 100).toFixed(1)} % tempo` : "BPM"}>{live.toFixed(1)}</span>}
+          {d.tonic != null && <KeyChip k={{ tonic: d.tonic, minor: d.minor }} against={other} />}
           <button className={`mdeck-sync ${d.synced ? "on" : ""}`} disabled={!d.bpm} title="Sync to the other deck"
             onClick={async () => { if (!(await cmd.deckSync(deck))) useApp.getState().toast("Can't sync: both decks need a BPM within range"); }}>SYNC</button>
         </div>
-        <div className="mdeck-sub">{song?.artist ?? ""}</div>
+        <div className="mdeck-sub"><ArtistLink id={song?.artistId} name={song?.artist} /></div>
         <div className="mdeck-seek" ref={bar} onClick={seek}>
           <i className="buf" style={{ width: `${buf}%` }} />
           <i className="fill" style={{ transform: `scaleX(${p / 100})` }} />
@@ -294,7 +305,7 @@ function MiniDeck({ deck }: { deck: number }) {
 
 const mixPrefs = () => ({
   bars: Number(localStorage.getItem("deckify-mix-bars") ?? 16),
-  style: (localStorage.getItem("deckify-mix-style") as "fade" | "bass" | "filter") ?? "bass",
+  style: (localStorage.getItem("deckify-mix-style") as "fade" | "bass" | "filter" | "stems") ?? "bass",
 });
 
 function MiniMixer({ auto }: { auto: boolean }) {

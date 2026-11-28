@@ -2,11 +2,12 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { cmd, Song } from "../lib/api";
 import { beginDrag, consumeDragClick, useDnd } from "../lib/dnd";
-import { useApp, useEngine } from "../lib/store";
+import { replanQueue, useApp, useEngine } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
 import { ITrash } from "./Icons";
 import { KeyChip } from "./KeyChip";
 import { playlists, promptText } from "../lib/playlists";
+import { ArtistLink } from "./Links";
 
 /**
  * The play queue as an editable list: click / Ctrl-click / Shift-click to select,
@@ -37,7 +38,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
     const plan = s.player?.auto ? s.player.automix : null;
     if (!plan) return [undefined, "next"] as const;
     return [
-      `Auto DJ: ${plan.sync ? "beat-matched" : "quick"} ${plan.style === "BassSwap" ? "bass swap" : plan.style.toLowerCase()} over ${Math.round(plan.secs)} s${plan.out_at != null ? `, mixing out at ${fmtTime(plan.out_at)}` : ""}, in from ${fmtTime(plan.in_at)}${plan.reason ? ` (${plan.reason})` : ""}`,
+      `Auto DJ: ${plan.sync ? "beat-matched" : "quick"} ${plan.style === "BassSwap" ? "bass swap" : plan.style === "Stems" ? "stem blend" : plan.style.toLowerCase()} over ${Math.round(plan.secs)} s${plan.out_at != null ? `, mixing out at ${fmtTime(plan.out_at)}` : ""}, in from ${fmtTime(plan.in_at)}${plan.reason ? ` (${plan.reason})` : ""}`,
       plan.out_at != null ? `mix at ${fmtTime(plan.out_at)}` : "next",
     ] as const;
   }));
@@ -171,6 +172,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
             <span className="dim small">{queue.length} tracks · {fmtTime(totalTime)}</span>
             <span className="spacer" />
             {server && queue.length > 0 && <button className="text-btn" onClick={saveAs} title="Save the whole queue as a new playlist">Save</button>}
+            <button className="text-btn" onClick={replanQueue} title="Re-plan the tracks still to come into a smooth running order (tempo, key, artist variety), keeping the next track if it's already cued">Replan</button>
             <button className="text-btn" onClick={() => cmd.queueShuffleUpcoming()} title="Shuffle only the tracks still to come">Shuffle rest</button>
             {idx > 0 && <button className="text-btn" onClick={() => cmd.queueClearPlayed()} title="Remove the tracks before the current one">Clear played</button>}
             <button className="text-btn" onClick={() => cmd.queueClear()} title="Clear everything except the current track">Clear</button>
@@ -229,7 +231,7 @@ const QueueRow = memo(function QueueRow({ s, i, top, h, current, past, sel, drag
           {next && <span className="q-next" title={nextTitle}>{next}</span>}
           {s.title}
         </div>
-        <div className="q-artist">{s.artist}</div>
+        <div className="q-artist"><ArtistLink id={s.artistId} name={s.artist} /></div>
       </div>
       <div className="q-tags">
         {bpm != null && <span className={`q-bpm ${bpmFar ? "far" : ""}`} title={bpmFar ? "Tempo is far from the current track: Auto DJ will do a short fade rather than a beat-matched blend" : "BPM"}>{Math.round(bpm)}</span>}

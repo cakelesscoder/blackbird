@@ -153,6 +153,12 @@ pub fn queue_shuffle_upcoming(core: S<'_>) {
     core.queue_shuffle_upcoming()
 }
 
+/// Re-plan the upcoming queue for smooth mixing. False when too few songs are analysed.
+#[tauri::command]
+pub fn queue_replan(core: S<'_>) -> bool {
+    core.queue_replan()
+}
+
 #[tauri::command]
 pub fn queue_clear(core: S<'_>) {
     core.queue_clear()
@@ -234,6 +240,18 @@ pub fn set_dj_mode(core: S<'_>, on: bool) {
 #[tauri::command]
 pub fn set_media_behaviour(core: S<'_>, other_media: String, pause_others: bool, inhibit_idle: bool) {
     core.set_media_behaviour(other_media, pause_others, inhibit_idle)
+}
+
+/// How much of each track Auto DJ plays: "full" | "medium" | "short".
+#[tauri::command]
+pub fn set_mix_play(core: S<'_>, play: String) {
+    core.set_mix_play(&play)
+}
+
+/// Auto DJ blends on separated stems when both tracks have them.
+#[tauri::command]
+pub fn set_mix_stems(core: S<'_>, on: bool) {
+    core.set_mix_stems(on)
 }
 
 #[tauri::command]
@@ -323,11 +341,7 @@ pub fn deck_scratch(core: S<'_>, deck: usize, action: String, delta: Option<f64>
 #[tauri::command]
 pub fn mix_to(core: S<'_>, to: usize, bars: f64, style: String) -> R<f64> {
     use crate::audio::engine::MixStyle;
-    let style = match style.as_str() {
-        "bass" => MixStyle::BassSwap,
-        "filter" => MixStyle::Filter,
-        _ => MixStyle::Fade,
-    };
+    let style = MixStyle::parse(&style);
     core.mix_to(check_deck(to)?, bars.clamp(0.5, 64.0), style).map_err(|e| e.to_string())
 }
 

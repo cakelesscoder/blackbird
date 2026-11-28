@@ -5,6 +5,7 @@ import { Visualizer } from "./Visualizer";
 import { useApp } from "../lib/store";
 import { coverUrl } from "../lib/util";
 import { QueueList } from "./QueueList";
+import { AlbumLink, ArtistLink } from "./Links";
 
 // ---------------- queue ----------------
 
@@ -112,14 +113,14 @@ export function NowPlayingPanel() {
       {song?.coverArt ? <img className="np-art" src={coverUrl(song.coverArt, 600)} alt="" onClick={(e) => useApp.getState().openNowPlaying(e.currentTarget)} title="Now playing (V)" /> : <div className="np-art empty" />}
       <Visualizer style="bars" className="np-viz" bands={32} />
       <div className="np-title">{song?.title ?? "Nothing playing"}</div>
-      <div className="np-sub">{song?.artist}</div>
-      <div className="np-sub dim">{song?.album}{song?.year ? ` · ${song.year}` : ""}</div>
+      <div className="np-sub"><ArtistLink id={song?.artistId} name={song?.artist} /></div>
+      <div className="np-sub dim"><AlbumLink id={song?.albumId} name={song?.album} />{song?.year ? ` · ${song.year}` : ""}</div>
       {song && (
         <div className="np-tech dim small">
           {song.suffix?.toUpperCase()} {song.bitRate ? `· ${song.bitRate} kbps` : ""}
         </div>
       )}
-      {next && <div className="np-next small"><span className="dim">Up next</span> {next.title} <span className="dim">· {next.artist}</span></div>}
+      {next && <div className="np-next small"><span className="dim">Up next</span> {next.title} <span className="dim">· <ArtistLink id={next.artistId} name={next.artist} /></span></div>}
     </div>
   );
 }

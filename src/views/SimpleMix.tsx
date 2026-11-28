@@ -9,11 +9,13 @@ import { KeyChip } from "../components/KeyChip";
 import { IPause, IPlay } from "../components/Icons";
 import { rampText, StemStrip } from "./Dj";
 import { GenreFocusChip } from "../components/GenreFocusChip";
+import { ArtistLink } from "../components/Links";
 
 const STYLES: [string, string, string][] = [
   ["fade", "Fade", "A plain crossfade"],
   ["bass", "Bass swap", "Bring the new track in without its bass, then swap the basslines halfway"],
   ["filter", "Filter", "Sweep a filter over the outgoing track as it fades"],
+  ["stems", "Stems", "Blend on separated stems: drums and music first, vocals handed over without clashing (a bass swap if stems aren't ready)"],
 ];
 const BARS = [4, 8, 16, 32];
 const setXf = (v: number) => cmd.setCrossfader(v);
@@ -49,7 +51,7 @@ export function SimpleMix() {
     seeded.current = planKey;
     if (am) {
       setBars(Math.max(1, Math.round(am.secs / (am.bar_secs || barA))));
-      setStyle(am.style === "BassSwap" ? "bass" : am.style === "Filter" ? "filter" : "fade");
+      setStyle(am.style === "BassSwap" ? "bass" : am.style === "Filter" ? "filter" : am.style === "Stems" ? "stems" : "fade");
       setOutAt(am.out_at);
       setInAt(am.in_at);
     } else {
@@ -72,7 +74,7 @@ export function SimpleMix() {
   const mixNow = async () => {
     try {
       await cmd.deckSeek(b, inAt);
-      await cmd.mixTo(b, bars, style as "fade" | "bass" | "filter");
+      await cmd.mixTo(b, bars, style as "fade" | "bass" | "filter" | "stems");
     } catch (e) {
       useApp.getState().toast(String(e));
     }
@@ -149,7 +151,7 @@ function TrackCard({ deck, label }: { deck: number; label: string }) {
         {song?.coverArt ? <img src={coverUrl(song.coverArt, 200)} alt="" /> : <div className="art-ph" />}
         <div className="smix-meta">
           <div className="smix-title">{song?.title ?? "Empty: drop a track here"}</div>
-          <div className="dim">{song?.artist}</div>
+          <div className="dim"><ArtistLink id={song?.artistId} name={song?.artist} /></div>
           <div className="smix-tags">
             {d?.bpm ? <span className="smix-bpm">{(d.bpm * d.rate).toFixed(1)} BPM</span> : null}
             {d?.tonic != null && <KeyChip k={{ tonic: d.tonic, minor: !!d.minor }} big />}

@@ -46,3 +46,10 @@ The installer is per-user (no admin prompt), adds Start-menu and uninstall entri
 npm run tauri build -- --no-bundle
 scripts/install-linux.sh   # -> ~/Programs/Deckify + ~/.local/share/applications/deckify.desktop
 ```
+
+## macOS build
+
+Macs can't be cross-built from Linux, so `.github/workflows/macos.yml` builds an Apple Silicon
+`.dmg` on a GitHub runner whenever a release is published, and attaches it to that release.
+To rebuild one by hand: Actions → macOS build → Run workflow, with the tag. The app isn't
+signed: on first launch, right-click it and choose Open (or `xattr -dr com.apple.quarantine /Applications/Deckify.app`).

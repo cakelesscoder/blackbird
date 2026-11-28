@@ -179,6 +179,8 @@ pub struct PlayerView {
     pub cast_smooth: bool,
     pub stems_auto: bool,
     pub stems_parallel: u32,
+    pub mix_play: String,
+    pub mix_stems: bool,
     pub pause_others: bool,
     pub inhibit_idle: bool,
     pub eq: crate::config::EqSettings,
@@ -335,6 +337,8 @@ impl Player {
             cast_smooth: self.settings.cast_smooth,
             stems_auto: self.settings.stems_auto,
             stems_parallel: self.settings.stems_parallel,
+            mix_play: self.settings.mix_play.clone(),
+            mix_stems: self.settings.mix_stems,
             pause_others: self.settings.pause_others,
             inhibit_idle: self.settings.inhibit_idle,
             eq: self.settings.eq.clone(),
@@ -1671,6 +1675,19 @@ impl Core {
         (deck, p.deck_song[deck].clone().or_else(|| p.index.and_then(|i| p.queue.get(i).cloned()).filter(|_| deck == p.active)))
     }
 
+    pub fn set_mix_play(&self, play: &str) {
+        let play = match play { "full" | "short" => play, _ => "medium" };
+        self.player.lock().settings.mix_play = play.to_string();
+        self.save_settings();
+        self.emit_player();
+    }
+
+    pub fn set_mix_stems(&self, on: bool) {
+        self.player.lock().settings.mix_stems = on;
+        self.save_settings();
+        self.emit_player();
+    }
+
     pub fn set_restore_tempo(&self, on: bool) {
         self.player.lock().settings.restore_tempo = on;
         self.engine.lock().restore_tempo = on;
@@ -2129,6 +2146,34 @@ impl Core {
         drop(p);
         self.emit_player();
         added
+    }
+
+    /// Re-plan what's coming up as one smooth running order (tempo, key, artist variety),
+    /// e.g. after mixing an album in. The next track stays put when it's already cued or
+    /// mixing in on the other deck. Returns false (queue untouched) when too few of the
+    /// upcoming songs are analysed to plan.
+    pub fn queue_replan(self: &Arc<Self>) -> bool {
+        let info = self.queue_info();
+        let mut p = self.player.lock();
+        let mut start = p.index.map_or(0, |i| i + 1).min(p.queue.len());
+        if let Some(next) = p.queue.get(start) {
+            let cued = p.preload.as_ref().is_some_and(|pre| pre.song_id == next.id)
+                || p.advancing.as_ref().is_some_and(|adv| adv.song_id == next.id);
+            if cued {
+                start += 1;
+            }
+        }
+        let from = start.checked_sub(1).and_then(|i| p.queue.get(i).cloned());
+        let rest = p.queue[start..].to_vec();
+        let Some(rest) = crate::flow::order(from.as_ref(), rest, &info) else {
+            return false;
+        };
+        p.queue.truncate(start);
+        p.queue.extend(rest);
+        self.revalidate_next(&mut p);
+        drop(p);
+        self.emit_player();
+        true
     }
 
     pub fn queue_shuffle_upcoming(self: &Arc<Self>) {
@@ -2713,7 +2758,8 @@ impl Core {
                                         }) == Some(true);
                                         let replan = skipping || !close && (p.ramped != Some(lid) || p.plan.as_ref().map_or(true, |(id, _)| *id != lid));
                                         if replan {
-                                            let mut np = plan_mix(&e, a, b, xf, p.settings.sync_mix);
+                                            let opts = MixOpts { play: PlayLength::parse(&p.settings.mix_play), stems: p.settings.mix_stems };
+                                            let mut np = plan_mix_with(&e, a, b, xf, p.settings.sync_mix, opts);
                                             if let Some(o) = p.mix_override.as_ref().filter(|o| o.to_song == next_song.id) {
                                                 apply_override(&mut np, &e, a, b, o);
                                             }
@@ -3043,7 +3089,42 @@ const MEET_MAX: f64 = 0.25;
 ///
 /// Beat-matched mixes are rounded to whole bars, start on a 4-bar boundary of the
 /// outgoing track and land the incoming one on its first downbeat after any silence.
+#[cfg(test)]
 pub fn plan_mix(e: &Engine, a: usize, b: usize, xf: f64, sync: bool) -> MixPlan {
+    plan_mix_with(e, a, b, xf, sync, MixOpts::default())
+}
+
+/// How much of each track Auto DJ plays before mixing out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlayLength {
+    /// Right through to the outro.
+    #[default]
+    Full,
+    /// Out after the second full-energy section (second chorus / drop).
+    Medium,
+    /// Out after the first one, with a quicker blend.
+    Short,
+}
+
+impl PlayLength {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "full" => PlayLength::Full,
+            "short" => PlayLength::Short,
+            _ => PlayLength::Medium,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MixOpts {
+    pub play: PlayLength,
+    /// Blend on stems when both decks have them.
+    pub stems: bool,
+}
+
+/// `plan_mix` with the Auto DJ's play length and stem options.
+pub fn plan_mix_with(e: &Engine, a: usize, b: usize, xf: f64, sync: bool, opts: MixOpts) -> MixPlan {
     let (da, db) = (&e.decks[a], &e.decks[b]);
     let intro = db.analysis.as_ref().map_or(0.0, |an| an.intro_start.max(0.0));
     let mut plan = MixPlan {
@@ -3087,7 +3168,7 @@ pub fn plan_mix(e: &Engine, a: usize, b: usize, xf: f64, sync: bool) -> MixPlan 
             plan.start_secs = bi;
         }
         let content = plan.secs * da.rate();
-        place_out(&mut plan, da, ca.as_ref(), content);
+        place_out(&mut plan, da, ca.as_ref(), content, opts.play);
         return plan;
     }
     plan.sync = true;
@@ -3107,13 +3188,19 @@ pub fn plan_mix(e: &Engine, a: usize, b: usize, xf: f64, sync: bool) -> MixPlan 
     let bar = 240.0 / meet_bpm;
     // Whole bars, a power of two, as close to the requested length as possible.
     let want = (xf / bar).max(1.0);
-    let bars = [2.0f64, 4.0, 8.0, 16.0, 32.0]
+    let mut bars = [2.0f64, 4.0, 8.0, 16.0, 32.0]
         .into_iter()
         .min_by(|x, y| (x / want).ln().abs().partial_cmp(&(y / want).ln().abs()).unwrap())
         .unwrap();
+    if opts.play == PlayLength::Short {
+        bars = bars.min(8.0);
+    }
     plan.secs = bars * bar;
     plan.bar_secs = bar;
-    plan.style = if bars >= 4.0 { MixStyle::BassSwap } else { MixStyle::Fade };
+    // Stem blends need room for their stages; the engine falls back to a bass swap if the
+    // stems aren't separated over the whole mix when it starts.
+    let stems = opts.stems && da.stems.is_some() && db.stems.is_some();
+    plan.style = if bars >= 8.0 && stems { MixStyle::Stems } else if bars >= 4.0 { MixStyle::BassSwap } else { MixStyle::Fade };
     plan.quantum = 16;
     plan.wait_secs = 4.0 * bar + 0.3;
 
@@ -3136,9 +3223,14 @@ pub fn plan_mix(e: &Engine, a: usize, b: usize, xf: f64, sync: bool) -> MixPlan 
     }
     let rate_a = plan.lead_tempo.map_or(da.rate(), |t| t * (da.rate() / da.tempo.max(1e-6)));
     let content = plan.secs * rate_a;
-    place_out(&mut plan, da, ca.as_ref(), content);
-    if plan.out_at.is_some() && !plan.reason.is_empty() {
-        why.insert(0, "mixes out at the outro");
+    place_out(&mut plan, da, ca.as_ref(), content, opts.play);
+    match plan.reason.as_str() {
+        "outro" if plan.out_at.is_some() => why.insert(0, "mixes out at the outro"),
+        "early" if plan.out_at.is_some() => why.insert(0, "mixes out after the main section"),
+        _ => {}
+    }
+    if plan.style == MixStyle::Stems {
+        why.push("stem blend");
     }
     plan.reason = why.join(", ");
     plan
@@ -3147,16 +3239,27 @@ pub fn plan_mix(e: &Engine, a: usize, b: usize, xf: f64, sync: bool) -> MixPlan 
 /// Choose where the outgoing track hands over: at the start of its outro if it
 /// has one (skipping a long tail), otherwise on the last phrase line that leaves
 /// room for the whole mix. `content` is how much of the outgoing track the mix covers.
-fn place_out(plan: &mut MixPlan, da: &crate::audio::engine::Deck, ca: Option<&crate::audio::structure::Cues>, content: f64) {
+///
+/// With a shorter play length it hands over earlier: as the second (Medium) or first (Short)
+/// full-energy section ends, when that's far enough in and still ahead.
+fn place_out(plan: &mut MixPlan, da: &crate::audio::engine::Deck, ca: Option<&crate::audio::structure::Cues>, content: f64, play: PlayLength) {
     let Some(c) = ca else { return };
     let pos = da.pos_secs();
     let end = c.end;
     // Leave time to wait for the bar and to ease the tempo.
     let earliest = pos + (plan.lead_secs + plan.bar_secs) * da.rate();
     let fits = |t: f64| t >= earliest && t + content <= end + 0.5 * c.bar_secs;
-    plan.out_at = c.outro.filter(|&t| fits(t)).inspect(|_| plan.reason = "outro".into()).or_else(|| {
-        c.phrases.iter().rev().copied().find(|&t| fits(t) && t + content >= end - 16.0 * c.bar_secs)
-    });
+    let early = match play {
+        PlayLength::Full => None,
+        PlayLength::Medium => early_outs(c, 1, 0.45, 90.0),
+        PlayLength::Short => early_outs(c, 0, 0.25, 45.0),
+    }
+    // The first still ahead, and never later than the outro would be.
+    .and_then(|v| v.into_iter().find(|&t| fits(t) && c.outro.map_or(true, |o| t < o)));
+    plan.out_at = early
+        .inspect(|_| plan.reason = "early".into())
+        .or_else(|| c.outro.filter(|&t| fits(t)).inspect(|_| plan.reason = "outro".into()))
+        .or_else(|| c.phrases.iter().rev().copied().find(|&t| fits(t) && t + content >= end - 16.0 * c.bar_secs));
     if plan.out_at.is_some() {
         // Bar-aligned handover: start on the bar line itself.
         plan.quantum = 4;
@@ -3164,15 +3267,20 @@ fn place_out(plan: &mut MixPlan, da: &crate::audio::engine::Deck, ca: Option<&cr
     }
 }
 
+/// Where a shortened play can hand over, best first: the ends of full-energy sections from
+/// number `nth` on (0 = the first), skipping any too soon (before `min_frac` of the track or
+/// `min_secs` in) or too near the end to be worth it.
+fn early_outs(c: &crate::audio::structure::Cues, nth: usize, min_frac: f64, min_secs: f64) -> Option<Vec<f64>> {
+    let floor = (c.end * min_frac).max(min_secs);
+    let v: Vec<f64> = c.peaks.iter().skip(nth).map(|&(_, e)| e).filter(|&e| e >= floor && e < c.end - 8.0 * c.bar_secs).collect();
+    (!v.is_empty()).then_some(v)
+}
+
 /// Apply the user's edits to an Auto DJ plan, snapping to the beat grids.
 fn apply_override(plan: &mut MixPlan, e: &Engine, a: usize, b: usize, o: &MixOverride) {
     let grid = |d: usize| e.decks[d].analysis.as_ref().and_then(|an| Some((an.bpm?, an.beat_offset)));
     if let Some(style) = o.style.as_deref() {
-        plan.style = match style {
-            "bass" => MixStyle::BassSwap,
-            "filter" => MixStyle::Filter,
-            _ => MixStyle::Fade,
-        };
+        plan.style = MixStyle::parse(style);
     }
     if let Some(bars) = o.bars {
         plan.secs = (bars.clamp(1.0, 64.0) * plan.bar_secs).max(1.0);
@@ -3219,7 +3327,7 @@ pub fn prepare_incoming(e: &mut Engine, a: usize, b: usize, plan: &MixPlan) {
     if started {
         return;
     }
-    if plan.style == MixStyle::BassSwap {
+    if matches!(plan.style, MixStyle::BassSwap | MixStyle::Stems) {
         e.decks[b].eq[0] = 0.0;
     }
     let nb = &mut e.decks[b];
@@ -3359,6 +3467,38 @@ mod tests {
             }));
         }
         e
+    }
+
+    #[test]
+    fn shorter_play_lengths_mix_out_after_an_earlier_section() {
+        // Pop shape at 120 BPM (2 s bars): verse, chorus, verse, chorus, bridge, chorus, outro.
+        let a = [(16, 120, 110), (16, 240, 230), (16, 120, 110), (16, 240, 230), (16, 120, 110), (16, 240, 230), (16, 110, 100)];
+        let b = [(16, 10, 60), (16, 150, 130), (64, 240, 230)];
+        let e = structured(&a, &b);
+        let plan = |play| plan_mix_with(&e, 0, 1, 16.0, true, MixOpts { play, stems: false });
+        let full = plan(PlayLength::Full).out_at.unwrap();
+        let medium = plan(PlayLength::Medium).out_at.unwrap();
+        let short = plan(PlayLength::Short).out_at.unwrap();
+        // Choruses end at 64, 128 and 192 s; the outro starts at 192 s.
+        assert_eq!(full, 192.0);
+        assert_eq!(medium, 128.0, "after the second chorus");
+        assert_eq!(short, 64.0, "after the first chorus");
+        assert!(plan(PlayLength::Short).secs <= 16.0 + 1e-9);
+    }
+
+    #[test]
+    fn stem_blend_hands_vocals_over_without_overlap() {
+        use crate::audio::engine::stem_blend;
+        let (i0, o0) = stem_blend(0.0);
+        assert_eq!((i0[0], i0[2]), (0.0, 0.0), "incoming vocals and bass start muted");
+        assert_eq!(o0, [1.0; 4]);
+        for k in 0..=100 {
+            let (inc, out) = stem_blend(k as f32 / 100.0);
+            assert!(inc[0] == 0.0 || out[0] == 0.0, "vocals overlap at {k}");
+        }
+        let (i1, o1) = stem_blend(1.0);
+        assert_eq!(i1, [1.0; 4]);
+        assert_eq!(o1, [0.0; 4]);
     }
 
     #[test]
