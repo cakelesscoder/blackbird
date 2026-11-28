@@ -83,6 +83,8 @@ export interface PlayerView {
   active: number;
   deck_songs: [Song | null, Song | null];
   crossfade: number;
+  /** Mix length Auto DJ actually uses (crossfade, or automatic ~16 s in DJ mode; 0 = gapless). */
+  mix_secs: number;
   sync_mix: boolean;
   volume: number;
   dj_mode: boolean;

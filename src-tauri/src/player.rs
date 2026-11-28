@@ -141,6 +141,8 @@ pub struct PlayerView {
     pub active: usize,
     pub deck_songs: [Option<Song>; 2],
     pub crossfade: f32,
+    /// The mix length Auto DJ actually uses (crossfade, or the automatic length in DJ mode).
+    pub mix_secs: f64,
     pub sync_mix: bool,
     pub volume: f32,
     pub dj_mode: bool,
@@ -206,10 +208,24 @@ pub struct TrackInfoView {
 }
 
 pub const HOTCUES: usize = 8;
+/// Mix length when the crossfade is left on automatic in DJ mode.
+const AUTO_MIX_SECS: f64 = 16.0;
 
 impl Player {
     /// Analysis (BPM, beat grid, waveform, silence trim) is only worth its CPU
     /// when DJing or auto-mixing. Plain listening skips it entirely.
+    /// Crossfade length the Auto DJ works with. 0 in the setting means automatic: in DJ mode
+    /// a ~16 s mix (rounded to whole bars, points picked from the tracks), gapless when listening.
+    fn mix_secs(&self) -> f64 {
+        if self.settings.crossfade >= 0.5 {
+            self.settings.crossfade as f64
+        } else if self.settings.dj_mode {
+            AUTO_MIX_SECS
+        } else {
+            0.0
+        }
+    }
+
     fn wants_analysis(&self) -> bool {
         self.settings.dj_mode || self.settings.crossfade > 0.0
     }
@@ -264,6 +280,7 @@ impl Player {
             active: self.active,
             deck_songs: self.deck_song.clone(),
             crossfade: self.settings.crossfade,
+            mix_secs: self.mix_secs(),
             sync_mix: self.settings.sync_mix,
             volume: self.settings.volume,
             dj_mode: self.settings.dj_mode,
@@ -285,7 +302,7 @@ impl Player {
                     .unwrap_or_else(|| vec![None; HOTCUES])
             }),
             track_info: Default::default(),
-            automix: self.plan.as_ref().filter(|_| self.auto && self.settings.crossfade >= 0.5).map(|(_, m)| AutoMixView {
+            automix: self.plan.as_ref().filter(|_| self.auto && self.mix_secs() >= 0.5).map(|(_, m)| AutoMixView {
                 to: 1 - self.active,
                 out_at: m.out_at,
                 in_at: m.start_secs,
@@ -940,7 +957,7 @@ impl Core {
             // Auto DJ on and something playing: mix into the next track on the next bar
             // (beat-matched, short) instead of cutting.
             let mixable = p.auto
-                && (p.settings.dj_mode || p.settings.crossfade >= 0.5)
+                && p.mix_secs() >= 0.5
                 && p.advancing.is_none()
                 && p.takeover.is_none()
                 && p.skip_at.is_none()
@@ -2445,7 +2462,7 @@ impl Core {
                                 };
                                 if ready && e.transition.is_none() {
                                     let skipping = p.skip_at.is_some();
-                                    let xf = p.settings.crossfade as f64;
+                                    let xf = p.mix_secs();
                                     let xf = if !skipping { xf } else if xf < 0.5 { 8.0 } else { xf.min(8.0) };
                                     let cur_len = e.decks[a].length_secs();
                                     if xf >= 0.5 && cur_len > xf * 2.5 && next_len > xf * 2.5 {

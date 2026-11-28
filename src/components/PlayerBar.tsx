@@ -85,7 +85,7 @@ function ListenBar() {
 
       <div className="pb-right">
         <div className="pop-anchor">
-          <button className={`icon-btn ${player?.crossfade ? "on" : ""}`} title="Crossfade / automix" onClick={() => setXfOpen(!xfOpen)}>
+          <button className={`icon-btn ${player?.mix_secs ? "on" : ""}`} title="Crossfade / automix" onClick={() => setXfOpen(!xfOpen)}>
             <IMix size={16} />
           </button>
           {xfOpen && <CrossfadePop onClose={() => setXfOpen(false)} />}
@@ -177,7 +177,7 @@ function CrossfadePop({ onClose }: { onClose: () => void }) {
     <div className="popover xf-pop" onPointerLeave={onClose}>
       <div className="pop-title">Transitions</div>
       <label className="row">
-        <span>{secs === 0 ? "Gapless" : `Crossfade ${secs}s`}</span>
+        <span>{secs === 0 ? (p.dj_mode ? "Crossfade: auto" : "Gapless") : `Crossfade ${secs}s`}</span>
         <input type="range" className="slider" min={0} max={16} step={1} value={secs}
           style={{ ["--p" as string]: `${(secs / 16) * 100}%` }}
           onChange={(e) => setSecs(+e.target.value)}
@@ -196,10 +196,10 @@ function CrossfadePop({ onClose }: { onClose: () => void }) {
         <span>Radio when the queue ends</span>
       </label>
       <p className="hint">
-        {secs === 0
+        {secs === 0 && !p.dj_mode
           ? "Tracks play back to back with no gap, exactly as the album intends."
           : p.sync_mix
-            ? "The outgoing track eases to the next track's BPM, then it drops in on the beat (half/double time aware). Silence at the ends is trimmed."
+            ? `${secs === 0 ? "Auto DJ picks each mix's length (about 16 s, whole bars) and its in and out points from the tracks. " : ""}The outgoing track eases to the next track's BPM, then it drops in on the beat (half/double time aware). Silence at the ends is trimmed.`
             : "Plain crossfade. Silence at the ends is trimmed."}
       </p>
     </div>

@@ -877,12 +877,12 @@ function AutoStatus({ transitioning }: { transitioning: boolean }) {
   const p = useApp((s) => s.player);
   const am = p?.automix ?? null;
   if (transitioning) return <span className="dim small">mixing…</span>;
-  if (!p?.crossfade) return <span className="dim small">gapless (set a crossfade)</span>;
+  if (!p?.mix_secs) return <span className="dim small">gapless</span>;
   const ramp = rampText(am);
   const kind = am ? (am.sync ? "beat-matched" : "fade") : p.sync_mix ? "beat-matched" : "fade";
   return (
     <span className="dim small autodj-status" title={am?.reason ? `Next mix: ${am.reason}` : undefined}>
-      {ramp ?? `${Math.round(am?.secs ?? p.crossfade)}s ${kind}`}{am?.reason && !ramp ? ` · ${am.reason}` : ""}
+      {ramp ?? `${Math.round(am?.secs ?? p.mix_secs)}s ${kind}${p.crossfade ? "" : " (auto)"}`}{am?.reason && !ramp ? ` · ${am.reason}` : ""}
     </span>
   );
 }
