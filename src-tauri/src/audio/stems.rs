@@ -105,9 +105,9 @@ pub fn download_model(mut progress: impl FnMut(u64, u64)) -> anyhow::Result<()> 
 }
 
 /// A song's separated stems, read straight from the (memory-mapped) cache file.
-/// While a separation is running the same file fills in: first from where you're
-/// playing to the end, then the beginning. Outside what's ready the deck simply
-/// plays the original.
+/// While a separation is running the same file fills in, a chunk at a time: always the
+/// next one the playhead needs (it follows seeks and the Auto DJ's mix-in point), and
+/// the rest once that's covered. Outside what's ready the deck simply plays the original.
 pub struct Stems {
     map: memmap2::Mmap,
     /// Frames at `RATE`.
@@ -115,12 +115,64 @@ pub struct Stems {
     prog: Arc<Ready>,
 }
 
-/// What's separated so far: [from, hi) and then [0, lo).
+/// Each chunk the model does adds this many new frames (the rest overlaps the next one).
+const STRIDE: usize = CHUNK - OVERLAP;
+
+/// What's separated so far, a flag per chunk: frame `i` belongs to chunk `i / STRIDE` (the
+/// last chunk takes whatever is left). Empty = a finished file, everything is there.
 #[derive(Default)]
 struct Ready {
-    from: std::sync::atomic::AtomicUsize,
-    hi: std::sync::atomic::AtomicUsize,
-    lo: std::sync::atomic::AtomicUsize,
+    done: Box<[AtomicBool]>,
+    count: std::sync::atomic::AtomicUsize,
+}
+
+fn chunk_count(frames: usize) -> usize {
+    if frames <= CHUNK {
+        1
+    } else {
+        (frames - OVERLAP).div_ceil(STRIDE)
+    }
+}
+
+/// The chunk to separate next: the first one still missing from where the listener is (or,
+/// if the deck is moving, will be once a chunk taking `lead` frames of playback is done) to
+/// the end, and after that from the beginning.
+fn next_chunk(done: &[bool], want: usize, lead: usize) -> Option<usize> {
+    let chunks = done.len();
+    let here = (want / STRIDE).min(chunks.saturating_sub(1));
+    // Not worth starting the chunk under the playhead if it will have left it by the time
+    // the chunk is ready.
+    let kt = ((want + lead) / STRIDE).min(chunks.saturating_sub(1)).max(here);
+    (kt..chunks).chain(0..kt).find(|&k| !done[k])
+}
+
+const Q: f32 = 32767.0;
+
+/// Write chunk `k`'s separated audio (`at(channel 0..6, i)`) into the cache image. Where it
+/// overlaps a neighbour that's already there the two are cross-faded, whichever came first;
+/// where the neighbour is still missing the chunk's own audio stands until it arrives.
+fn lay_chunk(map: &mut [u8], frames: usize, k: usize, done: &[bool], at: impl Fn(usize, usize) -> f32) {
+    let chunks = done.len();
+    let start = k * STRIDE;
+    let len = CHUNK.min(frames - start);
+    let prev = k > 0 && done[k - 1];
+    let next = k + 1 < chunks && done[k + 1];
+    for i in 0..len {
+        let o = HEADER + (start + i) * 12;
+        for c in 0..6 {
+            let mut v = at(c, i);
+            let b = &mut map[o + c * 2..o + c * 2 + 2];
+            let stored = || i16::from_le_bytes([b[0], b[1]]) as f32 / Q;
+            if i < OVERLAP && prev {
+                let w = i as f32 / OVERLAP as f32; // this chunk fading in
+                v = stored() * (1.0 - w) + v * w;
+            } else if i >= STRIDE && next {
+                let w = (i - STRIDE) as f32 / OVERLAP as f32; // the next chunk fading in
+                v = v * (1.0 - w) + stored() * w;
+            }
+            b.copy_from_slice(&((v.clamp(-1.0, 1.0) * Q) as i16).to_le_bytes());
+        }
+    }
 }
 
 const HEADER: usize = 16;
@@ -137,23 +189,31 @@ impl Stems {
         if map.len() < HEADER + frames * 12 {
             return None;
         }
-        let prog = Arc::new(Ready::default());
-        prog.hi.store(frames, Ordering::Release);
-        Some(Arc::new(Stems { map, frames, prog }))
+        Some(Arc::new(Stems { map, frames, prog: Arc::new(Ready::default()) }))
     }
 
     /// Frames separated so far (`frames` once finished).
     pub fn ready_frames(&self) -> usize {
         let p = &self.prog;
-        (p.hi.load(Ordering::Acquire) - p.from.load(Ordering::Acquire).min(p.hi.load(Ordering::Acquire))) + p.lo.load(Ordering::Acquire)
+        let done = p.count.load(Ordering::Acquire);
+        if done >= p.done.len() {
+            self.frames
+        } else {
+            (done * STRIDE).min(self.frames)
+        }
+    }
+
+    /// Is frame `i` separated yet?
+    #[inline(always)]
+    pub fn ready_at(&self, i: usize) -> bool {
+        let d = &self.prog.done;
+        i < self.frames && (d.is_empty() || d[(i / STRIDE).min(d.len() - 1)].load(Ordering::Relaxed))
     }
 
     /// (vocals, drums, bass) stereo samples at frame `i` (44.1 kHz); None if not separated yet.
     #[inline(always)]
     pub fn frame(&self, i: usize) -> Option<[(f32, f32); 3]> {
-        let p = &self.prog;
-        let ok = (i >= p.from.load(Ordering::Relaxed) && i < p.hi.load(Ordering::Relaxed)) || i < p.lo.load(Ordering::Relaxed);
-        if !ok || i >= self.frames {
+        if !self.ready_at(i) {
             return None;
         }
         const S: f32 = 1.0 / 32768.0;
@@ -293,15 +353,17 @@ fn input_at_model_rate(track: &TrackBuffer) -> (Vec<f32>, Vec<f32>) {
     (l, r)
 }
 
-/// Separate a fully loaded track into its stem cache, starting at `start_frame` (44.1 kHz
-/// frames: where it's playing, or where it'll come in) and working to the end, then filling
-/// in the beginning. `on_start` gets the (still filling) stems straight away, so decks use
-/// them as they arrive; `progress(fraction, eta_secs)`.
+/// Separate a fully loaded track into its stem cache, a chunk at a time, always doing next
+/// the chunk the listener needs soonest: `target()` says where that is before every chunk
+/// (44.1 kHz frame, and whether the deck is moving), so the work follows the playhead through
+/// seeks and to the point a mix will bring the track in, instead of grinding on from wherever
+/// it began. `on_start` gets the (still filling) stems straight away, so decks use them as
+/// they arrive; `progress(fraction, eta_secs)`.
 pub fn separate(
     sep: &mut Separator,
     song_id: &str,
     track: &TrackBuffer,
-    start_frame: usize,
+    mut target: impl FnMut() -> (usize, bool),
     cancel: &AtomicBool,
     on_start: impl FnOnce(Arc<Stems>),
     mut progress: impl FnMut(f32, Option<f64>),
@@ -316,8 +378,7 @@ pub fn separate(
     if n == 0 {
         bail!("empty track");
     }
-    let stride = CHUNK - OVERLAP;
-    let chunks = if n <= CHUNK { 1 } else { (n - OVERLAP).div_ceil(stride) };
+    let chunks = chunk_count(n);
 
     // The cache file at full size up front, filled in place through a shared mapping.
     std::fs::create_dir_all(cache_dir())?;
@@ -331,11 +392,7 @@ pub fn separate(
     wmap[4..8].copy_from_slice(&CACHE_V.to_le_bytes());
     wmap[8..16].copy_from_slice(&(n as u64).to_le_bytes());
 
-    // Start at the chunk under the playhead, run to the end, then do the beginning.
-    let k0 = if chunks > 1 { (start_frame / stride).min(chunks - 1) } else { 0 };
-    let prog = Arc::new(Ready::default());
-    prog.from.store(k0 * stride, Ordering::Release);
-    prog.hi.store(k0 * stride, Ordering::Release);
+    let prog = Arc::new(Ready { done: (0..chunks).map(|_| AtomicBool::new(false)).collect(), count: Default::default() });
     let rmap = unsafe { memmap2::Mmap::map(&file) }?;
     on_start(Arc::new(Stems { map: rmap, frames: n, prog: prog.clone() }));
 
@@ -343,86 +400,39 @@ pub fn separate(
         let _ = std::fs::remove_file(&tmp);
         e
     };
-    const Q: f32 = 32767.0;
-    let put = |m: &mut memmap2::MmapMut, frame: usize, c: usize, v: f32| {
-        let o = HEADER + frame * 12 + c * 2;
-        m[o..o + 2].copy_from_slice(&((v.clamp(-1.0, 1.0) * Q) as i16).to_le_bytes());
-    };
-    let get = |m: &memmap2::MmapMut, frame: usize, c: usize| -> f32 {
-        let o = HEADER + frame * 12 + c * 2;
-        i16::from_le_bytes([m[o], m[o + 1]]) as f32 / Q
-    };
-
-    let passes: Vec<std::ops::Range<usize>> = if k0 == 0 { vec![0..chunks] } else { vec![k0..chunks, 0..k0] };
     let started = Instant::now();
+    let mut done = vec![false; chunks];
     let mut done_chunks = 0usize;
+    // How long a chunk takes, in frames of playback: a moving deck is aimed that far ahead.
+    let mut chunk_frames = 0usize;
     let mut input = vec![0f32; 2 * CHUNK];
-    for (pass, range) in passes.into_iter().enumerate() {
-        // Rolling overlap-add buffer for the 3 kept stems x 2 channels, covering [start, start + CHUNK).
-        let mut acc = vec![[0f32; 6]; CHUNK];
-        for k in range.clone() {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(fail(anyhow!("cancelled")));
-            }
-            let start = k * stride;
-            let len = CHUNK.min(n - start);
-            input.fill(0.0);
-            input[..len].copy_from_slice(&inl[start..start + len]);
-            input[CHUNK..CHUNK + len].copy_from_slice(&inr[start..start + len]);
-            let tensor = Tensor::from_array(([1usize, 2, CHUNK], input.clone().into_boxed_slice())).map_err(|e| fail(anyhow!("{e}")))?;
-            let outputs = sep.session.run(ort::inputs![input_name.as_str() => tensor]).map_err(|e| fail(anyhow!("separation failed: {e}")))?;
-            let (_, stems) = outputs[0].try_extract_tensor::<f32>().map_err(|e| fail(anyhow!("{e}")))?;
-            // stems: [1, 4, 2, CHUNK]
-            let at = |s: usize, c: usize, i: usize| stems[(s * 2 + c) * CHUNK + i];
-            // No fade-in on the first chunk of a pass (nothing before it), no fade-out on the
-            // track's last chunk, and the beginning pass's last chunk runs into audio the first
-            // pass already wrote: it's cross-faded under that below, as a straight run would.
-            let first = k == range.start;
-            let last = k + 1 == chunks;
-            let joins_first_pass = pass == 1 && k + 1 == range.end;
-            for i in 0..len {
-                let mut w = 1.0f32;
-                if !first && i < OVERLAP {
-                    w = i as f32 / OVERLAP as f32;
-                }
-                if !last && !joins_first_pass && i >= stride {
-                    w = 1.0 - (i - stride) as f32 / OVERLAP as f32;
-                }
-                let a = &mut acc[i];
-                for (slot, s) in [OUT_VOCALS, OUT_DRUMS, OUT_BASS].into_iter().enumerate() {
-                    a[slot * 2] += w * at(s, 0, i);
-                    a[slot * 2 + 1] += w * at(s, 1, i);
-                }
-            }
-            let done_upto = if last { len } else { stride };
-            for (j, a) in acc[..done_upto].iter().enumerate() {
-                for (c, v) in a.iter().enumerate() {
-                    put(&mut wmap, start + j, c, *v);
-                }
-            }
-            if joins_first_pass {
-                for i in stride..len {
-                    let wn = (i - stride) as f32 / OVERLAP as f32; // the next chunk fading in
-                    for c in 0..6 {
-                        let next = get(&wmap, start + i, c);
-                        put(&mut wmap, start + i, c, next * wn + acc[i][c] * (1.0 - wn));
-                    }
-                }
-            }
-            if pass == 0 {
-                prog.hi.store(start + done_upto, Ordering::Release);
-            } else {
-                prog.lo.store(start + done_upto, Ordering::Release);
-            }
-            acc.copy_within(done_upto.., 0);
-            let tail = CHUNK - done_upto;
-            acc[tail..].fill([0.0; 6]);
-
-            done_chunks += 1;
-            let frac = done_chunks as f32 / chunks as f32;
-            let el = started.elapsed().as_secs_f64();
-            progress(frac, Some(el / frac as f64 - el));
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(fail(anyhow!("cancelled")));
         }
+        let (want, moving) = target();
+        let Some(k) = next_chunk(&done, want.min(n - 1), if moving { chunk_frames } else { 0 }) else { break };
+        let t0 = Instant::now();
+        let start = k * STRIDE;
+        let len = CHUNK.min(n - start);
+        input.fill(0.0);
+        input[..len].copy_from_slice(&inl[start..start + len]);
+        input[CHUNK..CHUNK + len].copy_from_slice(&inr[start..start + len]);
+        let tensor = Tensor::from_array(([1usize, 2, CHUNK], input.clone().into_boxed_slice())).map_err(|e| fail(anyhow!("{e}")))?;
+        let outputs = sep.session.run(ort::inputs![input_name.as_str() => tensor]).map_err(|e| fail(anyhow!("separation failed: {e}")))?;
+        let (_, stems) = outputs[0].try_extract_tensor::<f32>().map_err(|e| fail(anyhow!("{e}")))?;
+        // stems: [1, 4, 2, CHUNK]; kept: vocals, drums, bass (x 2 channels).
+        const KEEP: [usize; 3] = [OUT_VOCALS, OUT_DRUMS, OUT_BASS];
+        lay_chunk(&mut wmap, n, k, &done, |c, i| stems[(KEEP[c / 2] * 2 + c % 2) * CHUNK + i]);
+        done[k] = true;
+        prog.done[k].store(true, Ordering::Release);
+        prog.count.fetch_add(1, Ordering::Release);
+        chunk_frames = (t0.elapsed().as_secs_f64() * RATE as f64) as usize;
+
+        done_chunks += 1;
+        let frac = done_chunks as f32 / chunks as f32;
+        let el = started.elapsed().as_secs_f64();
+        progress(frac, Some(el / frac as f64 - el));
     }
     wmap.flush()?;
     drop(wmap);
@@ -552,6 +562,95 @@ impl Sha256 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_chunk_follows_the_playhead() {
+        let mut done = vec![false; 20];
+        let f = |k: usize| k * STRIDE + 10;
+        // Starts under the playhead, wherever that is.
+        assert_eq!(next_chunk(&done, f(7), 0), Some(7));
+        done[7] = true;
+        done[8] = true;
+        // Carries on ahead of it...
+        assert_eq!(next_chunk(&done, f(7), 0), Some(9));
+        // ...jumps when the playhead does (a seek, or a mix-in point picked later)...
+        assert_eq!(next_chunk(&done, f(14), 0), Some(14));
+        // ...and comes back for what's missing behind once everything ahead is there.
+        for d in &mut done[9..] {
+            *d = true;
+        }
+        assert_eq!(next_chunk(&done, f(14), 0), Some(0));
+        // A moving deck: the chunk it will have left by the time it's ready is skipped for now.
+        let mut done = vec![false; 20];
+        assert_eq!(next_chunk(&done, f(3), STRIDE / 2), Some(3));
+        assert_eq!(next_chunk(&done, (4 * STRIDE) - 100, STRIDE / 2), Some(4));
+        // Past the end is the last chunk; all done is None.
+        assert_eq!(next_chunk(&done, 100 * STRIDE, 0), Some(19));
+        done.fill(true);
+        assert_eq!(next_chunk(&done, f(3), 0), None);
+    }
+
+    #[test]
+    fn chunks_laid_in_any_order_give_the_same_audio() {
+        // A stand-in for the model: every chunk "hears" the same underlying signal, plus a
+        // little of its own colour (as real chunks differ slightly), so the cross-fades matter.
+        let frames = 5 * STRIDE + OVERLAP + 12_345;
+        let chunks = chunk_count(frames);
+        assert_eq!(chunks, 6);
+        let out = |k: usize, c: usize, i: usize| -> f32 {
+            let f = k * STRIDE + i;
+            0.5 * ((f as f32) * 0.0007 + c as f32).sin() + 0.02 * (k as f32 - 2.5)
+        };
+        let lay = |order: &[usize]| -> Vec<u8> {
+            let mut map = vec![0u8; HEADER + frames * 12];
+            let mut done = vec![false; chunks];
+            for &k in order {
+                lay_chunk(&mut map, frames, k, &done, |c, i| out(k, c, i));
+                done[k] = true;
+            }
+            map
+        };
+        let sample = |m: &[u8], f: usize, c: usize| i16::from_le_bytes([m[HEADER + f * 12 + c * 2], m[HEADER + f * 12 + c * 2 + 1]]) as i32;
+        let straight = lay(&[0, 1, 2, 3, 4, 5]);
+        for order in [[3, 4, 5, 0, 1, 2], [5, 4, 3, 2, 1, 0], [2, 0, 4, 1, 5, 3], [1, 3, 5, 0, 2, 4]] {
+            let m = lay(&order);
+            let worst = (0..frames).flat_map(|f| (0..6).map(move |c| (f, c))).map(|(f, c)| (sample(&m, f, c) - sample(&straight, f, c)).abs()).max().unwrap();
+            assert!(worst <= 2, "order {order:?}: off by {worst}");
+        }
+        // And the seams really are cross-faded: half way through an overlap sits half way
+        // between the two chunks' versions.
+        let f = 2 * STRIDE + OVERLAP / 2;
+        let want = (out(1, 0, STRIDE + OVERLAP / 2) + out(2, 0, OVERLAP / 2)) / 2.0;
+        assert!((sample(&straight, f, 0) as f32 / Q - want).abs() < 1e-3);
+    }
+
+    #[test]
+    fn frames_are_ready_chunk_by_chunk() {
+        let frames = 3 * STRIDE + 500;
+        let prog = Arc::new(Ready { done: (0..chunk_count(frames)).map(|_| AtomicBool::new(false)).collect(), count: Default::default() });
+        let file = tempfile();
+        file.set_len((HEADER + frames * 12) as u64).unwrap();
+        let st = Stems { map: unsafe { memmap2::Mmap::map(&file) }.unwrap(), frames, prog: prog.clone() };
+        assert_eq!(st.ready_frames(), 0);
+        assert!(st.frame(10).is_none());
+        prog.done[2].store(true, Ordering::Release);
+        prog.count.fetch_add(1, Ordering::Release);
+        assert!(st.frame(2 * STRIDE).is_some() && st.frame(frames - 1).is_some(), "the last chunk covers the tail");
+        assert!(st.frame(2 * STRIDE - 1).is_none() && st.frame(0).is_none() && st.frame(frames).is_none());
+        assert!(st.ready_frames() > 0 && st.ready_frames() < frames);
+        for k in [0, 1] {
+            prog.done[k].store(true, Ordering::Release);
+            prog.count.fetch_add(1, Ordering::Release);
+        }
+        assert_eq!(st.ready_frames(), frames);
+    }
+
+    fn tempfile() -> std::fs::File {
+        let p = std::env::temp_dir().join(format!("deckify-stems-test-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        f
+    }
 
     #[test]
     fn sha256_known_vectors() {

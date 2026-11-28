@@ -49,7 +49,24 @@ pub struct CastStatus {
     pub mute_local: bool,
     /// How far behind live the speaker is playing (seconds), once measured.
     pub lag: Option<f32>,
+    /// How much of that it has fallen behind since the stream started on it (seconds):
+    /// the delay it began with is its own buffering, what's added since is stalls.
+    pub drift: Option<f32>,
 }
+
+/// Head start (seconds of audio handed over at once) and how much may queue up for the
+/// speaker before audio is skipped. The head start is the speaker's whole cushion: the
+/// stream arrives in real time (in lumps of about a quarter of a second), so with less than
+/// a second in hand any hiccup on the network makes it stop and re-buffer.
+const LOW_LATENCY: (f32, f32) = (1.5, 4.0);
+const SMOOTH: (f32, f32) = (4.0, 8.0);
+/// Low latency mode jumps the speaker back to live when it has fallen this much further
+/// behind than it started (seconds)...
+const RESYNC_DRIFT: f32 = 4.0;
+/// ...but not more often than this, and not around a transition (a reload is a gap in the
+/// sound, and the speaker drops what it had buffered).
+const RESYNC_EVERY: Duration = Duration::from_secs(60);
+const RESYNC_CLEAR_OF_MIX: Duration = Duration::from_secs(20);
 
 enum Ctl {
     Volume(f32),
@@ -131,7 +148,7 @@ pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()>
     let (tx, rx) = channel();
     *core.cast.ctl.lock() = Some(tx);
     set_status(core, |s| {
-        *s = CastStatus { state: "connecting".into(), device: Some(dev.clone()), error: None, volume: s.volume, mute_local, lag: None };
+        *s = CastStatus { state: "connecting".into(), device: Some(dev.clone()), error: None, volume: s.volume, mute_local, lag: None, drift: None };
     });
     let core = core.clone();
     std::thread::Builder::new()
@@ -251,11 +268,9 @@ fn session(core: &Arc<Core>, dev: &Device, url: &str, base: &crate::share::Runni
 
     ch.send(NS_CONN, &transport, json!({"type": "CONNECT"}))?;
     // Each load is a fresh connection, tagged so we can tell how much we've sent it.
-    // Low latency: a tiny head start and a tight cap on how far behind it may fall (we skip
-    // ahead rather than let the delay grow). Smooth: a 2 s head start and more slack.
     let load = |ch: &mut Channel| -> anyhow::Result<(Option<String>, String)> {
         let smooth = core.player.lock().settings.cast_smooth;
-        let (backlog, max_lag) = if smooth { (2.0, 4.0) } else { (0.25, 0.8) };
+        let (backlog, max_lag) = if smooth { SMOOTH } else { LOW_LATENCY };
         let cid: String = {
             use rand::Rng;
             let mut r = rand::thread_rng();
@@ -274,7 +289,13 @@ fn session(core: &Arc<Core>, dev: &Device, url: &str, base: &crate::share::Runni
     let mut last_poll = Instant::now();
     let mut media_session: Option<i64> = None;
     let mut high = 0u32;
+    // The smallest delay measured since the last load: what this speaker runs at when all is well.
+    let mut base_lag: Option<f32> = None;
+    let mut last_mix = Instant::now() - RESYNC_CLEAR_OF_MIX;
     loop {
+        if core.engine.lock().transition.is_some() {
+            last_mix = Instant::now();
+        }
         // Ask the speaker where it's up to, to measure the delay.
         if playing && last_poll.elapsed() > Duration::from_millis(2500) {
             last_poll = Instant::now();
@@ -294,6 +315,8 @@ fn session(core: &Arc<Core>, dev: &Device, url: &str, base: &crate::share::Runni
                 (loaded_id, cid) = load(&mut ch)?;
                 loaded_at = Instant::now();
                 media_session = None;
+                base_lag = None;
+                high = 0;
             }
         }
         match ctl.try_recv() {
@@ -305,7 +328,12 @@ fn session(core: &Arc<Core>, dev: &Device, url: &str, base: &crate::share::Runni
                 (loaded_id, cid) = load(&mut ch)?;
                 loaded_at = Instant::now();
                 media_session = None;
-                set_status(core, |s| s.lag = None);
+                base_lag = None;
+                high = 0;
+                set_status(core, |s| {
+                    s.lag = None;
+                    s.drift = None;
+                });
             }
             Ok(Ctl::Volume(v)) => {
                 ch.send(NS_RECEIVER, "receiver-0", json!({"type": "SET_VOLUME", "volume": {"level": v}, "requestId": ch.next_id()}))?;
@@ -342,13 +370,21 @@ fn session(core: &Arc<Core>, dev: &Device, url: &str, base: &crate::share::Runni
                 if let (Some(t), Some(sent)) = (msg.pointer("/status/0/currentTime").and_then(Value::as_f64), core.live.sent_bytes(&cid)) {
                     if st == "PLAYING" && t > 0.5 && loaded_at.elapsed() > Duration::from_secs(4) {
                         let lag = (sent as f64 / crate::livestream::MP3_BYTES_PER_SEC - t).max(0.0) as f32;
-                        set_status(core, |s| s.lag = Some(lag));
-                        // Low latency mode: if it has drifted well behind, jump back to live
-                        // (not mid-transition, and not more than every 20 s).
+                        let base = base_lag.map_or(lag, |b| b.min(lag));
+                        base_lag = Some(base);
+                        let drift = lag - base;
+                        set_status(core, |s| {
+                            s.lag = Some(lag);
+                            s.drift = Some(drift);
+                        });
+                        // Low latency mode: if it has fallen well behind where it started (it
+                        // stalled and re-buffered), jump back to live. Rarely, and well clear of
+                        // a transition: a reload is a gap in the sound.
                         let smooth = core.player.lock().settings.cast_smooth;
-                        high = if lag > 2.5 { high + 1 } else { 0 };
-                        if !smooth && high >= 2 && loaded_at.elapsed() > Duration::from_secs(20) && core.engine.lock().transition.is_none() {
+                        high = if drift > RESYNC_DRIFT { high + 1 } else { 0 };
+                        if !smooth && high >= 3 && loaded_at.elapsed() > RESYNC_EVERY && last_mix.elapsed() >= RESYNC_CLEAR_OF_MIX && !mix_coming(core) {
                             high = 0;
+                            base_lag = None;
                             (loaded_id, cid) = load(&mut ch)?;
                             loaded_at = Instant::now();
                             media_session = None;
@@ -377,6 +413,12 @@ fn session(core: &Arc<Core>, dev: &Device, url: &str, base: &crate::share::Runni
             _ => {}
         }
     }
+}
+
+/// Is the Auto DJ about to start a transition (within half a minute)? Not the time to
+/// restart the stream.
+fn mix_coming(core: &Core) -> bool {
+    core.mix_due_in().is_some_and(|secs| secs < 30.0)
 }
 
 fn hostname() -> String {

@@ -134,6 +134,11 @@ pub fn queue_remove_many(core: S<'_>, indices: Vec<usize>) {
 }
 
 #[tauri::command]
+pub fn queue_remove_artist(core: S<'_>, id: Option<String>, name: Option<String>) -> usize {
+    core.queue_remove_artist(id, name)
+}
+
+#[tauri::command]
 pub fn queue_move_many(core: S<'_>, indices: Vec<usize>, to: Option<usize>) {
     core.queue_move_many(indices, to)
 }

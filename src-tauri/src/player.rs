@@ -46,6 +46,27 @@ pub struct Song {
     pub extra: Map<String, Value>,
 }
 
+/// The queue without the songs `gone` picks, keeping the one at `cur` (it's playing) whatever
+/// it is; also where that one ends up.
+fn queue_without(queue: Vec<Song>, cur: Option<usize>, gone: impl Fn(&Song) -> bool) -> (Vec<Song>, Option<usize>) {
+    let mut kept = Vec::with_capacity(queue.len());
+    let mut index = None;
+    for (k, s) in queue.into_iter().enumerate() {
+        if Some(k) == cur {
+            index = Some(kept.len());
+            kept.push(s);
+        } else if !gone(&s) {
+            kept.push(s);
+        }
+    }
+    (kept, index)
+}
+
+/// Is this song by the artist with this id, or (lower-cased) name?
+pub fn song_is_by(s: &Song, id: Option<&str>, name: Option<&str>) -> bool {
+    id.is_some_and(|id| s.extra.get("artistId").and_then(Value::as_str) == Some(id)) || name.is_some_and(|n| s.artist.as_deref().is_some_and(|a| a.trim().to_lowercase() == n))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Repeat {
@@ -1238,6 +1259,14 @@ impl Core {
             }
             let have: HashSet<&str> = p.queue.iter().map(|s| s.id.as_str()).collect();
             picks.retain(|s| !have.contains(s.id.as_str()));
+            // No second take on a song that's just been on (or is about to be), and one
+            // version of each song per batch.
+            let tail = p.queue.len().saturating_sub(12);
+            let mut heard: HashSet<String> = p.queue[tail..].iter().map(|s| crate::flow::work(&s.title)).collect();
+            picks.retain(|s| {
+                let w = crate::flow::work(&s.title);
+                w.is_empty() || heard.insert(w)
+            });
             p.queue.extend(picks.iter().cloned());
         }
         let n = picks.len();
@@ -1535,27 +1564,23 @@ impl Core {
                     }
                 }
             }
-            // Start where it matters: the playhead if it's playing, where the Auto DJ will bring it
-            // in if it's the next track, else its current position (cue).
-            let start_secs = {
+            // Work where it matters, asked afresh before every chunk: the playhead if it's playing,
+            // where the Auto DJ will bring it in if it's the next track, else where it's cued. So
+            // a mix-in point chosen after the separation began, or a seek, moves the work there.
+            let target = || -> (usize, bool) {
                 let p = self.player.lock();
                 let e = self.engine.lock();
-                (0..2)
-                    .filter(|&d| p.deck_song[d].as_ref().is_some_and(|s| s.id == id))
-                    .map(|d| {
-                        let dk = &e.decks[d];
-                        if dk.playing {
-                            dk.pos_secs()
-                        } else if d != p.active && p.plan.is_some() {
-                            p.plan.as_ref().unwrap().1.start_secs
-                        } else {
-                            dk.pos_secs()
-                        }
-                    })
-                    .next()
-                    .unwrap_or(0.0)
+                let on: Vec<usize> = (0..2).filter(|&d| p.deck_song[d].as_ref().is_some_and(|s| s.id == id)).collect();
+                // (The same song on both decks: the one that's playing counts.)
+                let (secs, moving) = match on.iter().find(|&&d| e.decks[d].playing).or(on.first()) {
+                    Some(&d) if e.decks[d].playing => (e.decks[d].pos_secs(), true),
+                    Some(&d) if d != p.active && p.plan.is_some() => (p.plan.as_ref().unwrap().1.start_secs, false),
+                    Some(&d) => (e.decks[d].pos_secs(), false),
+                    None => (0.0, false),
+                };
+                // (A second early, so the stems are there when a mix starts just before the point.)
+                (((secs - 1.0).max(0.0) * crate::audio::stems::RATE as f64) as usize, moving)
             };
-            let start_frame = ((start_secs - 1.0).max(0.0) * crate::audio::stems::RATE as f64) as usize;
             let mut last = Instant::now() - Duration::from_secs(1);
             let me = self.clone();
             let id2 = id.clone();
@@ -1563,7 +1588,7 @@ impl Core {
                 sep.as_mut().unwrap(),
                 &id,
                 &track,
-                start_frame,
+                target,
                 &cancel,
                 // Decks with this song get the stems straight away and use them as they fill in.
                 move |st| {
@@ -1989,6 +2014,33 @@ impl Core {
         self.emit_player();
     }
 
+    /// Take every song by an artist out of the queue, played and upcoming (the song playing now
+    /// stays). Matched by the artist's id, or by name where a song has none. Returns how many went.
+    pub fn queue_remove_artist(self: &Arc<Self>, id: Option<String>, name: Option<String>) -> usize {
+        let name = name.map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty());
+        let by = |s: &Song| song_is_by(s, id.as_deref(), name.as_deref());
+        let mut p = self.player.lock();
+        let cur = p.index;
+        let before = p.queue.len();
+        let playing = cur.and_then(|i| p.queue.get(i)).map(|s| s.id.clone());
+        let (kept, index) = queue_without(std::mem::take(&mut p.queue), cur, by);
+        p.queue = kept;
+        p.index = index;
+        // Turning shuffle off later mustn't bring them back.
+        if let Some(orig) = &mut p.unshuffled {
+            orig.retain(|s| !by(s) || Some(&s.id) == playing.as_ref());
+        }
+        let removed = before - p.queue.len();
+        if removed > 0 {
+            self.revalidate_next(&mut p);
+        }
+        drop(p);
+        if removed > 0 {
+            self.emit_player();
+        }
+        removed
+    }
+
     /// Move entries (in their current order) to `to`, the position they should
     /// start at in the queue as it is now; `None` = right after the current song.
     pub fn queue_move_many(self: &Arc<Self>, mut indices: Vec<usize>, to: Option<usize>) {
@@ -2040,16 +2092,17 @@ impl Core {
             Some(v) => v,
             None => {
                 songs.shuffle(&mut rand::thread_rng());
-                songs
+                crate::flow::spread_versions(from, songs)
             }
         }
     }
 
-    /// Order songs for smooth mixing (Random mix, genre mixes); unchanged if too few are analysed.
+    /// Order songs for smooth mixing (Random mix, genre mixes, shuffles). With too few analysed
+    /// the order stays as given, except that versions of the same song are moved apart.
     pub fn flow_order(&self, songs: Vec<Song>) -> Vec<Song> {
         let ids: Vec<String> = songs.iter().map(|s| s.id.clone()).collect();
         let info = self.track_info_for(&ids);
-        crate::flow::order(None, songs.clone(), &info).unwrap_or(songs)
+        crate::flow::order(None, songs.clone(), &info).unwrap_or_else(|| crate::flow::spread_versions(None, songs))
     }
 
     /// Mix songs into what's coming up: spread evenly through the rest of the queue (each
@@ -2188,6 +2241,20 @@ impl Core {
         e.mix_to(to, bars, style)
     }
 
+    /// Seconds until the Auto DJ's planned transition begins on the playing deck, if one is set up.
+    pub fn mix_due_in(&self) -> Option<f64> {
+        let (deck, out_at) = {
+            let p = self.player.lock();
+            match &p.plan {
+                Some((_, plan)) if p.auto => (p.active, plan.out_at?),
+                _ => return None,
+            }
+        };
+        let e = self.engine.lock();
+        let d = &e.decks[deck];
+        d.playing.then(|| out_at - d.pos_secs())
+    }
+
     /// Test runs (DECKIFY_DEBUG_DIR): what the player and engine think, once a second.
     fn debug_dump(&self) {
         let Some(dir) = std::env::var_os("DECKIFY_DEBUG_DIR") else { return };
@@ -2201,9 +2268,26 @@ impl Core {
                 "next": p.next_index(true).and_then(|i| p.queue.get(i)).map(|s| s.title.clone()),
             }))
         };
-        let snap = self.engine.lock().snapshot();
+        // Which parts of each deck's stems are separated ('#' per 50th of the track) and where
+        // the playhead is in that.
+        let (snap, stems) = {
+            let e = self.engine.lock();
+            let stems: Vec<serde_json::Value> = e
+                .decks
+                .iter()
+                .map(|d| match &d.stems {
+                    None => serde_json::Value::Null,
+                    Some(st) => {
+                        let map: String = (0..50).map(|i| if st.ready_at(st.frames * (2 * i + 1) / 100) { '#' } else { '.' }).collect();
+                        let at = (d.pos_secs().max(0.0) * crate::audio::stems::RATE as f64) as usize;
+                        serde_json::json!({ "map": map, "at": at as f64 / st.frames.max(1) as f64, "here": st.ready_at(at) })
+                    }
+                })
+                .collect();
+            (e.snapshot(), stems)
+        };
         let share = crate::share::status(self).url;
-        let v = serde_json::json!({ "player": view, "engine": snap, "extra": extra, "share_url": share });
+        let v = serde_json::json!({ "player": view, "engine": snap, "extra": extra, "share_url": share, "stems": stems });
         let path = std::path::Path::new(&dir).join("state.json");
         let _ = std::fs::write(path.with_extension("tmp"), v.to_string()).and_then(|_| std::fs::rename(path.with_extension("tmp"), &path));
     }
@@ -3159,6 +3243,33 @@ mod tests {
             }));
         }
         e
+    }
+
+    #[test]
+    fn removing_an_artist_keeps_the_playing_song_and_its_place() {
+        let song = |id: &str, artist: &str, aid: Option<&str>| -> Song {
+            let mut v = serde_json::json!({ "id": id, "title": id, "artist": artist });
+            if let Some(a) = aid {
+                v["artistId"] = serde_json::json!(a);
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        let q = vec![
+            song("1", "Halsey", Some("h")),
+            song("2", "Tool", Some("t")),
+            song("3", "Halsey", Some("h")), // playing
+            song("4", "halsey ", None),      // a local file: only the name to go by
+            song("5", "Halsey & Friends", Some("x")),
+            song("6", "Renamed on this album", Some("h")),
+        ];
+        let by = |s: &Song| song_is_by(s, Some("h"), Some("halsey"));
+        let (kept, index) = queue_without(q.clone(), Some(2), by);
+        assert_eq!(kept.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["2", "3", "5"]);
+        assert_eq!(index, Some(1), "the playing song is still the current one");
+        // Nothing playing: all of theirs go.
+        let (kept, index) = queue_without(q, None, by);
+        assert_eq!(kept.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["2", "5"]);
+        assert_eq!(index, None);
     }
 
     #[test]

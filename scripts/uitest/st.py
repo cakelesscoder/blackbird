@@ -10,3 +10,6 @@ print(f" xfader={e['crossfader']:.2f} mix_progress={e.get('mix_progress')}")
 print(f" automix={json.dumps(p['automix'])}")
 print(f" extra={ {k:v for k,v in x.items() if k not in ('plan','next')} }")
 if len(sys.argv)>1: print(' plan=',x['plan'])
+for i,s in enumerate(d.get('stems') or []):
+    if s: print(f" stems {'AB'[i]}: [{s['map']}] playhead at {s['at']*100:.0f}% ready_here={s['here']}")
+    else: print(f" stems {'AB'[i]}: none")

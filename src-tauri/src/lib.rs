@@ -128,6 +128,7 @@ pub fn run() {
             commands::queue_clear,
             commands::queue_insert,
             commands::queue_remove_many,
+            commands::queue_remove_artist,
             commands::queue_move_many,
             commands::queue_clear_played,
             commands::queue_shuffle_upcoming,

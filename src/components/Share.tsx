@@ -146,7 +146,7 @@ function CastPop({ up }: { up: boolean }) {
           <div>
             <b>{active.device?.name}</b>
             <div className="hint">
-              {active.state === "connecting" ? "Connecting…" : active.lag != null ? <>Playing <b className={active.lag > 2.5 ? "lag-bad" : active.lag > 1.2 ? "lag-mid" : "lag-ok"}>{active.lag.toFixed(1)} s</b> behind</> : "Playing the live mix · measuring delay…"}
+              {active.state === "connecting" ? "Connecting…" : active.lag != null ? <>Playing <b className={(active.drift ?? 0) > 4 ? "lag-bad" : (active.drift ?? 0) > 2 ? "lag-mid" : "lag-ok"} title={active.drift != null && active.drift > 0.5 ? `It started ${(active.lag - active.drift).toFixed(1)} s behind (its own buffer) and has slipped another ${active.drift.toFixed(1)} s` : "The speaker's own buffer"}>{active.lag.toFixed(1)} s</b> behind</> : "Playing the live mix · measuring delay…"}
             </div>
           </div>
           <div className="cast-now-acts">
@@ -176,7 +176,7 @@ function CastPop({ up }: { up: boolean }) {
         <span>Mute this computer while casting</span>
       </label>
       <div className="row">
-        <span title="Low latency: the speaker plays closest to live, so controls feel quicker. Smooth: a bigger head start that rides out shaky Wi-Fi.">Playback</span>
+        <span title="Low latency: about 2 s behind live, so controls feel quicker. Smooth: about 5 s behind, with a bigger cushion that rides out shaky Wi-Fi and never restarts on its own.">Playback</span>
         <div className="seg mini">
           <button className={!smooth ? "on" : ""} onClick={() => cmd.setCastSmooth(false)}>Low latency</button>
           <button className={smooth ? "on" : ""} onClick={() => cmd.setCastSmooth(true)}>Smooth</button>
@@ -186,7 +186,7 @@ function CastPop({ up }: { up: boolean }) {
         <input type="checkbox" checked={meta} onChange={(e) => cmd.setCastReload(e.target.checked)} />
         <span>Update the song shown on the speaker <span className="dim">(cuts into transitions)</span></span>
       </label>
-      <p className="hint">Sends the whole live mix (transitions, EQ and effects) as a high-quality MP3 stream. Speakers and TVs add their own buffer, so manual moves are heard a moment later; Mix and Auto DJ transitions are timed to the beat, so they land right regardless. In Low latency mode Deckify keeps the delay from creeping up, and jumps the speaker back to live if it drifts past 2.5 s.</p>
+      <p className="hint">Sends the whole live mix (transitions, EQ and effects) as a high-quality MP3 stream. Speakers and TVs add their own buffer, so manual moves are heard a moment later; Mix and Auto DJ transitions are timed to the beat, so they land right regardless. If the speaker stalls and falls well behind in Low latency mode, Deckify jumps it back to live (a short gap), but never around a transition; Resync does the same on demand.</p>
       {cast?.state === "error" && cast.error && <p className="hint err">Last attempt: {cast.error}</p>}
     </div>
   );

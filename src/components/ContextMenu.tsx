@@ -20,6 +20,8 @@ export async function menuSongs(m: Menu): Promise<Song[]> {
   return [];
 }
 
+const NO_SONGS: Song[] = [];
+
 export const spotifyUrl = (s: { title?: string; name?: string; artist?: string }) =>
   "https://open.spotify.com/search/" + encodeURIComponent([s.title ?? s.name, s.artist].filter(Boolean).join(" "));
 
@@ -30,6 +32,8 @@ export function ContextMenu() {
   const downloads = useApp((s) => s.downloads);
   const server = useApp((s) => !!s.session);
   const lists = useApp((s) => s.playlists);
+  const queue = useApp((s) => s.player?.queue) ?? NO_SONGS;
+  const queueAt = useApp((s) => s.player?.index ?? null);
   const go = useApp((s) => s.go);
   const toast = useApp((s) => s.toast);
   const ref = useRef<HTMLDivElement>(null);
@@ -95,6 +99,19 @@ export function ContextMenu() {
   const allDownloaded = songs.length > 0 && songs.every((s) => downloads.has(s.id));
   const serverSongs = m.album ? !isLocal(m.album.id) : m.artist ? !isLocal(m.artist.id) : !!m.playlist || songs.some((s) => !isLocal(s.id));
   const starredSong = one?.starred;
+  // Whose songs "remove this artist from the queue" would take out: the menu's artist, or
+  // the artist of the queue rows it was opened on (when they're all by the same one).
+  const who = m.artist
+    ? { id: isLocal(m.artist.id) ? null : m.artist.id, name: m.artist.name }
+    : m.queueIndices?.length && songs.length && songs[0].artist && songs.every((s) => s.artist === songs[0].artist)
+      ? { id: songs.every((s) => s.artistId && s.artistId === songs[0].artistId) ? songs[0].artistId! : null, name: songs[0].artist }
+      : null;
+  const whoName = who?.name.trim().toLowerCase();
+  const byWho = who ? queue.filter((s, i) => i !== queueAt && ((who.id != null && s.artistId === who.id) || (s.artist ?? "").trim().toLowerCase() === whoName)).length : 0;
+  const removeArtist = act(async () => {
+    const n = await cmd.queueRemoveArtist(who!.id, who!.name);
+    toast(n ? `Removed ${n} song${n === 1 ? "" : "s"} by ${who!.name} from the queue` : `Nothing by ${who!.name} left in the queue`);
+  });
   const pickPlaylist = (id: string, name: string) =>
     withSongs(async (s) => {
       await playlists.add(id, s);
@@ -126,6 +143,7 @@ export function ContextMenu() {
           <Item icon={<INext size={14} />} onClick={act(() => cmd.queueMoveMany(m.queueIndices!, null))}>Play next</Item>
           <Item icon={<IQueue size={14} />} onClick={act(() => cmd.queueMoveMany(m.queueIndices!, useApp.getState().player?.queue.length ?? 0))}>Move to end</Item>
           <Item icon={<ITrash size={14} />} onClick={act(() => cmd.queueRemoveMany(m.queueIndices!))}>Remove from queue{m.queueIndices.length > 1 ? ` (${m.queueIndices.length})` : ""}</Item>
+          {who && byWho > 1 && <Item icon={<IArtist size={14} />} onClick={removeArtist}>Remove all by {who.name} ({byWho})</Item>}
         </>
       ) : (
         <>
@@ -138,6 +156,7 @@ export function ContextMenu() {
             toast(n ? `Mixed ${n} song${n === 1 ? "" : "s"} into the queue` : "Already in the queue");
           })}>Mix into queue</Item>
           {m.queueIndex != null && <Item icon={<ITrash size={14} />} onClick={act(() => cmd.queueRemove(m.queueIndex!))}>Remove from queue</Item>}
+          {m.artist && byWho > 0 && <Item icon={<ITrash size={14} />} onClick={removeArtist}>Remove from queue ({byWho})</Item>}
           {(one || m.artist) && <Item icon={<IMix size={14} />} onClick={startRadio}>Start radio</Item>}
         </>
       )}

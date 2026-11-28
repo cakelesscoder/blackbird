@@ -20,7 +20,7 @@ use crate::player::Core;
 type Chunk = Arc<Vec<u8>>;
 
 /// Most audio a new listener can be given straight away (see `subscribe`).
-const BACKLOG_SECS: usize = 2;
+const BACKLOG_SECS: usize = 4;
 const MP3_KBPS: usize = 256;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

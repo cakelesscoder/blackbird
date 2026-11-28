@@ -136,7 +136,7 @@ export interface Lyrics { source: string; synced: boolean; instrumental: boolean
 export interface SharePerms { queue: boolean; playback: boolean; mix: boolean }
 export interface ShareStatus { on: boolean; url: string | null; qr_svg: string | null; perms: SharePerms; clients: string[]; listeners: number; firewall: string | null; subnet: string | null }
 export interface CastDevice { id: string; name: string; model: string; host: string; port: number }
-export interface CastStatus { state: "idle" | "connecting" | "playing" | "error"; device: CastDevice | null; error: string | null; volume: number; mute_local: boolean; lag: number | null }
+export interface CastStatus { state: "idle" | "connecting" | "playing" | "error"; device: CastDevice | null; error: string | null; volume: number; mute_local: boolean; lag: number | null; drift: number | null }
 
 export interface StemJob {
   song_id: string;
@@ -249,6 +249,8 @@ export const cmd = {
   queueClear: () => invoke("queue_clear"),
   queueInsert: (songs: Song[], at: number) => invoke("queue_insert", { songs, at }),
   queueRemoveMany: (indices: number[]) => invoke("queue_remove_many", { indices }),
+  /** Take every song by an artist out of the queue (the one playing stays); how many went. */
+  queueRemoveArtist: (id: string | null, name: string | null) => invoke<number>("queue_remove_artist", { id, name }),
   /** Move entries so they start at `to` (current positions); null = right after the playing song. */
   queueMoveMany: (indices: number[], to: number | null) => invoke("queue_move_many", { indices, to }),
   queueClearPlayed: () => invoke("queue_clear_played"),
