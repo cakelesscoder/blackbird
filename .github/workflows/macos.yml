@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to build and attach to (e.g. v0.3.6)
+        description: Release tag to attach to (e.g. v0.3.6); builds the branch the run is started on
         required: true
 
 permissions:
@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: ${{ github.event.release.tag_name || github.sha }}
 
       - uses: actions/setup-node@v4
         with:
