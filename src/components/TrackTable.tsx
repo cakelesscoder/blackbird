@@ -83,10 +83,11 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
       artist: (a, b) => str(a.artist).localeCompare(str(b.artist)) || str(a.album).localeCompare(str(b.album)) || (a.track ?? 0) - (b.track ?? 0),
       album: (a, b) => str(a.album).localeCompare(str(b.album)) || (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.track ?? 0) - (b.track ?? 0),
       // Untagged always last; then along the genre tree, artist and album within a genre.
+      // (Tree keys compare by code unit: off-tree tags are "~/…", which a locale compare would put first.)
       genre: (a, b) => {
         const x = a.genre ? gkeys[a.genre] ?? `~${str(a.genre)}` : null, y = b.genre ? gkeys[b.genre] ?? `~${str(b.genre)}` : null;
         if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
-        return (x.localeCompare(y) || str(a.genre).localeCompare(str(b.genre))) * sort.dir || str(a.artist).localeCompare(str(b.artist)) || str(a.album).localeCompare(str(b.album)) || (a.track ?? 0) - (b.track ?? 0);
+        return ((x < y ? -1 : x > y ? 1 : 0) || str(a.genre).localeCompare(str(b.genre))) * sort.dir || str(a.artist).localeCompare(str(b.artist)) || str(a.album).localeCompare(str(b.album)) || (a.track ?? 0) - (b.track ?? 0);
       },
       // Unknown BPMs / keys always last, whichever way round.
       bpm: (a, b) => { const x = bpmOf(a), y = bpmOf(b); return x == null ? (y == null ? 0 : 1) : y == null ? -1 : (x - y) * sort.dir; },

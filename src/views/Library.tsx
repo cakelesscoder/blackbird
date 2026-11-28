@@ -188,9 +188,9 @@ export function Artists() {
     [],
   );
   const [filter, setFilter] = useState("");
-  if (!data) return <div className="page"><Loading error={error} /></div>;
-  // Big libraries: typing stays instant, the list catches up.
+  // Big libraries: typing stays instant, the list catches up. (Hooks stay above the early return.)
   const f = useDeferredValue(filter).toLowerCase();
+  if (!data) return <div className="page"><Loading error={error} /></div>;
   return (
     <div className="page">
       <div className="page-head">
@@ -456,9 +456,8 @@ const SONG_SORTS: [SongSort, string][] = [["added", "Recently added"], ["title",
 
 /** Lower-cased search text per song, built once as songs arrive. */
 const hayOf = new WeakMap<Song, string>();
-/** Case-insensitive, number-aware text order; and the default order for genre tree keys. */
+/** Case-insensitive, number-aware text order. */
 const byText = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
-const byKey = new Intl.Collator();
 
 /** Every song in the library: sortable, filterable, loads in the background. */
 export function Songs() {
@@ -535,7 +534,7 @@ export function Songs() {
       genre: (a, b) => {
         const x = a.genre ? gkeys?.[a.genre] ?? `~${a.genre.toLowerCase()}` : null, y = b.genre ? gkeys?.[b.genre] ?? `~${b.genre.toLowerCase()}` : null;
         if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
-        return byKey.compare(x, y) || c(a.genre, b.genre) || cmp.artist(a, b);
+        return (x < y ? -1 : x > y ? 1 : 0) || c(a.genre, b.genre) || cmp.artist(a, b);
       },
     };
     v.sort(cmp[applied]);

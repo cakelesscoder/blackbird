@@ -407,7 +407,7 @@ fn dispatch(core: &Arc<Core>, state: &Shared, b: &Binding, value: u8) {
             }
         }
         "mix_to" => {
-            let _ = core.engine.lock().mix_to(d, 16.0, crate::audio::engine::MixStyle::BassSwap);
+            let _ = core.mix_to(d, 16.0, crate::audio::engine::MixStyle::BassSwap);
         }
         "record" => core.toggle_recording(),
         a if a.starts_with("hotcue") => {

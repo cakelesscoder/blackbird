@@ -70,26 +70,37 @@ Electronic | electronica, electronic music, edm, dance, electro dance
     Rawstyle
     Hardcore | happy hardcore, uk hardcore
     Gabber
+    Breakcore
+    Darkcore
+    Rave | new rave, new beat
   Bass Music | bass
     Future Bass
+    Drumstep
     Trap | edm trap, festival trap
     Moombahton
     Wave
     Phonk
   Downtempo | chill, chillout, chill out
     Ambient
+    Drone | dark ambient, ritual ambient
     Trip Hop | triphop, trip-hop
     Lo-Fi | lofi, lo fi, lofi hip hop, chillhop
     Chillwave
+    Illbient
+    Folktronica
+    Leftfield
   Synthwave | retrowave, outrun
     Darksynth
     Vaporwave
   Electro
     Electroclash
+    Club | club music
   IDM | intelligent dance music
     Glitch
     Experimental Electronic
     Braindance
+    Electroacoustic | experimental, noise, avant-garde
+    EBM | electronic body music, electro-industrial
   Electronic Pop
     Synthpop | synth pop, synth-pop
     Electropop | electro pop
@@ -121,6 +132,9 @@ Rock | rock music, rock and roll, rock n roll
     Skate Punk
     Hardcore Punk
     Post-Punk | post punk
+    Coldwave | cold wave, darkwave, dark wave
+    Gothic Rock | gothic, goth, goth rock
+    Horror Punk
     Emo
     Ska Punk
   Classic Rock
@@ -129,7 +143,10 @@ Rock | rock music, rock and roll, rock n roll
     Southern Rock
     Glam Rock | glam
     Psychedelic Rock | psychedelic, psych rock
-  Progressive Rock | prog, prog rock
+    Neo-Psychedelia | neo psychedelia, heavy psych, psychedelic pop
+    Krautrock
+    AOR | arena rock
+  Progressive Rock | prog, prog rock, progressive
     Art Rock
     Math Rock
     Post-Rock | post rock
@@ -152,6 +169,7 @@ Metal | heavy metal
     Alternative Metal | alt metal
     Industrial Metal | industrial
     Djent
+    Rap Metal | rapcore, rap rock
   Progressive Metal | prog metal
   Symphonic Metal
 Hip Hop | hip-hop, hiphop, rap, rap music
@@ -163,6 +181,9 @@ Hip Hop | hip-hop, hiphop, rap, rap music
   Conscious Hip Hop | conscious rap
   Alternative Hip Hop | alternative rap
   Old School Hip Hop | old school
+  Horrorcore
+  Turntablism
+  Southern Hip Hop | dirty south
   Emo Rap
   Pop Rap
 R&B and Soul | rnb, r and b, rhythm and blues
@@ -174,6 +195,7 @@ R&B and Soul | rnb, r and b, rhythm and blues
   Funk
     P-Funk
   Disco
+    Boogie
   Gospel
 Jazz
   Bebop
@@ -215,11 +237,15 @@ World | world music
   Afrobeat | afrobeats
   Amapiano
   Celtic
+  Mariachi
+  Cabaret | dark cabaret, music hall
 Classical | classical music
   Baroque
   Romantic
   Contemporary Classical | modern classical, neoclassical, neo-classical
   Opera
+  Impressionism
+  Minimalism | post-minimalism, post minimalism
 Soundtrack | score, film score, ost, video game music, game soundtrack
   Film Score
   Video Game | vgm, chiptune
@@ -314,13 +340,15 @@ fn place(genre: &str) -> (Vec<String>, bool) {
     if let Some(&id) = t.by_name.get(&g) {
         return (t.nodes[id].path.clone(), true);
     }
-    // The longest known name inside it, on word boundaries: "melodic deep house" → deep house.
+    // A known name inside it, on word boundaries. The last words are the genre and the ones
+    // before describe it ("melodic deep house" → deep house, "industrial hip hop" → hip hop),
+    // so a name the tag ends with wins; otherwise the longest one anywhere in it.
     let padded = format!(" {g} ");
     let best = t
         .by_name
         .iter()
         .filter(|(name, _)| name.len() >= 3 && padded.contains(&format!(" {name} ")))
-        .max_by_key(|(name, id)| (name.len(), t.nodes[**id].path.len()));
+        .max_by_key(|(name, id)| (padded.ends_with(&format!(" {name} ")), name.len(), t.nodes[**id].path.len()));
     match best {
         Some((_, &id)) => {
             let mut p = t.nodes[id].path.clone();
@@ -425,6 +453,11 @@ mod tests {
         assert_eq!(distance("Zydeco Stomp", "Zydeco"), 2, "shares a word");
         assert_eq!(distance("Zydeco Stomp", "Polka"), 4);
         assert_eq!(distance("Bubblegum Bass", "Bubblegum Something"), 2);
+        // The last words name the genre: these belong with hip hop / R&B, not metal / rock.
+        assert_eq!(family("Industrial Hip Hop").as_deref(), Some("Hip Hop"));
+        assert_eq!(family("Alternative R&B").as_deref(), Some("R&B and Soul"));
+        assert_eq!(family("Experimental Rock").as_deref(), Some("Rock"));
+        assert_eq!(family("Gothic").as_deref(), Some("Rock"));
     }
 
     #[test]

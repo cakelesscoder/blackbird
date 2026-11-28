@@ -254,6 +254,7 @@ export const cmd = {
   queueClearPlayed: () => invoke("queue_clear_played"),
   queueShuffleUpcoming: () => invoke("queue_shuffle_upcoming"),
   next: () => invoke("next"),
+  debugFlags: () => invoke<string[]>("debug_flags"),
   flowOrder: (songs: Song[]) => invoke<Song[]>("flow_order", { songs }),
   skipDeck: (deck: number) => invoke("skip_deck", { deck }),
   prev: () => invoke("prev"),

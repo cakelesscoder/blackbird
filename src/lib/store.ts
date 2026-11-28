@@ -175,6 +175,8 @@ async function fetchWave(deck: number, loadId: number) {
 }
 
 export async function initStore() {
+  // Test runs only: hide parts of the interface to measure their cost.
+  cmd.debugFlags().then((f) => f.forEach((x) => document.body.classList.add(`dbg-${x}`))).catch(() => {});
   const [session, player, snap] = await Promise.all([cmd.getSession(), cmd.playerState(), cmd.engineState()]);
   useApp.setState({ session, player, ready: true });
   useEngine.setState({ snap, at: performance.now() });
@@ -201,7 +203,21 @@ export async function initStore() {
     if (queueEvents === before) q = { queue: p.queue, track_info: p.track_info };
     useApp.setState({ player: { ...p, ...q } });
   });
-  await listen<EngineSnapshot>("engine", (e) => useEngine.setState({ snap: e.payload, at: performance.now() }));
+  // A deck's waveform is fetched whenever its analysis moves on. Watching the snapshots (not
+  // just the "deck-analysis" events) also covers analysis that finished while the app was
+  // starting up, before anything was listening.
+  const waveSeen = ["", ""];
+  const syncWaves = (s: EngineSnapshot) => s.decks.forEach((d, i) => {
+    const key = d.analyzed ? `${d.load_id}:${d.analysis_partial}` : "";
+    if (key && key !== waveSeen[i]) {
+      waveSeen[i] = key;
+      fetchWave(i, d.load_id);
+    }
+  });
+  await listen<EngineSnapshot>("engine", (e) => {
+    useEngine.setState({ snap: e.payload, at: performance.now() });
+    syncWaves(e.payload);
+  });
   await listen<string>("toast", (e) => useApp.getState().toast(e.payload));
   await listen<StemJob[]>("stems", (e) => useApp.setState({ stemJobs: e.payload }));
   await listen<{ running: boolean; done: number; total: number; current: string | null; failed: number }>("analyse", (e) => useApp.setState({ analysing: e.payload.running ? e.payload : null }));

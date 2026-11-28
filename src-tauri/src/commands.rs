@@ -153,6 +153,12 @@ pub fn queue_clear(core: S<'_>) {
     core.queue_clear()
 }
 
+/// Test runs: parts of the interface to hide (DECKIFY_DEBUG_FLAGS=nojog,nowave…), for measuring what costs what.
+#[tauri::command]
+pub fn debug_flags() -> Vec<String> {
+    std::env::var("DECKIFY_DEBUG_FLAGS").map(|v| v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect()).unwrap_or_default()
+}
+
 /// Order songs so each transition mixes smoothly (tempo, key, artist variety).
 #[tauri::command]
 pub fn flow_order(core: S<'_>, songs: Vec<Song>) -> Vec<Song> {
@@ -311,7 +317,7 @@ pub fn mix_to(core: S<'_>, to: usize, bars: f64, style: String) -> R<f64> {
         "filter" => MixStyle::Filter,
         _ => MixStyle::Fade,
     };
-    core.engine.lock().mix_to(check_deck(to)?, bars.clamp(0.5, 64.0), style).map_err(|e| e.to_string())
+    core.mix_to(check_deck(to)?, bars.clamp(0.5, 64.0), style).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -596,13 +602,12 @@ pub fn pywal_wallpaper() -> R<tauri::ipc::Response> {
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// Debug builds only: lets the dev control hook report back into the dev log.
+/// Lets the dev control hook (DECKIFY_CTL) report back into the log.
 #[tauri::command]
 pub fn dev_log(msg: String) {
-    #[cfg(debug_assertions)]
-    eprintln!("[ui] {msg}");
-    #[cfg(not(debug_assertions))]
-    let _ = msg;
+    if cfg!(debug_assertions) || std::env::var_os("DECKIFY_CTL").is_some() {
+        eprintln!("[ui] {msg}");
+    }
 }
 
 // ---------- lyrics ----------

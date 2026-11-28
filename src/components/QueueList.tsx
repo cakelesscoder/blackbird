@@ -13,7 +13,7 @@ import { playlists, promptText } from "../lib/playlists";
  * drag to reorder (the whole selection moves), Delete to remove, right-click for
  * "Play next". Shows cached BPM and key so you can line up an Auto DJ set.
  */
-const ROW = 44, ROW_COMPACT = 32;
+const ROW = 44, ROW_COMPACT = 40;
 
 /** What a row needs from the parent that changes (handlers live in a ref, so rows stay memoised). */
 interface Handlers {
@@ -84,9 +84,11 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     const el = ref.current;
     if (!el || idx < 0) return;
+    // What's coming up matters most: when the playing row has left the view (or sits too low
+    // to show the next few), put it near the top with one played row above it.
     const top = idx * rowH;
-    if (top < el.scrollTop) el.scrollTop = top;
-    else if (top + rowH > el.scrollTop + el.clientHeight) el.scrollTop = top + rowH - el.clientHeight;
+    const room = el.clientHeight - Math.min(4 * rowH, el.clientHeight / 2);
+    if (top < el.scrollTop || top > el.scrollTop + room) el.scrollTop = Math.max(0, top - rowH);
   }, [idx, rowH]);
 
   const selected = () => queue.map((s, i) => (sel.has(keyOf(s, i)) ? i : -1)).filter((i) => i >= 0);

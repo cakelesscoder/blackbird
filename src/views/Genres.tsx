@@ -82,13 +82,14 @@ export function Genres() {
   const families = useMemo(() => {
     if (!genres) return [];
     const by = new Map<string, Genre[]>();
-    const sorted = [...genres].filter((g) => !q || g.value.toLowerCase().includes(q)).sort((a, b) => (info[a.value]?.[0] ?? "~").localeCompare(info[b.value]?.[0] ?? "~") || a.value.localeCompare(b.value));
+    const sorted = [...genres].filter((g) => !q || g.value.toLowerCase().includes(q)).sort((a, b) => { const x = info[a.value]?.[0] ?? "~", y = info[b.value]?.[0] ?? "~"; return (x < y ? -1 : x > y ? 1 : 0) || a.value.localeCompare(b.value); });
     for (const g of sorted) {
       const f = info[g.value]?.[1] ?? "Other";
       if (!by.has(f)) by.set(f, []);
       by.get(f)!.push(g);
     }
-    return [...by.entries()];
+    // Tags that aren't on the tree go last.
+    return [...by.entries()].sort((x, y) => +(x[0] === "Other") - +(y[0] === "Other"));
   }, [genres, info, q]);
 
   const matched = useMemo(() => {

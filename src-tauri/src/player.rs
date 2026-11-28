@@ -101,6 +101,10 @@ pub struct Player {
     plan: Option<(u64, MixPlan)>,
     /// The outgoing deck's tempo ramp has been started for this incoming load id.
     ramped: Option<u64>,
+    /// Key lock the Auto DJ switched on for a big tempo ramp (switched off again when the deck is reused).
+    auto_keylock: [bool; 2],
+    /// What the UI last heard about the planned mix (to send updates when it changes).
+    automix_sig: u64,
     seen_seq: u64,
     bad: HashSet<String>,
     scrobble: [ScrobbleState; 2],
@@ -208,12 +212,28 @@ pub struct TrackInfoView {
 }
 
 pub const HOTCUES: usize = 8;
+/// How many "player" and "queue" events have gone out (shown in the test dump).
+static EMITS: [std::sync::atomic::AtomicU64; 2] = [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
+/// Tempo changes beyond this (3 %) get key lock from the Auto DJ so the pitch doesn't move.
+const KEYLOCK_OVER: f64 = 1.03;
 /// Mix length when the crossfade is left on automatic in DJ mode.
 const AUTO_MIX_SECS: f64 = 16.0;
 
 impl Player {
     /// Analysis (BPM, beat grid, waveform, silence trim) is only worth its CPU
     /// when DJing or auto-mixing. Plain listening skips it entirely.
+    /// Fingerprint of what the UI shows about the planned mix.
+    fn automix_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        if let Some((id, m)) = self.plan.as_ref().filter(|_| self.auto && self.mix_secs() >= 0.5) {
+            let q = |x: f64| (x * 4.0).round() as i64;
+            (id, m.out_at.map(q), q(m.start_secs), q(m.secs), m.sync, m.target_bpm.map(|b| (b * 10.0).round() as i64)).hash(&mut h);
+            (m.lead_tempo.is_some(), self.ramped == Some(*id), format!("{:?}", m.style), &m.reason, self.active).hash(&mut h);
+        }
+        h.finish()
+    }
+
     /// Crossfade length the Auto DJ works with. 0 in the setting means automatic: in DJ mode
     /// a ~16 s mix (rounded to whole bars, points picked from the tracks), gapless when listening.
     fn mix_secs(&self) -> f64 {
@@ -249,6 +269,8 @@ impl Player {
             advancing: None,
             plan: None,
             ramped: None,
+            auto_keylock: [false; 2],
+            automix_sig: 0,
             seen_seq: 0,
             bad: HashSet::new(),
             scrobble: [ScrobbleState::default(); 2],
@@ -607,7 +629,9 @@ impl Core {
         };
         let changed = *last != sig;
         *last = sig;
+        EMITS[0].fetch_add(1, Ordering::Relaxed);
         if changed {
+            EMITS[1].fetch_add(1, Ordering::Relaxed);
             let mut full = self.player_view();
             let q = QueueView { queue: std::mem::take(&mut full.queue), track_info: std::mem::take(&mut full.track_info) };
             let _ = self.app.emit("queue", &q);
@@ -704,6 +728,19 @@ impl Core {
         let cancel = Arc::new(AtomicBool::new(false));
         p.deck_cancel[deck] = Some(cancel.clone());
         p.deck_load[deck] = load_id;
+        {
+            // The Auto DJ reuses a deck: back to the track's own tempo (the last mix may have left
+            // it ramped). Key lock goes off again if the Auto DJ was the one that turned it on.
+            let mut e = self.engine.lock();
+            if !matches!(kind, LoadKind::Manual) && !e.decks[deck].playing {
+                e.set_tempo(deck, 1.0);
+            }
+            if std::mem::take(&mut p.auto_keylock[deck]) {
+                let old = e.set_keylock(deck, None);
+                drop(e);
+                drop(old);
+            }
+        }
         let pending = |idx: usize| Pending { deck, load_id, index: idx, song_id: song.id.clone() };
         match kind {
             LoadKind::Preload => p.preload = index.map(pending),
@@ -2069,15 +2106,7 @@ impl Core {
             let mut p = self.player.lock();
             p.settings.crossfade = secs.clamp(0.0, 30.0);
             p.settings.sync_mix = sync;
-            // An armed gapless handoff / pending fade should be re-planned with the new setting.
-            if p.advancing.is_some() {
-                let mut e = self.engine.lock();
-                let started = matches!(&e.transition, Some(t) if matches!(t.kind, crate::audio::engine::TransitionKind::Fade { started: true, .. }));
-                if !started {
-                    e.cancel_transition();
-                    p.advancing = None;
-                }
-            }
+            self.replan_pending(&mut p);
         }
         self.save_settings();
         self.emit_player();
@@ -2090,8 +2119,83 @@ impl Core {
         self.emit_player();
     }
 
+    /// The Mix button: a beat-matched transition into `to`. A big tempo difference gets key lock
+    /// on both decks for the mix (off again when the Auto DJ reuses the deck), so the incoming
+    /// track isn't pitched up or down while the tempos travel.
+    pub fn mix_to(&self, to: usize, bars: f64, style: crate::audio::engine::MixStyle) -> Result<f64, &'static str> {
+        let from = 1 - to;
+        let (ratio, rate, locked) = {
+            let e = self.engine.lock();
+            let r = match (e.decks[from].live_bpm(), e.decks[to].bpm()) {
+                (Some(ob), Some(ib)) => octave_ratio(ob, ib),
+                _ => 1.0,
+            };
+            (r, e.out_rate, [e.decks[0].keylock, e.decks[1].keylock])
+        };
+        let big = ratio.ln().abs() > KEYLOCK_OVER.ln();
+        let mut fresh: Vec<(usize, Box<signalsmith_stretch::Stretch>)> = Vec::new();
+        if big {
+            for d in 0..2 {
+                if !locked[d] {
+                    fresh.push((d, Box::new(signalsmith_stretch::Stretch::preset_default(2, rate))));
+                }
+            }
+        }
+        let mut p = self.player.lock();
+        let mut e = self.engine.lock();
+        for (d, st) in fresh {
+            if !e.decks[d].keylock {
+                let old = e.set_keylock(d, Some(st));
+                drop(old);
+                p.auto_keylock[d] = true;
+            }
+        }
+        e.mix_to(to, bars, style)
+    }
+
+    /// Test runs (DECKIFY_DEBUG_DIR): what the player and engine think, once a second.
+    fn debug_dump(&self) {
+        let Some(dir) = std::env::var_os("DECKIFY_DEBUG_DIR") else { return };
+        let (view, extra) = {
+            let p = self.player.lock();
+            let plan = p.plan.as_ref().map(|(id, m)| format!("{id}: {m:?}"));
+            (p.view_with(false), serde_json::json!({
+                "ramped": p.ramped, "advancing": p.advancing.as_ref().map(|a| a.load_id), "preload": p.preload.as_ref().map(|a| a.load_id),
+                "takeover": p.takeover.is_some(), "plan": plan, "auto_keylock": p.auto_keylock, "queue_len": p.queue.len(),
+                "player_emits": EMITS[0].load(Ordering::Relaxed), "queue_emits": EMITS[1].load(Ordering::Relaxed),
+                "next": p.next_index(true).and_then(|i| p.queue.get(i)).map(|s| s.title.clone()),
+            }))
+        };
+        let snap = self.engine.lock().snapshot();
+        let v = serde_json::json!({ "player": view, "engine": snap, "extra": extra });
+        let path = std::path::Path::new(&dir).join("state.json");
+        let _ = std::fs::write(path.with_extension("tmp"), v.to_string()).and_then(|_| std::fs::rename(path.with_extension("tmp"), &path));
+    }
+
+    /// The transition settings changed: an armed gapless handoff or a mix that hasn't begun
+    /// is planned again with the new settings, and a tempo ramp towards it is undone.
+    fn replan_pending(&self, p: &mut Player) {
+        let mut e = self.engine.lock();
+        if p.advancing.is_some() {
+            let started = matches!(&e.transition, Some(t) if matches!(t.kind, crate::audio::engine::TransitionKind::Fade { started: true, .. }));
+            if started {
+                return;
+            }
+            e.cancel_transition();
+            p.advancing = None;
+        }
+        p.plan = None;
+        if p.ramped.take().is_some() && e.transition.is_none() {
+            e.glide_tempo(p.active, 1.0, 4.0);
+        }
+    }
+
     pub fn set_dj_mode(self: &Arc<Self>, on: bool) {
-        self.player.lock().settings.dj_mode = on;
+        {
+            let mut p = self.player.lock();
+            p.settings.dj_mode = on;
+            self.replan_pending(&mut p);
+        }
         if !on {
             // Back to plain listening: the queue drives the decks again.
             self.set_auto(true);
@@ -2292,8 +2396,13 @@ impl Core {
                 let mut spectrum: Option<(u32, crate::audio::spectrum::Spectrum)> = None;
                 let mut saved = (0u64, String::new());
                 let mut last_save = Instant::now();
+                let mut last_debug = Instant::now();
                 loop {
                     me.flush_settings(false);
+                    if last_debug.elapsed() >= Duration::from_secs(1) {
+                        last_debug = Instant::now();
+                        me.debug_dump();
+                    }
                     if last_save.elapsed() >= Duration::from_secs(3) {
                         last_save = Instant::now();
                         me.save_resume(&mut saved);
@@ -2333,6 +2442,7 @@ impl Core {
         let mut changed = false;
         let mut load: Option<(usize, Song, LoadKind, usize)> = None;
         let mut scrobbles: Vec<(String, bool)> = Vec::new();
+        let mut stale_stretch = Vec::new();
         let mut radio: Option<Song> = None;
         let busy;
         {
@@ -2517,7 +2627,15 @@ impl Core {
                                                 let bar = e.decks[a].live_bpm().map_or(plan.bar_secs, |b| 240.0 / b.max(1.0));
                                                 let max = (1.02f64).ln() * secs / bar;
                                                 let lead = cur * (lead / cur).ln().clamp(-max, max).exp();
+                                                if (lead / cur).ln().abs() > KEYLOCK_OVER.ln() && !e.decks[a].keylock {
+                                                    // A ramp this big would audibly shift the pitch: hold the key.
+                                                    let rate = e.out_rate;
+                                                    let old = e.set_keylock(a, Some(Box::new(signalsmith_stretch::Stretch::preset_default(2, rate))));
+                                                    drop(old);
+                                                    p.auto_keylock[a] = true;
+                                                }
                                                 e.glide_tempo(a, lead, secs);
+                                                changed = true;
                                                 p.ramped = Some(lid);
                                             }
                                         }
@@ -2544,6 +2662,13 @@ impl Core {
                                             p.mix_override = None;
                                         }
                                     } else {
+                                        // Gapless: no plan to show, and no ramp left running towards one.
+                                        if p.plan.take().is_some() {
+                                            changed = true;
+                                        }
+                                        if p.ramped.take().is_some() {
+                                            e.glide_tempo(a, 1.0, 4.0);
+                                        }
                                         e.reset_mixer_channel(b);
                                         e.decks[b].pos = 0.0;
                                         e.arm_handoff(a, b);
@@ -2615,8 +2740,19 @@ impl Core {
                 }
             }
 
+            // Key lock the Auto DJ turned on isn't needed once the deck is back at its own tempo.
+            if e.transition.is_none() && p.ramped.is_none() {
+                for d in 0..2 {
+                    if p.auto_keylock[d] && e.tempo_settled(d) && (e.decks[d].tempo - 1.0).abs() < 1e-9 {
+                        p.auto_keylock[d] = false;
+                        stale_stretch.push(e.set_keylock(d, None));
+                    }
+                }
+            }
+
             busy = e.decks.iter().any(|d| d.playing) || e.transition.is_some();
         }
+        drop(stale_stretch);
 
         if let Some((deck, song, kind, idx)) = load {
             self.start_load(&mut p, deck, song, kind, Some(idx));
@@ -2629,6 +2765,11 @@ impl Core {
                 changed = true;
             }
         }
+        let fp = p.automix_fingerprint();
+        if fp != p.automix_sig {
+            p.automix_sig = fp;
+            changed = true;
+        }
         drop(p);
         self.media_update();
         if changed {
@@ -2638,7 +2779,8 @@ impl Core {
             let me = self.clone();
             tauri::async_runtime::spawn(async move { me.radio_fill(seed).await });
         }
-        if !scrobbles.is_empty() {
+        // (DECKIFY_NO_SCROBBLE: test runs don't touch the server's play history.)
+        if !scrobbles.is_empty() && std::env::var_os("DECKIFY_NO_SCROBBLE").is_none() {
             if let Some(api) = self.api.read().clone() {
                 tauri::async_runtime::spawn(async move {
                     for (id, submission) in scrobbles {
@@ -2763,16 +2905,17 @@ pub struct MixPlan {
 const FOLLOW_MAX: f64 = 0.005;
 /// Ramp length scale: 16 bars per 3 % of tempo change (16..32 bars).
 const RAMP_STEP: f64 = 0.03;
-/// Up to this difference the outgoing track ramps to the incoming tempo (with half / double
-/// time every pair of tempos is within ~41 %, so in practice always).
-const MEET_MAX: f64 = 0.45;
+/// Up to this difference the outgoing track ramps to the incoming tempo (key-locked, so the
+/// pitch stays put). Beyond it even a stretched ramp sounds wrong: those get a short filter
+/// fade on the bar instead. (Half / double time counts, so few pairs are this far apart.)
+const MEET_MAX: f64 = 0.25;
 
 /// Decide how to mix from deck `a` into deck `b` given the crossfade length the user set.
 ///
 /// - Tempos within 0.5 %: the incoming track is synced to the outgoing one.
 /// - Otherwise: the outgoing track eases to the new track's BPM over the bars
 ///   before the mix, so the incoming track plays at its own tempo from its first beat.
-/// - Beyond MEET_MAX (can't happen with half / double time): a short filtered fade on a bar line.
+/// - Beyond 25 %: a short filtered fade dropped in on a bar line.
 ///
 /// Beat-matched mixes are rounded to whole bars, start on a 4-bar boundary of the
 /// outgoing track and land the incoming one on its first downbeat after any silence.
@@ -3026,12 +3169,17 @@ mod tests {
     }
 
     #[test]
-    fn far_apart_tempos_still_beat_match() {
-        // 100 into 130 BPM: the outgoing track ramps 30 % (over 32 bars) to 130.
+    fn far_apart_tempos_ramp_up_to_a_quarter() {
+        // 100 into 120 BPM: the outgoing track ramps 20 % (key-locked) to 120.
+        let e = engine_with(100.0, 120.0, 0.0);
+        let p = plan_mix(&e, 0, 1, 12.0, true);
+        assert!(p.sync && (p.lead_tempo.unwrap() - 1.2).abs() < 1e-9);
+        assert_eq!(p.lead_secs, 45.0);
+        assert!((p.target_bpm.unwrap() - 120.0).abs() < 1e-9);
+        // 100 into 130 is too far even stretched: a short filter fade on the bar.
         let e = engine_with(100.0, 130.0, 0.0);
         let p = plan_mix(&e, 0, 1, 12.0, true);
-        assert!(p.sync && (p.lead_tempo.unwrap() - 1.3).abs() < 1e-9);
-        assert!((p.lead_secs - 32.0 * 240.0 / 100.0).abs() < 1e-6 || p.lead_secs == 45.0, "{}", p.lead_secs);
+        assert!(!p.sync && p.lead_tempo.is_none() && p.style == MixStyle::Filter && p.secs <= 6.0 && p.on_beat);
         // Beat-matching off: a plain crossfade of the requested length.
         let p = plan_mix(&e, 0, 1, 12.0, false);
         assert!(p.style == MixStyle::Fade && p.secs == 12.0 && !p.on_beat);

@@ -913,6 +913,11 @@ impl Engine {
         d.tempo_glide = None;
     }
 
+    /// No tempo glide in progress on this deck.
+    pub fn tempo_settled(&self, deck: usize) -> bool {
+        self.decks[deck].tempo_glide.is_none()
+    }
+
     pub fn glide_tempo(&mut self, deck: usize, target: f64, secs: f64) {
         let d = &mut self.decks[deck];
         let per_frame = (target - d.tempo).abs() / (secs * self.out_rate as f64).max(1.0);
@@ -1129,8 +1134,14 @@ impl Engine {
             d.filt.set(from_filter);
         }
         if let Some(t0) = t.meet_from {
-            // Ease the outgoing track back to the tempo it had before the mix.
+            // Ease the outgoing track back to the tempo it had before the mix; the incoming
+            // one (stopped) goes back to its own.
             self.glide_tempo(from, t0, 2.0);
+            // (It's fading out over a few ms; its tempo display shouldn't stay bent.)
+            let d = &mut self.decks[to];
+            d.tempo = 1.0;
+            d.tempo_glide = None;
+            d.synced = false;
         }
         self.crossfader = side(from);
     }

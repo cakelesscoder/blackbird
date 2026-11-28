@@ -484,7 +484,7 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
                 _ => MixStyle::Fade,
             };
             let bars = v["bars"].as_f64().unwrap_or(8.0).clamp(1.0, 32.0);
-            core.engine.lock().mix_to(deck()?, bars, style).map_err(|e| anyhow!(e.to_string()))?;
+            core.mix_to(deck()?, bars, style).map_err(|e| anyhow!(e.to_string()))?;
         }
         "mix_cancel" => {
             need(p.mix, "mixing")?;

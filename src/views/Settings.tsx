@@ -157,7 +157,7 @@ export function Settings() {
             <span>Separate stems automatically <span className="dim small">(every track loaded onto a deck in DJ mode, in the background, so stems are ready when you want them)</span></span>
           </label>
           <div className="set-row">
-            <span>Parallel separations <span className="dim small">(Auto: one at a time in the background, two for ones you ask for. A number runs that many at once for everything, splitting the CPU between them; free memory still caps it at ~1.1 GB each)</span></span>
+            <span title="Auto: two at once on a powerful machine (12+ threads, 16+ GB), otherwise one in the background and two for ones you ask for. A number runs that many at once, splitting the CPU between them; free memory still caps it at about 1.1 GB each.">Parallel separations</span>
             <div className="seg">
               {[0, 1, 2, 3, 4].map((n) => (
                 <button key={n} className={(player.stems_parallel ?? 0) === n ? "on" : ""} onClick={() => cmd.setStemsParallel(n)}>{n === 0 ? "Auto" : n}</button>
@@ -165,7 +165,7 @@ export function Settings() {
             </div>
           </div>
           <div className="set-row">
-            <span>DJ view <span className="dim small">(full decks, or a simple mixer for transitions and mashups)</span></span>
+            <span title="Full decks, or a simple mixer for transitions and mashups">DJ view</span>
             <div className="seg">
               <button className={djLayout === "full" ? "on" : ""} onClick={() => setDjLayout("full")}>Full decks</button>
               <button className={djLayout === "simple" ? "on" : ""} onClick={() => setDjLayout("simple")}>Simple mixer</button>

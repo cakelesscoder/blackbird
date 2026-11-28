@@ -61,7 +61,7 @@ h3 { font-size: 1em; margin: 0 0 6px; color: var(--text-dim); }
 .hsplit:hover::after { inset: calc(50% - 1px) 30%; }
 
 .panel-ctl { position: absolute; top: 5px; right: 6px; z-index: 6; display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
-.panel:hover > .panel-ctl, .panel-ctl:focus-within { opacity: 1; }
+.panel:hover > .panel-ctl, .panel-ctl:focus-visible, .panel-ctl:has(:focus-visible) { opacity: 1; }
 .panel-ctl .ctl { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; color: var(--text-dim); background: var(--panel-2); }
 .panel-ctl .ctl:hover { color: var(--text); background: var(--panel-3); }
 .panel-ctl .grip { cursor: grab; }
@@ -276,7 +276,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 /* Virtualised: fixed row heights (44 / 32 compact, matching QueueList's ROW constants). */
 .q-rows { position: relative; }
 .q-rows > .q-row { position: absolute; left: 0; right: 0; height: 44px; }
-.qlist.compact .q-rows > .q-row { height: 32px; }
+.qlist.compact .q-rows > .q-row { height: 40px; }
 .q-row { display: grid; grid-template-columns: 34px 1fr auto auto 24px; gap: 9px; align-items: center; padding: 4px 6px; border-radius: 7px; cursor: default; border-top: 2px solid transparent; }
 .q-row:hover { background: var(--panel-2); }
 .q-row.current { background: var(--accent-soft); }
@@ -1080,3 +1080,16 @@ input[type="range"]:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(
 /* Long grids: skip layout and paint for cards far off screen. */
 .grid > .card { content-visibility: auto; contain-intrinsic-block-size: auto 210px; }
 .artist-index { content-visibility: auto; contain-intrinsic-block-size: auto 240px; }
+
+/* ---------------- test runs (DECKIFY_DEBUG_FLAGS): hide parts to measure their cost ---------------- */
+body.dbg-nojog .jog { visibility: hidden; }
+body.dbg-nowave .dj-waves { display: none; }
+body.dbg-nooverview .overview { visibility: hidden; }
+body.dbg-nometer .meter { display: none; }
+body.dbg-nobar .playerbar { display: none; }
+body.dbg-noqueue .browser { display: none; }
+body.dbg-nocoach .coach { display: none; }
+body.dbg-nomixer .mixer { visibility: hidden; }
+body.dbg-nodecks .deck { visibility: hidden; }
+body.dbg-nocv .grid .card, body.dbg-nocv .artist-index { content-visibility: visible; }
+body.dbg-noambient .pb-ambient { display: none; }

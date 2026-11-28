@@ -26,8 +26,8 @@ use audio::engine::Engine;
 use player::Core;
 
 /// Dev-only test hook: if DECKIFY_CTL points at a file, each line appended to it
-/// is sent to the webview as JS to evaluate (see `window.__dd` in main.tsx).
-#[cfg(debug_assertions)]
+/// is sent to the webview as JS to evaluate (see `window.__dd` in main.tsx). The page only
+/// listens when served by the dev server, so in a packaged app this does nothing.
 fn dev_ctl(app: tauri::AppHandle) {
     use tauri::Emitter;
     let Some(path) = std::env::var_os("DECKIFY_CTL") else { return };
@@ -109,7 +109,6 @@ pub fn run() {
             {
                 *core.bus.lock() = Some(mediabus::spawn(core.clone()));
             }
-            #[cfg(debug_assertions)]
             dev_ctl(app.handle().clone());
             app.manage(core);
             Ok(())
@@ -135,6 +134,7 @@ pub fn run() {
             commands::next,
             commands::skip_deck,
             commands::flow_order,
+            commands::debug_flags,
             commands::prev,
             commands::toggle_play,
             commands::seek,
