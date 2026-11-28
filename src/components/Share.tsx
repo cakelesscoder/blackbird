@@ -176,7 +176,7 @@ function CastPop({ up }: { up: boolean }) {
         <span>Mute this computer while casting</span>
       </label>
       <div className="row">
-        <span title="Low latency: about 2 s behind live, so controls feel quicker. Smooth: about 5 s behind, with a bigger cushion that rides out shaky Wi-Fi and never restarts on its own.">Playback</span>
+        <span title="Low latency: uncompressed sound (about 1.5 Mbit/s), around 2 s behind live. Smooth: MP3, a fifth of the data with a cushion of several seconds for shaky Wi-Fi, but most Cast devices then run about 10 s behind; it never restarts on its own.">Playback</span>
         <div className="seg mini">
           <button className={!smooth ? "on" : ""} onClick={() => cmd.setCastSmooth(false)}>Low latency</button>
           <button className={smooth ? "on" : ""} onClick={() => cmd.setCastSmooth(true)}>Smooth</button>
@@ -186,7 +186,7 @@ function CastPop({ up }: { up: boolean }) {
         <input type="checkbox" checked={meta} onChange={(e) => cmd.setCastReload(e.target.checked)} />
         <span>Update the song shown on the speaker <span className="dim">(cuts into transitions)</span></span>
       </label>
-      <p className="hint">Sends the whole live mix (transitions, EQ and effects) as a high-quality MP3 stream. Speakers and TVs add their own buffer, so manual moves are heard a moment later; Mix and Auto DJ transitions are timed to the beat, so they land right regardless. If the speaker stalls and falls well behind in Low latency mode, Deckify jumps it back to live (a short gap), but never around a transition; Resync does the same on demand.</p>
+      <p className="hint">Sends the whole live mix (transitions, EQ and effects). A speaker or TV waits until it has taken in a set amount of data before it plays, so Low latency sends uncompressed sound, which fills that in about 2 s; Smooth sends MP3, which takes about 10 s. Manual moves are heard that much later; Mix and Auto DJ transitions are timed to the beat, so they land right regardless. If the speaker stalls and falls well behind in Low latency mode, Deckify jumps it back to live (a short gap), but never around a transition; Resync does the same on demand.</p>
       {cast?.state === "error" && cast.error && <p className="hint err">Last attempt: {cast.error}</p>}
     </div>
   );

@@ -1213,9 +1213,13 @@ impl Core {
     }
 
     pub fn set_cast_smooth(&self, on: bool) {
-        self.player.lock().settings.cast_smooth = on;
+        let changed = std::mem::replace(&mut self.player.lock().settings.cast_smooth, on) != on;
         self.save_settings();
         self.emit_player();
+        // The two modes are different streams: move a speaker that's playing onto the new one.
+        if changed {
+            crate::cast::resync(self);
+        }
     }
 
     pub fn set_cast_reload(&self, on: bool) {
