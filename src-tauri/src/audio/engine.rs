@@ -579,7 +579,7 @@ impl Engine {
             master: 0.9,
             transition: None,
             scratch_pair: None,
-            pad_quant: 1,
+            pad_quant: 0,
             pad_last_beats: None,
             limiter: Limiter::new(out_rate as f32),
             sync_settle: None,
@@ -725,6 +725,12 @@ impl Engine {
 
     /// Put a sample on a pad; returns the previous one to drop outside the lock.
     pub fn pad_set(&mut self, i: usize, sample: Arc<Sample>, name: String, looped: bool, beats: f64, bpm: Option<f64>) -> Option<Arc<Sample>> {
+        self.pad_set_at(i, sample, name, looped, beats, bpm, 0.0)
+    }
+
+    /// `pad_set` for a loop that starts `origin` beats after a downbeat.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pad_set_at(&mut self, i: usize, sample: Arc<Sample>, name: String, looped: bool, beats: f64, bpm: Option<f64>, origin: f64) -> Option<Arc<Sample>> {
         let p = self.pads.get_mut(i)?;
         let gain = p.gain;
         let old = p.sample.take();
@@ -733,6 +739,7 @@ impl Engine {
             name,
             looped,
             beats,
+            origin: origin.rem_euclid(4.0),
             bpm,
             gain,
             mode: if looped { PadMode::Toggle } else { PadMode::Oneshot },

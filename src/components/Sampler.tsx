@@ -18,10 +18,17 @@ function setBank(b: number) {
   cmd.padBank(b);
   bankSubs.forEach((f) => f());
 }
+// Quantise choice, remembered here (the engine starts with it off).
+const savedQuant = Number(localStorage.getItem("deckify-pad-quant") ?? 0) || 0;
+function setQuant(q: number) {
+  localStorage.setItem("deckify-pad-quant", String(q));
+  cmd.padQuant(q);
+}
 function useBank(): number {
   if (!bankSent) {
     bankSent = true;
     cmd.padBank(bank);
+    cmd.padQuant(savedQuant);
   }
   return useSyncExternalStore((f) => { bankSubs.add(f); return () => bankSubs.delete(f); }, () => bank);
 }
@@ -54,7 +61,7 @@ const QUANT: [number, string, string][] = [
 export function SamplerPads({ deck }: { deck: number }) {
   const flat = useEngine(useShallow((s) => flatPads(s.snap?.pads)));
   const pads = useMemo(() => unflat(flat), [flat]);
-  const quant = useEngine((s) => s.snap?.pad_quant ?? 1);
+  const quant = useEngine((s) => s.snap?.pad_quant ?? 0);
   const b = useBank();
   const [edit, setEdit] = useState<{ pad: number; x: number; y: number } | null>(null);
   const held = useRef<number | null>(null);
@@ -86,7 +93,7 @@ export function SamplerPads({ deck }: { deck: number }) {
           })}
         </div>
         <div className="seg mini" title="Quantise: line pad starts up with the music">
-          {QUANT.map(([q, l, t]) => <button key={q} className={quant === q ? "on" : ""} title={t} onClick={() => cmd.padQuant(q)}>{l}</button>)}
+          {QUANT.map(([q, l, t]) => <button key={q} className={quant === q ? "on" : ""} title={t} onClick={() => setQuant(q)}>{l}</button>)}
         </div>
         <button className="sampler-stop" onClick={() => cmd.padsStop()} title="Stop all pads">■</button>
       </div>

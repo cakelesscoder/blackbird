@@ -236,6 +236,8 @@ struct PadFile {
     name: String,
     looped: bool,
     beats: f64,
+    #[serde(default)]
+    origin: f64,
     bpm: Option<f64>,
     #[serde(default)]
     mode: crate::audio::sampler::PadMode,
@@ -257,11 +259,14 @@ fn decode_sample(source: Box<dyn MediaSource>, ext: Option<&str>, max_secs: f64)
     if frames < 64 {
         anyhow::bail!("no audio in it");
     }
+    // Level it like the decks are levelled, so a loaded song or file sits with the music
+    // (never boosted past full scale: short sounds measure quiet).
+    let g = crate::audio::loudness::measure(&buf).map_or(1.0, |l| crate::audio::loudness::gain_for(l.lufs, l.peak).min(1.0 / l.peak.max(1e-3)));
     let mut data = Vec::with_capacity(frames * 2);
     for i in 0..frames {
         let (l, r) = buf.frame(i);
-        data.push(l);
-        data.push(r);
+        data.push(l * g);
+        data.push(r * g);
     }
     Ok(crate::audio::sampler::Sample { data, rate: buf.sample_rate })
 }
@@ -1959,7 +1964,7 @@ impl Core {
                 .enumerate()
                 .filter_map(|(i, p)| {
                     let s = p.sample.clone()?;
-                    Some((i, s, PadFile { pad: i, sid: p.sid, name: p.name.clone(), looped: p.looped, beats: p.beats, bpm: p.bpm, mode: p.mode, start: p.start, end: p.end, gain: p.gain }))
+                    Some((i, s, PadFile { pad: i, sid: p.sid, name: p.name.clone(), looped: p.looped, beats: p.beats, origin: p.origin, bpm: p.bpm, mode: p.mode, start: p.start, end: p.end, gain: p.gain }))
                 })
                 .collect()
         };
@@ -2023,6 +2028,7 @@ impl Core {
                         name: m.name,
                         looped: m.looped,
                         beats: m.beats,
+                        origin: m.origin,
                         bpm: m.bpm,
                         mode: m.mode,
                         start: m.start,
@@ -2063,23 +2069,31 @@ impl Core {
 
     /// Capture the deck's active loop (or the last `beats` beats) onto a pad as a beat-locked loop.
     pub fn capture_loop(&self, deck: usize, pad: usize, beats: f64) -> anyhow::Result<String> {
-        let (track, start, end, bpm, src_rate) = {
+        let (track, start, end, bpm, src_rate, origin, level) = {
             let e = self.engine.lock();
             let d = &e.decks[deck];
             let track = d.track.clone().ok_or_else(|| anyhow::anyhow!("deck is empty"))?;
             let bpm = d.bpm().ok_or_else(|| anyhow::anyhow!("this deck has no beat grid yet"))?;
             let sr = track.sample_rate as f64;
+            let period = 60.0 / bpm * sr;
+            let off = d.analysis.as_ref().map_or(0.0, |a| a.beat_offset) * sr;
             let (s, en) = match d.loop_ {
                 Some((s, en)) => (s, en),
                 None => {
-                    let period = 60.0 / bpm * sr;
-                    let off = d.analysis.as_ref().map_or(0.0, |a| a.beat_offset) * sr;
-                    let start = off + (((d.pos - off) / period).floor() - beats) * period;
-                    (start.max(0.0), start.max(0.0) + beats * period)
+                    // The last whole `beats` ending on a bar line (or a beat, for short loops),
+                    // so the loop starts on a downbeat.
+                    let now = ((d.pos - off) / period).floor();
+                    let unit = if beats >= 4.0 { 4.0 } else { 1.0 };
+                    let end_beat = (now / unit).floor() * unit;
+                    let start = (off + (end_beat - beats) * period).max(0.0);
+                    (start, start + beats * period)
                 }
             };
-            let sr_u = track.sample_rate;
-            (track, s, en, bpm, sr_u)
+            // Its place in the bar, so it plays downbeat on downbeat.
+            let origin = ((s - off) / period).rem_euclid(4.0);
+            // At the level the deck plays it (after loudness levelling), not the raw file's.
+            let rate = track.sample_rate;
+            (track, s, en, bpm, rate, origin, d.norm)
         };
         let (s, en) = (start.round() as usize, (end.round() as usize).min(track.decoded_frames()));
         if en <= s + 64 {
@@ -2088,14 +2102,14 @@ impl Core {
         let mut data = Vec::with_capacity((en - s) * 2);
         for i in s..en {
             let (l, r) = track.frame(i);
-            data.push(l);
-            data.push(r);
+            data.push(l * level);
+            data.push(r * level);
         }
         let len_beats = ((en - s) as f64 / src_rate as f64) * bpm / 60.0;
         let len_beats = (len_beats * 4.0).round() / 4.0; // tidy float noise
         let name = format!("Loop {} · {} beats", ["A", "B"][deck], len_beats);
         let sample = Arc::new(crate::audio::sampler::Sample { data, rate: src_rate });
-        let old = self.engine.lock().pad_set(pad, sample, name.clone(), true, len_beats, Some(bpm));
+        let old = self.engine.lock().pad_set_at(pad, sample, name.clone(), true, len_beats, Some(bpm), origin);
         drop(old);
         Ok(name)
     }

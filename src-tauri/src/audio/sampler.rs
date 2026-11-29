@@ -62,6 +62,9 @@ pub struct Pad {
     pub looped: bool,
     /// Loop length in beats (loop pads).
     pub beats: f64,
+    /// Where in the bar the loop starts (beats past a downbeat, 0..4), so it plays with its
+    /// downbeat on the music's downbeat.
+    pub origin: f64,
     pub mode: PadMode,
     /// Trim: the part of the sample that plays, as fractions of its length (one-shots).
     pub start: f64,
@@ -87,6 +90,7 @@ impl Default for Pad {
             name: String::new(),
             looped: false,
             beats: 0.0,
+            origin: 0.0,
             mode: PadMode::Oneshot,
             start: 0.0,
             end: 1.0,
@@ -201,7 +205,7 @@ impl Pad {
             match master_beats {
                 // Locked: position comes straight from the master's beat count.
                 Some(b) => {
-                    let phase = (b / self.beats).rem_euclid(1.0);
+                    let phase = ((b - self.origin) / self.beats).rem_euclid(1.0);
                     self.pos = phase * n;
                     self.read(&s, self.pos)
                 }
@@ -326,6 +330,17 @@ mod tests {
         assert!((l - 0.25).abs() < 0.001, "{l}");
         let (l, _) = p.next(rate as f64, Some(5.0), Some(120.0)); // wraps every 4 beats
         assert!((l - 0.25).abs() < 0.001, "{l}");
+    }
+
+    #[test]
+    fn loop_captured_mid_bar_keeps_its_place_in_the_bar() {
+        // A loop that started one beat after a downbeat: at master beat 1 it's at its top.
+        let rate = 48000;
+        let n = 4 * 24000;
+        let data: Vec<f32> = (0..n).flat_map(|i| [i as f32 / n as f32; 2]).collect();
+        let mut p = Pad { sample: Some(Arc::new(Sample { data, rate })), looped: true, beats: 4.0, origin: 1.0, env: 1.0, env_target: 1.0, gain: 1.0, playing: true, ..Default::default() };
+        let (l, _) = p.next(rate as f64, Some(5.0), Some(120.0));
+        assert!(l.abs() < 0.001, "{l}");
     }
 
     #[test]
