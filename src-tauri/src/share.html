@@ -114,12 +114,58 @@ input[type=range] { width:100%; accent-color:var(--accent); height:28px; }
 .gate { position:fixed; inset:0; display:none; place-items:center; text-align:center; padding:30px; background:var(--bg); z-index:40; }
 .gate.on { display:grid; }
 svg { width:22px; height:22px; fill:currentColor; }
+.ctl button.mode { width:38px; height:38px; background:transparent; color:var(--dim); position:relative; }
+.ctl button.mode.on { color:var(--accent); }
+.ctl button.mode.on::after { content:""; position:absolute; bottom:2px; left:50%; width:4px; height:4px; margin-left:-2px; border-radius:50%; background:var(--accent); }
+.ctl button.mode small { position:absolute; top:6px; right:4px; font-size:9px; font-weight:800; }
+.vol { width:100%; display:flex; align-items:center; gap:10px; color:var(--dim); }
+.vol svg { width:18px; height:18px; flex:none; }
+.vol input { height:22px; }
+.chips { display:flex; gap:6px; flex-wrap:wrap; justify-content:center; }
+.chip { font-size:12px; padding:5px 10px; border-radius:999px; background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.1); display:inline-flex; gap:6px; align-items:center; }
+.chip button { padding:0 2px; border:none; background:none; color:var(--dim); font-size:14px; line-height:1; }
+.chip.auto { color:var(--accent); border-color:color-mix(in srgb, var(--accent) 40%, transparent); }
+.safari { margin:8px 12px 0; padding:10px 12px; border-radius:12px; background:color-mix(in srgb, var(--accent) 16%, var(--panel)); border:1px solid color-mix(in srgb, var(--accent) 40%, transparent); font-size:13px; display:flex; gap:10px; align-items:center; }
+.safari a { color:var(--fg); font-weight:600; white-space:nowrap; }
+.safari .x { margin-left:auto; padding:2px 8px; border:none; background:none; color:var(--dim); }
+.qtools { flex-wrap:wrap; }
+.album { display:flex; gap:10px; overflow-x:auto; scrollbar-width:none; padding:4px 4px 8px; scroll-snap-type:x mandatory; }
+.album .al { flex:none; width:112px; scroll-snap-align:start; background:none; border:none; padding:0; text-align:left; }
+.album .al i { display:block; width:112px; height:112px; border-radius:10px; background:var(--panel2) center/cover; }
+.album .al b { display:block; font-size:13px; font-weight:600; margin-top:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.album .al span { display:block; font-size:12px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.back { display:flex; align-items:center; gap:8px; margin:10px 4px; }
+.back b { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hc { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; }
+.hc button { padding:6px 0; font-size:12px; font-weight:700; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+.hc button.set { background:color-mix(in srgb, var(--hc) 30%, var(--panel2)); border-color:var(--hc); }
+.lp { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; }
+.lp button { padding:6px 0; font-size:12px; }
+.lp button.on { background:var(--warn); color:#1a1205; border-color:transparent; font-weight:700; }
+.mini { font-size:11px; color:var(--dim); text-transform:uppercase; letter-spacing:.6px; margin-bottom:-4px; }
+.dseek .t { overflow:visible; }
+.dseek .t .sm { position:absolute; left:0; right:0; bottom:-4px; height:2px; display:flex; }
+.dseek .t .sm b { flex:1; background:transparent; }
+.dseek .t .sm b.y { background:var(--accent2); }
+.dseek .t .cueM { position:absolute; top:-3px; bottom:-3px; width:2px; background:var(--warn); }
+.dseek .t .hcM { position:absolute; top:-3px; height:4px; width:2px; }
+.dseek .t .lpM { position:absolute; top:0; bottom:0; background:color-mix(in srgb, var(--warn) 45%, transparent); }
+.dseek .t .bj { position:absolute; top:-4px; bottom:-4px; width:2px; background:var(--accent); box-shadow:0 0 6px var(--accent); }
+.dseek .t .am { position:absolute; top:-4px; bottom:-4px; background:color-mix(in srgb, var(--accent) 30%, transparent); border-left:2px solid var(--accent); }
+.adj { display:grid; grid-template-columns:auto 1fr 1fr; gap:6px 8px; align-items:center; margin-top:10px; font-size:13px; }
+.adj span { color:var(--dim); }
+.adj button { padding:7px 0; font-size:13px; }
+.pads { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+.pads button { aspect-ratio:1.5; padding:4px; font-size:11px; line-height:1.15; overflow:hidden; word-break:break-word; }
+.pads button.on { background:var(--accent2); color:#06201d; border-color:transparent; font-weight:700; }
 </style>
 </head>
 <body>
 <div class="gate" id="gate"><div><img src="/icon.png" width="64" height="64" style="border-radius:14px"><h2>Deckify</h2><p id="gatemsg" style="color:var(--dim)">Scan the QR code on the host's screen to join.</p></div></div>
 
 <div class="top"><img src="/icon.png" alt=""><span class="t">Deckify</span><span class="host"><span class="dot" id="dot"></span>{{HOST}}</span></div>
+
+<div class="safari" id="safari" hidden><span>Works best in Safari (audio keeps playing, add to Home Screen).</span><a id="safarigo" href="#">Open in Safari</a><button class="x" id="safarix" aria-label="Dismiss">✕</button></div>
 
 <div class="now">
   <div class="bg" id="bg"></div>
@@ -129,10 +175,14 @@ svg { width:22px; height:22px; fill:currentColor; }
     <div class="artist" id="artist"></div>
     <div class="bar"><span id="pos">0:00</span><div class="track" id="seek"><div class="fill" id="fill"></div></div><span id="dur">0:00</span></div>
     <div class="ctl">
+      <button id="shuffle" class="mode" aria-label="Shuffle"><svg viewBox="0 0 24 24"><path d="M10.6 9.2 5.4 4 4 5.4l5.2 5.2zM14.5 4l2 2L4 18.6 5.4 20 18 7.5l2 2V4zm.3 9.4-1.4 1.4 3.1 3.1-2 2.1H20v-5.5l-2 2z"/></svg></button>
       <button id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
       <button id="play" class="play" aria-label="Play or pause"></button>
       <button id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
+      <button id="repeat" class="mode" aria-label="Repeat"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg><small id="rep1"></small></button>
     </div>
+    <div class="vol" id="volrow"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9z"/></svg><input type="range" id="vol" min="0" max="1" step="0.01" aria-label="Volume"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg></div>
+    <div class="chips" id="chips"></div>
     <div class="links">
       <a id="spot" class="spot" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.6 14.4a.62.62 0 0 1-.86.2c-2.35-1.43-5.3-1.76-8.79-.96a.62.62 0 1 1-.28-1.22c3.81-.87 7.08-.5 9.72 1.12.3.18.39.56.2.86zm1.22-2.72a.78.78 0 0 1-1.07.26c-2.69-1.65-6.79-2.13-9.97-1.17a.78.78 0 1 1-.45-1.49c3.63-1.1 8.15-.57 11.23 1.33.37.22.48.7.26 1.07zm.1-2.83C14.7 8.93 9.38 8.75 6.3 9.68a.94.94 0 1 1-.54-1.8c3.53-1.07 9.4-.86 13.1 1.33a.94.94 0 0 1-.94 1.64z"/></svg>Open in Spotify</a>
       <button id="listen">🎧 Listen here</button>
@@ -142,7 +192,7 @@ svg { width:22px; height:22px; fill:currentColor; }
 
 <div class="tabs"><button data-tab="queue" class="on">Queue</button><button data-tab="add">Add songs</button><button data-tab="mix">Mix</button></div>
 
-<div class="pane on" id="p-queue"><div class="qtools" id="qtools"><button id="replan" title="Re-order what's still to come so each mix flows (tempo and key)">Replan</button></div><div id="queue"></div></div>
+<div class="pane on" id="p-queue"><div class="qtools" id="qtools"><button id="qshuffle" title="Shuffle what's still to come (keeping mixes smooth)">Shuffle</button><button id="replan" title="Re-order what's still to come so each mix flows (tempo and key)">Replan</button><button id="qclearplayed">Clear played</button><button id="qclear" style="color:#fc8181">Clear</button></div><div id="queue"></div></div>
 <div class="pane" id="p-add">
   <input type="search" id="q" placeholder="Search songs, artists, albums" autocomplete="off">
   <div id="results"><div class="empty">Find something to add to the queue.</div></div>
@@ -161,16 +211,30 @@ svg { width:22px; height:22px; fill:currentColor; }
       <span style="color:var(--dim);font-size:13px">bars</span>
     </div>
     <div class="mixrow" style="margin-top:10px">
-      <div class="seg" id="style"><button data-v="fade">Fade</button><button data-v="bass" class="on">Bass swap</button><button data-v="filter">Filter</button><button data-v="stems">Stems</button></div>
+      <div class="seg" id="style"><button data-v="auto" class="on" title="Stem blend when both tracks have stems, else a bass swap">Auto</button><button data-v="fade">Fade</button><button data-v="bass">Bass swap</button><button data-v="filter">Filter</button><button data-v="stems">Stems</button></div>
     </div>
     <div class="mixrow" id="mixing" hidden style="margin-top:4px"><div class="prog"><i id="mixprog"></i></div><button id="mixcancel">Cancel</button></div>
   </div>
   <div class="card">
     <div class="switch"><div><b>Auto DJ</b><div class="sub">Mix through the queue automatically</div></div><button class="tog" id="auto" aria-label="Auto DJ"></button></div>
     <div class="plan" id="plan"></div>
+    <div id="amctl" hidden>
+      <div class="adj">
+        <span>Mix out</span><button data-adj="out" data-n="-4">← 4 bars</button><button data-adj="out" data-n="4">4 bars →</button>
+        <span>Come in</span><button data-adj="in" data-n="-4">← 4 bars</button><button data-adj="in" data-n="4">4 bars →</button>
+        <span>Length</span><button data-adj="len" data-n="-4">Shorter</button><button data-adj="len" data-n="4">Longer</button>
+      </div>
+      <div class="mixrow" style="margin-top:8px"><div class="seg" id="amstyle"><button data-v="stems">Stems</button><button data-v="bass">Bass</button><button data-v="filter">Filter</button><button data-v="fade">Fade</button></div></div>
+      <div class="mixrow" style="margin-top:8px"><button class="primary" id="mixnow" title="Start the mix on the next bar">Mix now</button><button id="amreset" hidden>Reset to Auto DJ's plan</button></div>
+    </div>
     <div style="margin-top:12px" class="sub">Plays of each track</div>
     <div class="mixrow" style="margin-top:6px"><div class="seg" id="playlen"><button data-v="varied">Varied</button><button data-v="full">Full track</button><button data-v="medium">Most of it</button><button data-v="short">Highlights</button></div></div>
     <div class="switch" style="margin-top:12px"><div><b style="font-weight:500">Stem blends</b><div class="sub">When both tracks have stems</div></div><button class="tog" id="mixstems" aria-label="Stem blends"></button></div>
+    <div class="switch" style="margin-top:12px"><div><b style="font-weight:500">Live recordings</b><div class="sub">Let Auto DJ and radio pick live versions</div></div><button class="tog" id="mixlive" aria-label="Live recordings"></button></div>
+  </div>
+  <div class="card">
+    <div class="switch" style="margin-bottom:8px"><b>Sampler</b><button id="padstop" style="font-size:13px;padding:5px 12px">Stop all</button></div>
+    <div class="pads" id="pads"></div>
   </div>
 </div>
 
@@ -183,6 +247,26 @@ svg { width:22px; height:22px; fill:currentColor; }
 const KEY = new URLSearchParams(location.search).get("k") || sessionStorage.getItem("deckify-k") || "";
 if (KEY) sessionStorage.setItem("deckify-k", KEY);
 const $ = (id) => document.getElementById(id);
+
+// On an iPhone / iPad, other browsers and in-app viewers (Chrome, Firefox, the Google app,
+// Instagram...) can't keep the live stream playing in the background or add to the Home
+// Screen properly, so hand the page to Safari: once by itself, then from the banner.
+{
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const other = /CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|GSA\/|DuckDuckGo|YaBrowser|Mercury|FBAN|FBAV|Instagram|Snapchat|Line\/|LinkedInApp|Twitter|WhatsApp/.test(ua) || !/Safari\//.test(ua);
+  if (ios && other && !navigator.standalone) {
+    const page = location.origin + "/?k=" + encodeURIComponent(KEY) + location.hash;
+    const safari = "x-safari-" + page;
+    $("safarigo").href = safari;
+    if (!sessionStorage.getItem("deckify-safari-tried")) {
+      sessionStorage.setItem("deckify-safari-tried", "1");
+      location.href = safari;
+    }
+    if (!sessionStorage.getItem("deckify-safari-hide")) $("safari").hidden = false;
+    $("safarix").onclick = () => { $("safari").hidden = true; sessionStorage.setItem("deckify-safari-hide", "1"); };
+  }
+}
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 const cover = (id, s = 300) => id ? `/cover/${encodeURIComponent(id)}?s=${s}&k=${KEY}` : "";
@@ -190,7 +274,7 @@ const PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
 const PAUSE = '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
 
 let S = null, queue = [], rev = null, at = 0, failing = 0;
-let bars = 8, style = "bass";
+let bars = 8, style = "auto";
 
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("on");
@@ -236,7 +320,15 @@ function render() {
   const sp = $("spot");
   if (song) { sp.hidden = false; sp.href = "https://open.spotify.com/search/" + encodeURIComponent([song.title, song.artist].filter(Boolean).join(" ")); } else sp.hidden = true;
   const pb = S && S.perms.playback;
-  ["prev", "play", "next"].forEach((id) => ($(id).disabled = !pb));
+  ["prev", "play", "next", "shuffle", "repeat", "vol"].forEach((id) => ($(id).disabled = !pb));
+  $("shuffle").classList.toggle("on", !!S.shuffle);
+  $("repeat").classList.toggle("on", S.repeat !== "off");
+  $("rep1").textContent = S.repeat === "one" ? "1" : "";
+  if (!volUser) $("vol").value = S.volume ?? 1;
+  let chips = "";
+  if (S.auto) chips += `<span class="chip auto">Auto DJ${S.mix_due != null && S.mix_due > 0 && !S.mixing ? ` · mix in <b id="due">${fmt(S.mix_due)}</b>` : S.mixing ? " · mixing" : ""}</span>`;
+  if (S.focus) chips += `<span class="chip">${S.focus.kind === "era" ? "Era" : "Genre"}: ${esc(S.focus.label)}${S.perms.queue ? `<button data-leave aria-label="Leave">✕</button>` : ""}</span>`;
+  $("chips").innerHTML = chips;
   renderMix();
 }
 
@@ -260,6 +352,12 @@ seek.addEventListener("pointermove", (e) => dragging != null && (dragging = frac
 seek.addEventListener("pointerup", () => { const d = cur(); if (dragging != null && d) cmd("seek", { secs: dragging * d.duration }); dragging = null; });
 
 $("prev").onclick = () => cmd("prev");
+$("shuffle").onclick = () => cmd("shuffle", { on: !S.shuffle });
+$("repeat").onclick = () => cmd("repeat", { mode: { off: "all", all: "one", one: "off" }[S.repeat] || "all" });
+let volUser = false;
+$("vol").addEventListener("input", () => { volUser = true; throttle("vol", () => cmd("volume", { v: +$("vol").value })); });
+$("vol").addEventListener("change", () => setTimeout(() => (volUser = false), 1500));
+$("chips").addEventListener("click", (e) => { if (e.target.closest("[data-leave]")) cmd("leave_focus").then(() => toast("Radio no longer keeps to it; playback continues")); });
 $("next").onclick = () => cmd("next");
 $("play").onclick = () => cmd("toggle");
 
@@ -319,6 +417,9 @@ $("queue").addEventListener("click", (e) => {
 function loadActs(acts, what) {
   S.decks.forEach((d, k) => { if (!d.playing) acts.push(["Load on deck " + "AB"[k], () => cmd("deck_load", { deck: k, ...what }).then(() => toast("Loaded on deck " + "AB"[k]))]); });
 }
+$("qshuffle").onclick = () => cmd("shuffle_upcoming").then(() => { rev = null; toast("Shuffled what's to come"); });
+$("qclearplayed").onclick = () => cmd("clear_played").then(() => (rev = null));
+$("qclear").onclick = () => { if (confirm("Clear the queue? The current song keeps playing.")) cmd("clear_upcoming").then(() => (rev = null)); };
 $("replan").onclick = () => api("/api/cmd", { op: "replan" }).then((r) => { toast(r.replanned ? "Queue replanned for smooth mixing" : "Too few upcoming songs are analysed to plan"); rev = null; setTimeout(poll, 120); }).catch((e) => toast(e.message));
 
 function sheet(s, acts) {
@@ -332,7 +433,23 @@ function closeSheet() { $("sheet").classList.remove("on"); $("sheetbg").style.di
 $("sheetbg").onclick = closeSheet;
 
 // Search & add
-let results = [];
+let results = [], albums = [], openAlbum = null;
+function showSongs(songs, head, none) {
+  results = songs.filter((x) => x.view);
+  const canAdd = S && S.perms.queue;
+  $("results").innerHTML = head + (results.length
+    ? results.map((x, i) => row(x.view, `data-r="${i}"`).replace('</div></div></div>', '</div></div>' + (canAdd ? `<div class="acts"><button data-next="${i}">Next</button><button data-add="${i}" class="primary">+</button></div>` : "") + "</div>")).join("")
+    : `<div class="empty">${none}</div>`);
+}
+async function showAlbum(a) {
+  try {
+    const r = await api("/api/album?id=" + encodeURIComponent(a.id));
+    openAlbum = a;
+    const canAdd = S && S.perms.queue;
+    showSongs(r.songs, `<div class="back"><button data-back>‹ Back</button><b>${esc(a.name)}</b>${canAdd ? `<button data-alnext>Next</button><button data-aladd class="primary">Add all</button>` : ""}</div>`, "This album is empty.");
+  } catch (e) { toast(e.message); }
+}
+const addAlbum = (a, next) => api("/api/cmd", { op: "add_album", id: a.id, next }).then((r) => { toast(`${next ? "Playing next" : "Added"}: ${a.name} (${r.added} songs)`); rev = null; setTimeout(poll, 120); }).catch((e) => toast(e.message));
 let qh = 0;
 $("q").addEventListener("input", () => {
   clearTimeout(qh);
@@ -341,19 +458,27 @@ $("q").addEventListener("input", () => {
     if (!q) { $("results").innerHTML = '<div class="empty">Find something to add to the queue.</div>'; return; }
     try {
       const r = await api("/api/search?q=" + encodeURIComponent(q));
-      results = r.songs.filter((x) => x.view);
-      const canAdd = S && S.perms.queue;
-      $("results").innerHTML = results.length
-        ? results.map((x, i) => row(x.view, `data-r="${i}"`).replace('</div></div></div>', '</div></div>' + (canAdd ? `<div class="acts"><button data-next="${i}">Next</button><button data-add="${i}" class="primary">+</button></div>` : "") + "</div>")).join("")
-        : '<div class="empty">No songs found.</div>';
+      albums = r.albums || [];
+      showSongs(r.songs, albums.length ? `<div class="sec">Albums</div><div class="album">${albums.map((a, i) => `<button class="al" data-al="${i}"><i style="background-image:url('${cover(a.cover, 240)}')"></i><b>${esc(a.name)}</b><span>${esc(a.artist || "")}${a.year ? " · " + a.year : ""}</span></button>`).join("")}</div><div class="sec">Songs</div>` : "", "No songs found.");
     } catch (e) { toast(e.message); }
   }, 280);
 });
 $("results").addEventListener("click", (e) => {
+  const al = e.target.closest("[data-al]");
+  if (al) {
+    const a = albums[+al.dataset.al]; if (!a) return;
+    const acts = [["Show songs", () => showAlbum(a)]];
+    if (S.perms.queue) acts.unshift(["Add album to queue", () => addAlbum(a, false)], ["Play album next", () => addAlbum(a, true)]);
+    return sheet({ title: a.name, artist: [a.artist, a.count ? a.count + " songs" : ""].filter(Boolean).join(" · "), cover: a.cover }, acts);
+  }
+  if (e.target.closest("[data-back]")) { openAlbum = null; return $("q").dispatchEvent(new Event("input")); }
+  if (e.target.closest("[data-aladd]")) return addAlbum(openAlbum, false);
+  if (e.target.closest("[data-alnext]")) return addAlbum(openAlbum, true);
   const b = e.target.closest("button");
   if (!b) {
     const r = e.target.closest(".row"), x = r && results[+r.dataset.r]; if (!x) return;
     const acts = [];
+    if (S.perms.queue && S.perms.playback) acts.push(["Play now", () => cmd("add", { song: x.song, next: true }).then(() => setTimeout(() => api("/api/state").then((s) => s.index != null && cmd("play_index", { i: s.index + 1 })), 250))]);
     if (S.perms.queue) acts.push(["Add to queue", () => cmd("add", { song: x.song }).then(() => toast("Added: " + x.view.title))], ["Play next", () => cmd("add", { song: x.song, next: true }).then(() => toast("Playing next: " + x.view.title))]);
     if (S.perms.mix) loadActs(acts, { song: x.song });
     if (acts.length) sheet(x.view, acts);
@@ -366,6 +491,24 @@ $("results").addEventListener("click", (e) => {
 
 // Mixing
 const STEMS = ["Vox", "Drums", "Bass", "Music"];
+const HC = ["#f56565", "#ed8936", "#ecc94b", "#48bb78", "#38b2ac", "#4299e1", "#9f7aea", "#ed64a6"];
+// Markers on a deck's seek bar: separated stems, cue, hot cues, loop, a pending bar jump,
+// and where Auto DJ mixes out of (or comes into) this track.
+function marks(d, i) {
+  const L = d.duration || 1, at = (t) => Math.max(0, Math.min(100, (t / L) * 100)) + "%";
+  let h = "";
+  if (d.stem_map && d.stem_map.length > 1 && d.stems_ready < 1) h += `<span class="sm">${[...d.stem_map].map((c) => `<b class="${c === "1" ? "y" : ""}"></b>`).join("")}</span>`;
+  if (d.loop) h += `<span class="lpM" style="left:${at(d.loop[0])};width:calc(${at(d.loop[1])} - ${at(d.loop[0])})"></span>`;
+  const am = S.auto && S.automix;
+  if (am) {
+    if (am.to === i) h += `<span class="am" style="left:${at(am.in_at)};width:calc(${at(am.in_at + am.secs)} - ${at(am.in_at)})" title="Auto DJ comes in here"></span>`;
+    else if (i === S.active && am.out_at != null) h += `<span class="am" style="left:${at(am.out_at)};width:calc(${at(am.out_at + am.secs)} - ${at(am.out_at)})" title="Auto DJ mixes out here"></span>`;
+  }
+  if (d.cue > 0) h += `<span class="cueM" style="left:${at(d.cue)}"></span>`;
+  (d.hotcues || []).forEach((t, k) => { if (t != null) h += `<span class="hcM" style="left:${at(t)};background:${HC[k]}"></span>`; });
+  if (d.bar_jump) h += `<span class="bj" style="left:${at(d.bar_jump[1])}"></span>`;
+  return h;
+}
 // Camelot wheel colours (as in the app).
 const keyColor = (k) => { const n = parseInt(k); return `hsl(${((n - 1) * 30 + 15) % 360} 70% ${k.endsWith("B") ? 72 : 62}%)`; };
 const pct = (t) => (t >= 1 ? "+" : "") + ((t - 1) * 100).toFixed(1) + "%";
@@ -380,6 +523,7 @@ function renderMix() {
   const dis = can ? "" : "disabled";
   if (!volDrag) $("decks").innerHTML = S.decks.map((d, i) => {
     const sg = d.stem_gain || [1, 1, 1, 1];
+    const ld = can && d.loaded ? "" : "disabled";
     const stems = !d.loaded ? "" : d.stems
       ? `<div class="stems">${STEMS.map((n, k) => `<button data-stem="${k}" data-deck="${i}" class="${sg[k] > 0.5 ? "on" : ""}" ${dis}>${n}</button>`).join("")}</div>`
         + (d.stems_ready < 1 ? `<div class="sub" style="font-size:11px">Separating… ${Math.round(d.stems_ready * 100)}%</div>` : "")
@@ -389,14 +533,19 @@ function renderMix() {
       <div class="h"><b>Deck ${"AB"[i]}</b><span class="bpm">${d.bpm ? d.bpm.toFixed(1) : ""}${d.key ? `<span class="kc" style="background:${keyColor(d.key)}">${d.key}</span>` : ""}</span></div>
       <div class="nm">${d.song ? esc(d.song.title) : '<span style="color:var(--dim)">Empty: load from the queue or search</span>'}</div>
       ${d.song ? `<div class="ar">${esc(d.song.artist || "")}</div>` : ""}
-      ${d.loaded ? `<div class="dseek" data-dseek="${i}"><div class="t"><i data-dfill="${i}"></i></div></div><div class="dtime"><span data-dpos="${i}">0:00</span><span>${fmt(d.duration)}</span></div>` : ""}
-      <div class="rowb"><button data-deck="${i}" data-op="deck_toggle" ${can && d.loaded ? "" : "disabled"}>${d.playing ? "Pause" : "Play"}</button><button data-deck="${i}" data-op="deck_sync" class="${d.synced ? "on" : ""}" ${can && d.loaded ? "" : "disabled"}>Sync</button></div>
+      ${d.loaded ? `<div class="dseek" data-dseek="${i}"><div class="t"><i data-dfill="${i}"></i>${marks(d, i)}</div></div><div class="dtime"><span data-dpos="${i}">0:00</span><span>${fmt(d.duration)}</span></div>` : ""}
+      <div class="rowb"><button data-deck="${i}" data-op="deck_toggle" ${ld}>${d.playing ? "Pause" : "Play"}</button><button data-deck="${i}" data-op="deck_cue" ${ld} title="Back to the cue point (sets it when paused)">Cue</button></div>
+      <div class="rowb"><button data-deck="${i}" data-op="deck_sync" class="${d.synced ? "on" : ""}" ${ld}>Sync</button><button data-deck="${i}" data-op="deck_keylock" class="${d.keylock ? "on" : ""}" ${ld} title="Key lock: tempo changes keep the pitch">Key</button><button data-deck="${i}" data-op="deck_skip" ${ld} title="${i === S.active ? "Next track" : "Skip the track cued here"}">Skip</button></div>
+      ${d.loaded ? `<div class="mini">Hot cues · hold to clear</div><div class="hc">${(d.hotcues || []).slice(0, 8).map((t, k) => `<button data-hc="${k}" data-deck="${i}" class="${t != null ? "set" : ""}" style="--hc:${HC[k]}" ${dis}>${t != null ? k + 1 : "+"}</button>`).join("")}</div>
+      <div class="mini">Loop${d.loop_beats ? ` · ${d.loop_beats} beats` : ""}</div><div class="lp">${[1, 2, 4, 8].map((b) => `<button data-loop="${b}" data-deck="${i}" class="${d.loop_beats === b ? "on" : ""}" ${dis}>${b}</button>`).join("")}${d.loop ? `<button data-loopa="halve" data-deck="${i}" ${dis}>½</button><button data-loopa="double" data-deck="${i}" ${dis}>×2</button><button data-loopa="exit" data-deck="${i}" class="on" style="grid-column:span 2" ${dis}>Exit loop</button>` : `<button data-loop="16" data-deck="${i}" ${dis}>16</button><button data-loop="32" data-deck="${i}" ${dis}>32</button>`}</div>` : ""}
       <div class="knobs">
         ${slider("Vol", "deck_volume", i, d.volume, 0, 1, 0.01, dis)}
         ${slider("Hi", "high", i, d.eq[2], 0, 2, 0.01, dis)}
         ${slider("Mid", "mid", i, d.eq[1], 0, 2, 0.01, dis)}
         ${slider("Low", "low", i, d.eq[0], 0, 2, 0.01, dis)}
         ${slider("Filter", "filter", i, d.filter, -1, 1, 0.01, dis, 0)}
+        ${slider("Echo", "echo", i, d.echo || 0, 0, 1, 0.01, dis, 0)}
+        ${slider("Verb", "reverb", i, d.reverb || 0, 0, 1, 0.01, dis, 0)}
         ${slider(`<span title="Tempo">${pct(d.tempo)}</span>`, "deck_tempo", i, d.tempo, 0.92, 1.08, 0.001, dis)}
       </div>
       ${stems}
@@ -417,8 +566,18 @@ function renderMix() {
   const am = S.automix;
   const styleName = (s) => ({ BassSwap: "bass swap", Stems: "stem blend", Filter: "filter", Fade: "fade" })[s] || s.toLowerCase();
   $("plan").textContent = S.auto && am && !mixing
-    ? `Next: ${styleName(am.style)} into ${"AB"[am.to]} over ${Math.round(am.secs)} s${am.out_at != null ? ` at ${fmt(am.out_at)}` : ""}${am.reason ? ` · ${am.reason}` : ""}`
+    ? `Next: ${styleName(am.style)} into ${"AB"[am.to]} over ${Math.round(am.secs)} s (${Math.round(am.secs / (am.bar_secs || 2))} bars)${am.out_at != null ? ` at ${fmt(am.out_at)}` : ""}, coming in at ${fmt(am.in_at)}${am.reason ? ` · ${am.reason}` : ""}`
     : "";
+  $("amctl").hidden = !(S.auto && am && !mixing);
+  $("amctl").querySelectorAll("button").forEach((b) => (b.disabled = !can));
+  $("amreset").hidden = !(am && am.custom);
+  const ams = am ? ({ BassSwap: "bass", Stems: "stems", Filter: "filter", Fade: "fade" })[am.style] : "";
+  $("amstyle").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === ams));
+  $("mixlive").classList.toggle("on", S.mix_live !== false);
+  $("mixlive").disabled = !can;
+  const pads = S.pads || [];
+  $("pads").innerHTML = pads.map((p, k) => `<button data-pad="${k}" class="${p.playing ? "on" : ""}" ${can && p.loaded ? "" : "disabled"}>${p.loaded ? esc(p.name) + (p.looped ? " ⟳" : "") : k + 1}</button>`).join("");
+  $("padstop").disabled = !can;
 }
 function tickDecks() {
   if (S) S.decks.forEach((d, i) => {
@@ -437,10 +596,27 @@ $("decks").addEventListener("pointerdown", (e) => {
   const f = (ev) => Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
   el.setPointerCapture(e.pointerId); deckDrag = { i, f: f(e) }; volDrag = true;
   el.onpointermove = (ev) => deckDrag && (deckDrag.f = f(ev));
-  el.onpointerup = () => { if (deckDrag) cmd("deck_seek", { deck: i, secs: deckDrag.f * S.decks[i].duration }); deckDrag = null; volDrag = false; el.onpointermove = el.onpointerup = null; };
+  el.onpointerup = () => { if (deckDrag) cmd("deck_seek", { deck: i, secs: deckDrag.f * S.decks[i].duration, bar: true }); deckDrag = null; volDrag = false; el.onpointermove = el.onpointerup = null; };
 });
-let volDrag = false;
+let volDrag = false, hcHeld = false;
+// Hold a hot cue to clear it.
+$("decks").addEventListener("pointerdown", (e) => {
+  const hc = e.target.closest("button[data-hc].set"); if (!hc || !S.perms.mix) return;
+  volDrag = true; hcHeld = false;
+  const t = setTimeout(() => { hcHeld = true; navigator.vibrate && navigator.vibrate(20); cmd("deck_hotcue", { deck: +hc.dataset.deck, n: +hc.dataset.hc, clear: true }).then(() => toast("Hot cue " + (+hc.dataset.hc + 1) + " cleared")); }, 600);
+  const up = () => { clearTimeout(t); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
+  window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+});
+$("decks").addEventListener("contextmenu", (e) => { if (e.target.closest("button[data-hc]")) e.preventDefault(); });
 $("decks").addEventListener("click", (e) => {
+  const hc = e.target.closest("button[data-hc]");
+  if (hc) { if (hcHeld) { hcHeld = false; return; } return cmd("deck_hotcue", { deck: +hc.dataset.deck, n: +hc.dataset.hc }); }
+  const lp = e.target.closest("button[data-loop]");
+  if (lp) return cmd("deck_loop", { deck: +lp.dataset.deck, action: "beats", beats: +lp.dataset.loop });
+  const la = e.target.closest("button[data-loopa]");
+  if (la) return cmd("deck_loop", { deck: +la.dataset.deck, action: la.dataset.loopa });
+  const kl = e.target.closest('button[data-op="deck_keylock"]');
+  if (kl) return cmd("deck_keylock", { deck: +kl.dataset.deck, on: !S.decks[+kl.dataset.deck].keylock });
   const st = e.target.closest("button[data-stem]");
   if (st) return cmd("deck_stem", { deck: +st.dataset.deck, stem: +st.dataset.stem, v: st.classList.contains("on") ? 0 : 1 });
   const b = e.target.closest("button[data-op]");
@@ -450,6 +626,7 @@ $("decks").addEventListener("click", (e) => {
 const rangeCmd = (r, v) => {
   const deck = +r.dataset.deck, op = r.dataset.rop;
   if (op === "deck_volume" || op === "deck_tempo") return cmd(op, { deck, v });
+  if (op === "echo" || op === "reverb") return cmd("deck_fx", { deck, fx: op, v });
   return cmd("deck_eq", { deck, band: op, v });
 };
 $("decks").addEventListener("input", (e) => { const r = e.target.closest("[data-rop]"); if (r) throttle(r.dataset.rop + r.dataset.deck, () => rangeCmd(r, +r.value)); });
@@ -462,6 +639,16 @@ $("xf").addEventListener("input", () => throttle("xf", () => cmd("crossfader", {
 $("mixbtn").onclick = () => cmd("mix", { deck: S.active === 0 ? 1 : 0, bars, style });
 $("mixcancel").onclick = () => cmd("mix_cancel");
 $("auto").onclick = () => cmd("auto", { on: !S.auto });
+$("amctl").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-adj]");
+  if (b) return cmd("automix_adjust", { [b.dataset.adj]: +b.dataset.n });
+});
+$("amstyle").querySelectorAll("button").forEach((b) => (b.onclick = () => cmd("automix_adjust", { style: b.dataset.v })));
+$("amreset").onclick = () => cmd("automix_adjust", { reset: true });
+$("mixnow").onclick = () => cmd("mix_now").then(() => toast("Mixing on the next bar"));
+$("mixlive").onclick = () => cmd("mix_live", { on: S.mix_live === false });
+$("pads").addEventListener("click", (e) => { const b = e.target.closest("button[data-pad]"); if (b) cmd("pad", { i: +b.dataset.pad }); });
+$("padstop").onclick = () => cmd("pads_stop");
 $("mixstems").onclick = () => cmd("mix_stems", { on: !S.mix_stems });
 $("playlen").querySelectorAll("button").forEach((b) => (b.onclick = () => cmd("mix_play", { v: b.dataset.v })));
 function seg(id, set) { $(id).querySelectorAll("button").forEach((b) => (b.onclick = () => { $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); set(b.dataset.v); })); }

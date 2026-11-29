@@ -1747,6 +1747,11 @@ impl Core {
     }
 
     /// Set (or clear) the user's edits to the next Auto DJ transition.
+    /// The user's settings for the next Auto DJ transition, if any.
+    pub fn mix_override(&self) -> Option<MixOverride> {
+        self.player.lock().mix_override.clone()
+    }
+
     pub fn set_mix_override(&self, o: Option<MixOverride>) {
         {
             let mut p = self.player.lock();

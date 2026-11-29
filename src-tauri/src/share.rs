@@ -260,6 +260,10 @@ fn handle(core: &Arc<Core>, key: &str, mut req: Request) {
             Ok(v) => json_resp(&v),
             Err(e) => err(502, &format!("{e:#}")),
         },
+        (Method::Get, "/api/album") => match album(core, q.get("id").map(String::as_str).unwrap_or("")) {
+            Ok(v) => json_resp(&v),
+            Err(e) => err(502, &format!("{e:#}")),
+        },
         (Method::Post, "/api/cmd") => {
             let mut body = String::new();
             let _ = req.as_reader().take(1 << 20).read_to_string(&mut body);
@@ -363,6 +367,15 @@ fn state(core: &Arc<Core>, rev: Option<u64>) -> Value {
                 "stems": d.stems,
                 "stems_ready": d.stems_ready,
                 "stem_gain": d.stem_gain,
+                "stem_map": d.stem_map,
+                "cue": d.cue,
+                "keylock": d.keylock,
+                "loop": d.loop_start.zip(d.loop_end).map(|(a, b)| json!([a, b])),
+                "loop_beats": d.loop_start.zip(d.loop_end).zip(d.bpm.filter(|b| *b > 0.0)).map(|((a, b), bpm)| ((b - a) * bpm / 60.0 * 4.0).round() / 4.0),
+                "bar_jump": d.bar_jump,
+                "hotcues": view.hotcues[i],
+                "echo": d.echo,
+                "reverb": d.reverb,
             })
         })
         .collect();
@@ -379,7 +392,15 @@ fn state(core: &Arc<Core>, rev: Option<u64>) -> Value {
         "mixing": snap.mix_progress.as_ref().map(|m| json!({ "to": m.to, "progress": m.progress })),
         "mix_play": view.mix_play,
         "mix_stems": view.mix_stems,
-        "automix": view.automix.as_ref().map(|m| json!({ "to": m.to, "out_at": m.out_at, "secs": m.secs, "style": m.style, "reason": m.reason })),
+        "automix": view.automix.as_ref().map(|m| json!({ "to": m.to, "out_at": m.out_at, "in_at": m.in_at, "secs": m.secs, "style": m.style, "reason": m.reason, "custom": m.custom, "bar_secs": m.bar_secs })),
+        "mix_due": core.mix_due_in(),
+        "shuffle": view.shuffle,
+        "repeat": view.repeat,
+        "volume": view.volume,
+        "mix_live": view.mix_live,
+        "focus": view.genre_focus.as_ref().map(|g| json!({ "kind": "genre", "label": g.seed }))
+            .or_else(|| view.era_focus.as_ref().map(|e| json!({ "kind": "era", "label": e.label }))),
+        "pads": snap.pads.iter().map(|p| json!({ "loaded": p.loaded, "name": p.name, "playing": p.playing, "looped": p.looped })).collect::<Vec<_>>(),
         "perms": perms,
     });
     if rev != Some(qrev) {
@@ -391,21 +412,52 @@ fn state(core: &Arc<Core>, rev: Option<u64>) -> Value {
 fn search(core: &Arc<Core>, q: &str) -> anyhow::Result<Value> {
     let q = q.trim();
     if q.is_empty() {
-        return Ok(json!({ "songs": [] }));
+        return Ok(json!({ "songs": [], "albums": [] }));
     }
     let api = core.api.read().clone();
-    let songs = match api {
+    let (songs, albums) = match api {
         Some(api) => {
-            let params = [("query".to_string(), q.to_string()), ("songCount".into(), "40".into()), ("artistCount".into(), "0".into()), ("albumCount".into(), "0".into())];
+            let params = [("query".to_string(), q.to_string()), ("songCount".into(), "40".into()), ("artistCount".into(), "0".into()), ("albumCount".into(), "12".into())];
             let r = tauri::async_runtime::block_on(api.get("search3", &params))?;
-            r.pointer("/searchResult3/song").cloned().unwrap_or(json!([]))
+            (r.pointer("/searchResult3/song").cloned().unwrap_or(json!([])), r.pointer("/searchResult3/album").cloned().unwrap_or(json!([])))
         }
-        None => core.local.search(q).get("song").cloned().unwrap_or(json!([])),
+        None => {
+            let r = core.local.search(q);
+            (r.get("song").cloned().unwrap_or(json!([])), r.get("album").cloned().unwrap_or(json!([])))
+        }
     };
     let list: Vec<Value> = songs
         .as_array()
         .map(|a| a.iter().map(|s| json!({ "song": s, "view": serde_json::from_value::<Song>(s.clone()).ok().map(|s| song_json(&s)) })).collect())
         .unwrap_or_default();
+    let albums: Vec<Value> = albums.as_array().map(|a| a.iter().take(12).map(album_json).collect()).unwrap_or_default();
+    Ok(json!({ "songs": list, "albums": albums }))
+}
+
+fn album_json(a: &Value) -> Value {
+    json!({
+        "id": a["id"],
+        "name": a["name"].as_str().or(a["title"].as_str()),
+        "artist": a["artist"],
+        "year": a["year"],
+        "count": a["songCount"],
+        "cover": a["coverArt"].as_str().or(a["id"].as_str()),
+    })
+}
+
+/// An album's songs, in order (for "add album").
+fn album_songs(core: &Arc<Core>, id: &str) -> anyhow::Result<Vec<Value>> {
+    let album = match core.api.read().clone() {
+        Some(api) => tauri::async_runtime::block_on(api.get("getAlbum", &[("id".to_string(), id.to_string())]))?.pointer("/album").cloned(),
+        None => core.local.album(id),
+    }
+    .ok_or_else(|| anyhow!("no such album"))?;
+    Ok(album["song"].as_array().cloned().unwrap_or_default())
+}
+
+fn album(core: &Arc<Core>, id: &str) -> anyhow::Result<Value> {
+    let songs = album_songs(core, id)?;
+    let list: Vec<Value> = songs.iter().map(|s| json!({ "song": s, "view": serde_json::from_value::<Song>(s.clone()).ok().map(|s| song_json(&s)) })).collect();
     Ok(json!({ "songs": list }))
 }
 
@@ -435,6 +487,21 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
             need(p.playback, "playback control")?;
             core.seek(v["secs"].as_f64().unwrap_or(0.0).max(0.0));
         }
+        "shuffle" => {
+            need(p.playback, "playback control")?;
+            core.set_shuffle(v["on"].as_bool().unwrap_or(false));
+        }
+        "repeat" => {
+            need(p.playback, "playback control")?;
+            core.set_repeat(match v["mode"].as_str() {
+                Some(m @ ("all" | "one")) => m,
+                _ => "off",
+            });
+        }
+        "volume" => {
+            need(p.playback, "playback control")?;
+            core.set_volume(v["v"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32);
+        }
         "play_index" => {
             need(p.playback, "playback control")?;
             core.play_index(idx("i")?);
@@ -453,6 +520,28 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
             let cur = core.player_view().index;
             let to = cur.map_or(0, |c| if i > c { c + 1 } else { c });
             core.queue_move_many(vec![i], Some(to));
+        }
+        "clear_played" => {
+            need(p.queue, "queue editing")?;
+            core.queue_clear_played();
+        }
+        "shuffle_upcoming" => {
+            need(p.queue, "queue editing")?;
+            core.queue_shuffle_upcoming();
+        }
+        "clear_upcoming" => {
+            need(p.queue, "queue editing")?;
+            core.queue_clear();
+        }
+        "add_album" => {
+            need(p.queue, "queue editing")?;
+            let songs: Vec<Song> = album_songs(core, v["id"].as_str().unwrap_or(""))?.into_iter().filter_map(|s| serde_json::from_value(s).ok()).collect();
+            let n = songs.len();
+            if n == 0 {
+                return Err(anyhow!("That album has no songs"));
+            }
+            core.queue_add(songs, v["next"].as_bool().unwrap_or(false));
+            return Ok(json!({ "ok": true, "added": n }));
         }
         "add" => {
             need(p.queue, "queue editing")?;
@@ -492,7 +581,55 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
         }
         "deck_seek" => {
             need(p.mix, "mixing")?;
-            core.engine.lock().seek(deck()?, v["secs"].as_f64().unwrap_or(0.0).max(0.0));
+            let (d, secs) = (deck()?, v["secs"].as_f64().unwrap_or(0.0).max(0.0));
+            let mut e = core.engine.lock();
+            if v["bar"].as_bool().unwrap_or(false) && e.decks[d].playing {
+                // Carry on from the bar nearest `secs` once this bar ends, as clicks in the app do.
+                e.seek_on_bar(d, secs, false);
+            } else {
+                e.seek(d, secs);
+            }
+        }
+        "deck_cue" => {
+            need(p.mix, "mixing")?;
+            core.engine.lock().cue(deck()?);
+        }
+        "deck_skip" => {
+            need(p.mix, "mixing")?;
+            core.skip_deck(deck()?);
+        }
+        "deck_hotcue" => {
+            need(p.mix, "mixing")?;
+            let n = v["n"].as_u64().filter(|n| (*n as usize) < crate::player::HOTCUES).ok_or_else(|| anyhow!("bad cue"))? as usize;
+            core.hotcue(deck()?, n, if v["clear"].as_bool().unwrap_or(false) { "clear" } else { "press" });
+        }
+        "deck_loop" => {
+            need(p.mix, "mixing")?;
+            let d = deck()?;
+            let mut e = core.engine.lock();
+            match v["action"].as_str().unwrap_or("") {
+                "beats" => e.loop_beats(d, v["beats"].as_f64().unwrap_or(4.0).clamp(0.125, 64.0)),
+                "halve" => e.loop_scale(d, 0.5),
+                "double" => e.loop_scale(d, 2.0),
+                _ => e.loop_exit(d),
+            }
+        }
+        "deck_keylock" => {
+            need(p.mix, "mixing")?;
+            let d = deck()?;
+            let rate = core.engine.lock().out_rate;
+            let st = v["on"].as_bool().unwrap_or(true).then(|| Box::new(signalsmith_stretch::Stretch::preset_default(2, rate)));
+            let old = core.engine.lock().set_keylock(d, st);
+            drop(old);
+        }
+        "deck_fx" => {
+            need(p.mix, "mixing")?;
+            let fx = match v["fx"].as_str() {
+                Some("echo") => "echo",
+                Some("reverb") => "reverb",
+                _ => return Err(anyhow!("bad effect")),
+            };
+            core.engine.lock().set_param(deck()?, fx, v["v"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0));
         }
         "deck_stem" => {
             need(p.mix, "mixing")?;
@@ -533,10 +670,85 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
         }
         "mix" => {
             need(p.mix, "mixing")?;
-            use crate::audio::engine::MixStyle;
-            let style = MixStyle::parse(v["style"].as_str().unwrap_or(""));
+            let d = deck()?;
             let bars = v["bars"].as_f64().unwrap_or(8.0).clamp(1.0, 32.0);
-            core.mix_to(deck()?, bars, style).map_err(|e| anyhow!(e.to_string()))?;
+            let style = crate::commands::mix_style(core, d, bars, v["style"].as_str().unwrap_or("auto"));
+            core.mix_to(d, bars, style).map_err(|e| anyhow!(e.to_string()))?;
+        }
+        "mix_now" => {
+            // Auto DJ: mix into the next track on the next bar instead of waiting.
+            need(p.mix, "mixing")?;
+            core.next();
+        }
+        "automix_adjust" => {
+            need(p.mix, "mixing")?;
+            if v["reset"].as_bool().unwrap_or(false) {
+                core.set_mix_override(None);
+                return Ok(json!({ "ok": true }));
+            }
+            let view = core.player_view();
+            let style = |s: &str| match s {
+                "BassSwap" => "bass",
+                "Filter" => "filter",
+                "Stems" => "stems",
+                _ => "fade",
+            };
+            // Start from the current plan or, while Auto DJ is re-planning after the last
+            // nudge, from that nudge.
+            let (to_song, bar, mut bars, mut out_at, in0, mut st) = match (view.automix.as_ref(), core.mix_override()) {
+                (Some(am), _) => {
+                    let to_song = view.deck_songs[am.to].as_ref().ok_or_else(|| anyhow!("Nothing is cued for the next mix"))?.id.clone();
+                    let bar = if am.bar_secs > 0.0 { am.bar_secs } else { 2.0 };
+                    (to_song, bar, (am.secs / bar).round().max(1.0), am.out_at, am.in_at, style(&am.style).to_string())
+                }
+                (None, Some(o)) if view.auto => {
+                    let bpm = core.snapshot().decks[view.active].bpm.filter(|b| *b > 0.0);
+                    let bar = bpm.map_or(2.0, |b| 240.0 / b);
+                    (o.to_song, bar, o.bars.unwrap_or(8.0), o.out_at, o.in_at.unwrap_or(0.0), o.style.unwrap_or_else(|| "bass".into()))
+                }
+                _ => return Err(anyhow!("Auto DJ hasn't planned the next mix yet")),
+            };
+            let mut in_at = Some(in0);
+            // Nudges are in bars: out / in move the mix points, len changes its length.
+            if let Some(n) = v["out"].as_f64() {
+                let now = core.engine.lock().decks[view.active].pos_secs();
+                let base = out_at.unwrap_or(now + 30.0);
+                out_at = Some((base + n * bar).max(now + bar));
+            }
+            if let Some(n) = v["in"].as_f64() {
+                in_at = Some((in0 + n * bar).max(0.0));
+            }
+            if let Some(n) = v["len"].as_f64() {
+                bars = (bars + n).clamp(1.0, 64.0);
+            }
+            if let Some(s) = v["style"].as_str() {
+                st = match s {
+                    "bass" | "filter" | "stems" | "fade" => s.to_string(),
+                    _ => return Err(anyhow!("bad style")),
+                };
+            }
+            core.set_mix_override(Some(crate::player::MixOverride { to_song, out_at, in_at, bars: Some(bars), style: Some(st) }));
+        }
+        "mix_live" => {
+            need(p.mix, "mixing")?;
+            core.set_mix_live(v["on"].as_bool().unwrap_or(true));
+        }
+        "leave_focus" => {
+            need(p.queue, "queue editing")?;
+            core.set_genre_focus(None);
+            core.set_era_focus(None);
+        }
+        "pad" => {
+            need(p.mix, "mixing")?;
+            let i = idx("i")?;
+            if i >= core.engine.lock().pads.len() {
+                return Err(anyhow!("bad pad"));
+            }
+            core.sampler_pad(i);
+        }
+        "pads_stop" => {
+            need(p.mix, "mixing")?;
+            core.engine.lock().pads_stop();
         }
         "mix_cancel" => {
             need(p.mix, "mixing")?;

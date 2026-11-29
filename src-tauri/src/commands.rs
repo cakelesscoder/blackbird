@@ -355,19 +355,23 @@ pub fn deck_scratch(core: S<'_>, deck: usize, action: String, delta: Option<f64>
 /// One-button DJ transition into `to` over `bars` bars.
 #[tauri::command]
 pub fn mix_to(core: S<'_>, to: usize, bars: f64, style: String) -> R<f64> {
-    use crate::audio::engine::MixStyle;
     let to = check_deck(to)?;
     let bars = bars.clamp(0.5, 64.0);
-    let style = if style == "auto" {
-        // As Auto DJ does it: a stem blend when both tracks have stems (the engine falls back
-        // to a bass swap if they aren't separated over the whole mix), else a bass swap.
-        let e = core.engine.lock();
-        let stems = e.decks[to].stems.is_some() && e.decks[1 - to].stems.is_some();
-        if stems && bars >= 4.0 { MixStyle::Stems } else if bars >= 2.0 { MixStyle::BassSwap } else { MixStyle::Fade }
-    } else {
-        MixStyle::parse(&style)
-    };
+    let style = mix_style(&core, to, bars, &style);
     core.mix_to(to, bars, style).map_err(|e| e.to_string())
+}
+
+/// A mix style by name. "auto" picks as Auto DJ does: a stem blend when both tracks have
+/// stems (the engine falls back to a bass swap if they aren't separated over the whole mix),
+/// else a bass swap, or a fade for very short mixes.
+pub fn mix_style(core: &crate::player::Core, to: usize, bars: f64, style: &str) -> crate::audio::engine::MixStyle {
+    use crate::audio::engine::MixStyle;
+    if style != "auto" {
+        return MixStyle::parse(style);
+    }
+    let e = core.engine.lock();
+    let stems = e.decks[to].stems.is_some() && e.decks[1 - to].stems.is_some();
+    if stems && bars >= 4.0 { MixStyle::Stems } else if bars >= 2.0 { MixStyle::BassSwap } else { MixStyle::Fade }
 }
 
 #[tauri::command]
