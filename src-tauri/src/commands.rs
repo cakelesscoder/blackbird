@@ -249,6 +249,12 @@ pub fn set_mix_play(core: S<'_>, play: String) {
     core.set_mix_play(&play)
 }
 
+/// Auto DJ plays live recordings, or skips them.
+#[tauri::command]
+pub fn set_mix_live(core: S<'_>, on: bool) {
+    core.set_mix_live(on)
+}
+
 /// Auto DJ blends on separated stems when both tracks have them.
 #[tauri::command]
 pub fn set_mix_stems(core: S<'_>, on: bool) {
@@ -295,8 +301,15 @@ pub fn deck_cue(core: S<'_>, deck: usize) -> R<()> {
 }
 
 #[tauri::command]
-pub fn deck_seek(core: S<'_>, deck: usize, secs: f64) -> R<()> {
-    core.engine.lock().seek(check_deck(deck)?, secs);
+pub fn deck_seek(core: S<'_>, deck: usize, secs: f64, quantize: Option<bool>) -> R<()> {
+    let deck = check_deck(deck)?;
+    let mut e = core.engine.lock();
+    if quantize == Some(true) {
+        // Waits for the end of the bar, then carries on from the bar nearest `secs`.
+        e.seek_on_bar(deck, secs, false);
+    } else {
+        e.seek(deck, secs);
+    }
     Ok(())
 }
 
@@ -333,7 +346,8 @@ pub fn deck_scratch(core: S<'_>, deck: usize, action: String, delta: Option<f64>
     match action.as_str() {
         "start" => e.scratch_start(deck),
         "move" => e.scratch_move(deck, delta.unwrap_or(0.0)),
-        _ => e.scratch_end(deck),
+        // On release, `delta` is how fast the hand was moving the record (1 = normal play): a throw.
+        _ => e.scratch_end(deck, delta.unwrap_or(0.0)),
     }
     Ok(())
 }
@@ -342,8 +356,18 @@ pub fn deck_scratch(core: S<'_>, deck: usize, action: String, delta: Option<f64>
 #[tauri::command]
 pub fn mix_to(core: S<'_>, to: usize, bars: f64, style: String) -> R<f64> {
     use crate::audio::engine::MixStyle;
-    let style = MixStyle::parse(&style);
-    core.mix_to(check_deck(to)?, bars.clamp(0.5, 64.0), style).map_err(|e| e.to_string())
+    let to = check_deck(to)?;
+    let bars = bars.clamp(0.5, 64.0);
+    let style = if style == "auto" {
+        // As Auto DJ does it: a stem blend when both tracks have stems (the engine falls back
+        // to a bass swap if they aren't separated over the whole mix), else a bass swap.
+        let e = core.engine.lock();
+        let stems = e.decks[to].stems.is_some() && e.decks[1 - to].stems.is_some();
+        if stems && bars >= 4.0 { MixStyle::Stems } else if bars >= 2.0 { MixStyle::BassSwap } else { MixStyle::Fade }
+    } else {
+        MixStyle::parse(&style)
+    };
+    core.mix_to(to, bars, style).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

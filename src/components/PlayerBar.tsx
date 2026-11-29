@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { cmd, Repeat } from "../lib/api";
+import { cmd, MixStyleName, Repeat } from "../lib/api";
 import { useLayout } from "../lib/layout";
 import { livePos, useApp, useEngine } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
@@ -269,7 +269,7 @@ function MiniDeck({ deck }: { deck: number }) {
   const seek = (e: React.MouseEvent) => {
     if (!dur) return;
     const r = bar.current!.getBoundingClientRect();
-    cmd.deckSeek(deck, Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur);
+    cmd.deckSeek(deck, Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur, !e.shiftKey);
   };
   const live = d.bpm ? d.bpm * d.rate : null;
   return (
@@ -305,7 +305,7 @@ function MiniDeck({ deck }: { deck: number }) {
 
 const mixPrefs = () => ({
   bars: Number(localStorage.getItem("deckify-mix-bars") ?? 16),
-  style: (localStorage.getItem("deckify-mix-style") as "fade" | "bass" | "filter" | "stems") ?? "bass",
+  style: (localStorage.getItem("deckify-mix-style2") as MixStyleName) ?? "auto",
 });
 
 function MiniMixer({ auto }: { auto: boolean }) {

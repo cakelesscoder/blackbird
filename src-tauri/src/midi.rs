@@ -377,7 +377,7 @@ fn dispatch(core: &Arc<Core>, state: &Shared, b: &Binding, value: u8) {
             if press {
                 e.scratch_start(d);
             } else {
-                e.scratch_end(d);
+                e.scratch_end(d, 0.0);
             }
         }
         "jog_scratch" | "jog_bend" => {

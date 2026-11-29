@@ -93,12 +93,25 @@ pub struct Deck {
     pub scratch: Option<Scratch>,
     /// After releasing a scratch: blend from the hand's speed back to tempo.
     spin_up: Option<(f64, f64)>,
+    /// A thrown record coasting: (platter speed, the speed it settles at, exponential approach
+    /// per output sample, steady friction per output sample). Settling at 0 stops the deck.
+    coast: Option<(f64, f64, f64, f64)>,
+    /// Clicked to another bar: when the read position reaches `.0` (the next bar line, source
+    /// frames) it carries on from `.1` (the start of the chosen bar).
+    pub bar_jump: Option<(f64, f64)>,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Scratch {
-    /// Where the hand has moved the record to (source frames).
+    /// Where the record is being steered (source frames): glides towards `goal`, so pointer
+    /// updates arriving in uneven bursts become steady motion.
     pub target: f64,
+    /// Where the hand has moved the record to (source frames).
+    pub goal: f64,
+    /// How fast `target` travels to `goal` (source frames per output sample).
+    pub glide: f64,
+    /// When the last hand movement arrived.
+    pub last_move: std::time::Instant,
     /// Current platter speed (source frames per output sample, signed).
     pub vel: f64,
     /// Was the deck playing when touched? Then it spins back up on release.
@@ -149,6 +162,8 @@ impl Deck {
             pfl: false,
             scratch: None,
             spin_up: None,
+            coast: None,
+            bar_jump: None,
             norm: 1.0,
             norm_s: 1.0,
             keylock: false,
@@ -197,7 +212,7 @@ impl Deck {
 
     #[inline(always)]
     fn keylock_active(&self) -> bool {
-        self.keylock && self.stretch.is_some() && self.scratch.is_none() && self.spin_up.is_none()
+        self.keylock && self.stretch.is_some() && self.scratch.is_none() && self.spin_up.is_none() && self.coast.is_none()
     }
 
     fn ks_reset(&mut self) {
@@ -312,6 +327,7 @@ impl Deck {
     }
 
     fn seek_frames(&mut self, frames: f64) {
+        self.bar_jump = None;
         if self.playing && self.env > 0.0 {
             self.pending_seek = Some(frames);
             self.env_target = 0.0;
@@ -782,14 +798,26 @@ impl Engine {
 
     /// Hand down on the platter. Playing decks stop under the hand.
     pub fn scratch_start(&mut self, deck: usize) {
+        let out_rate = self.out_rate as f64;
         let d = &mut self.decks[deck];
         if d.track.is_none() {
             return;
         }
-        let resume = d.playing && !d.pause_when_silent;
-        let vel = if resume { d.rate() * d.src_rate() / self.out_rate as f64 } else { 0.0 };
-        d.scratch = Some(Scratch { target: d.pos, vel, resume });
+        // Catching a thrown record: it was still spinning, so it springs back up when let go.
+        let coasting = d.coast.take();
+        let resume = match coasting {
+            Some(c) => c.1 != 0.0,
+            None => d.playing && !d.pause_when_silent,
+        };
+        let vel = match (coasting, d.spin_up) {
+            (Some(c), _) => c.0,
+            (None, Some((v0, _))) => v0,
+            _ if resume => d.rate() * d.src_rate() / out_rate,
+            _ => 0.0,
+        };
+        d.scratch = Some(Scratch { target: d.pos, goal: d.pos, glide: 0.0, last_move: std::time::Instant::now(), vel, resume });
         d.spin_up = None;
+        d.bar_jump = None;
         d.pending_seek = None;
         d.pause_when_silent = false;
         d.playing = true;
@@ -800,20 +828,37 @@ impl Engine {
 
     /// Move the record by `delta_secs` (positive = forward).
     pub fn scratch_move(&mut self, deck: usize, delta_secs: f64) {
+        let out_rate = self.out_rate as f64;
         let d = &mut self.decks[deck];
         let rate = d.src_rate();
         let max = d.track.as_ref().map_or(0.0, |t| t.decoded_frames() as f64 - 2.0).max(0.0);
         if let Some(sc) = d.scratch.as_mut() {
-            sc.target = (sc.target + delta_secs * rate).clamp(0.0, max);
+            // Spread the movement over about the time it took the hand (the gap since the last
+            // update, within reason), instead of jumping the record there.
+            let gap = sc.last_move.elapsed().as_secs_f64().clamp(0.008, 0.05);
+            sc.last_move = std::time::Instant::now();
+            sc.goal = (sc.goal + delta_secs * rate).clamp(0.0, max);
+            sc.glide = (sc.goal - sc.target).abs() / (gap * out_rate);
         }
     }
 
-    /// Hand off: spin back up to tempo if it was playing, otherwise stop.
-    pub fn scratch_end(&mut self, deck: usize) {
+    /// Hand off: spin back up to tempo if it was playing, otherwise stop. `throw` is the
+    /// record's speed as the hand let go (1 = normal play, negative = backwards): a fast
+    /// flick keeps it spinning, slowing (or speeding) to the motor's speed, or to a stop.
+    pub fn scratch_end(&mut self, deck: usize, throw: f64) {
+        let out_rate = self.out_rate as f64;
         let d = &mut self.decks[deck];
         if let Some(sc) = d.scratch.take() {
             d.ks_reset();
-            if sc.resume {
+            let normal = d.rate() * d.src_rate() / out_rate;
+            let flung = throw * d.src_rate() / out_rate;
+            if throw.abs() > 0.25 && throw.is_finite() {
+                let flung = flung.clamp(-8.0 * d.src_rate() / out_rate, 8.0 * d.src_rate() / out_rate);
+                // The motor pulls a playing record back to speed in about a third of a second; a
+                // free one just slows on its friction (about 1.2x normal speed lost per second).
+                let unit = d.src_rate() / out_rate / out_rate;
+                d.coast = Some(if sc.resume { (flung, normal, 1.0 / (0.35 * out_rate), 0.3 * unit) } else { (flung, 0.0, 0.0, 1.2 * unit) });
+            } else if sc.resume {
                 d.spin_up = Some((sc.vel, 0.0));
             } else {
                 d.playing = false;
@@ -821,6 +866,35 @@ impl Engine {
                 d.env_target = 0.0;
             }
         }
+    }
+
+    /// Jump to the bar nearest `secs`, seamlessly: the deck finishes the bar it's in and carries
+    /// on from the start of that one, so the beat never breaks. `now` (or a stopped deck, or no
+    /// beat grid) jumps straight there.
+    pub fn seek_on_bar(&mut self, deck: usize, secs: f64, now: bool) {
+        let d = &self.decks[deck];
+        let grid = d.analysis.as_ref().and_then(|a| Some((a.bpm?, a.beat_offset)));
+        let running = d.playing && !d.pause_when_silent && d.scratch.is_none() && d.loop_.is_none();
+        let (Some((bpm, off)), true, false) = (grid, running, now) else {
+            self.seek(deck, secs);
+            return;
+        };
+        let d = &mut self.decks[deck];
+        let bar = 240.0 / bpm;
+        let rate = d.src_rate();
+        let max = d.track.as_ref().map_or(0, |t| t.decoded_frames()) as f64 - 1.0;
+        let here = d.pos / rate;
+        let to = (off + ((secs - off) / bar).round() * bar).max(0.0);
+        let mut at = off + (((here - off) / bar).floor() + 1.0) * bar;
+        // Too close to the line to fade out in time: take the one after.
+        if at - here < 0.02 {
+            at += bar;
+        }
+        if to * rate >= max.max(0.0) {
+            self.seek(deck, secs);
+            return;
+        }
+        d.bar_jump = Some((at * rate, to * rate));
     }
 
     /// Hot cue jump: CDJ style, starts playing if stopped.
@@ -1556,13 +1630,42 @@ impl Engine {
                 }
                 let normal = d.rate() * d.src_rate() / out_rate;
                 let (dpos, src_rate) = (d.pos, d.src_rate());
+                // Bar jump: fade out just before the bar line so the jump lands right on it.
+                if let Some((at, to)) = d.bar_jump {
+                    if d.scratch.is_none() && d.pending_seek.is_none() && dpos + RAMP_FRAMES as f64 * normal >= at {
+                        d.bar_jump = None;
+                        d.pending_seek = Some(to + (dpos + RAMP_FRAMES as f64 * normal - at).max(0.0));
+                        d.env_target = 0.0;
+                    }
+                }
                 let step = if let Some(sc) = d.scratch.as_mut() {
-                    // Critically damped follower: the platter chases the hand smoothly,
-                    // so 60 Hz pointer updates become continuous sample-level motion.
-                    let want = (sc.target - dpos) / (0.012 * out_rate);
+                    // The steering point glides to where the hand is, then a critically damped
+                    // follower has the platter chase it: bursts of pointer updates become smooth,
+                    // continuous motion with the inertia of a real record.
+                    let gap = sc.goal - sc.target;
+                    sc.target = if gap.abs() <= sc.glide { sc.goal } else { sc.target + sc.glide * gap.signum() };
+                    let want = (sc.target - dpos) / (0.018 * out_rate);
                     let max = 8.0 * src_rate / out_rate;
-                    sc.vel += (want.clamp(-max, max) - sc.vel) * (1.0 / (0.004 * out_rate));
+                    sc.vel += (want.clamp(-max, max) - sc.vel) * (1.0 / (0.007 * out_rate));
                     sc.vel
+                } else if let Some((v, to, k, lin)) = d.coast.as_mut() {
+                    *v += (*to - *v) * *k;
+                    let left = *to - *v;
+                    *v += left.signum() * left.abs().min(*lin);
+                    if dpos + *v < 0.0 {
+                        *v = 0.0; // ran back to the start
+                    }
+                    let v = *v;
+                    if (v - *to).abs() < 1e-6 * src_rate / out_rate {
+                        let stop = *to == 0.0;
+                        d.coast = None;
+                        if stop {
+                            d.playing = false;
+                            d.env = 0.0;
+                            d.env_target = 0.0;
+                        }
+                    }
+                    v
                 } else if let Some((v0, t)) = d.spin_up.as_mut() {
                     *t += 1.0 / (0.08 * out_rate);
                     if *t >= 1.0 {
@@ -1746,6 +1849,9 @@ impl Engine {
             synced: d.synced,
             stems: d.stems.is_some(),
             stems_ready: d.stems.as_ref().map_or(0.0, |s| s.ready_frames() as f64 / s.frames.max(1) as f64) as f32,
+            stem_map: d.stems.as_ref().map_or(String::new(), |s| s.chunk_map().iter().map(|&c| if c != 0 { '1' } else { '0' }).collect()),
+            stem_chunk_secs: super::stems::Stems::chunk_frames() as f64 / super::stems::RATE as f64,
+            bar_jump: d.bar_jump.map(|j| (j.0 / d.src_rate(), j.1 / d.src_rate())),
             stem_gain: d.stem_target,
             level: d.level,
             loop_start: d.loop_.map(|l| l.0 / d.src_rate()),
@@ -1803,6 +1909,12 @@ pub struct DeckSnapshot {
     pub stems: bool,
     /// How much of the track the stems cover so far (1 when finished).
     pub stems_ready: f32,
+    /// Which parts are separated while it's still going: a '1' or '0' per chunk of
+    /// `stem_chunk_secs` seconds of the track (empty once finished).
+    pub stem_map: String,
+    pub stem_chunk_secs: f64,
+    /// A click-to-seek waiting for the bar line: (jumps at, lands on), track seconds.
+    pub bar_jump: Option<(f64, f64)>,
     /// Stem gains: vocals, drums, bass, other.
     pub stem_gain: [f32; 4],
     pub level: f32,
@@ -2178,10 +2290,63 @@ mod tests {
             assert!((w[1] - w[0]).abs() < 1.5, "jerky scratch: {:?}", speeds);
         }
         assert!(speeds[10..20].iter().all(|v| *v < 0.0), "should be moving backwards");
-        e.scratch_end(0);
+        e.scratch_end(0, 0.0);
         run(&mut e, 0.2);
         let p2 = e.decks[0].pos_secs();
         assert!(e.decks[0].playing && p2 > p + 0.1, "should spin back up: {p} -> {p2}");
+    }
+
+    #[test]
+    fn thrown_record_coasts_then_settles() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(20.0, 48000), 1);
+        e.seek(0, 10.0);
+        e.play(0);
+        run(&mut e, 0.1);
+        // Flung backwards at twice normal speed: keeps going back for a moment, then the motor
+        // brings it forward to normal speed.
+        e.scratch_start(0);
+        e.scratch_end(0, -2.0);
+        let p0 = e.decks[0].pos_secs();
+        run(&mut e, 0.05);
+        assert!(e.decks[0].pos_secs() < p0 - 0.05, "should still be spinning backwards");
+        run(&mut e, 2.0);
+        let p1 = e.decks[0].pos_secs();
+        run(&mut e, 0.5);
+        let v = (e.decks[0].pos_secs() - p1) / 0.5;
+        assert!((v - 1.0).abs() < 0.02 && e.decks[0].coast.is_none(), "back at normal speed: {v}");
+        // A paused record thrown forward coasts to a stop.
+        e.pause(0);
+        run(&mut e, 0.1);
+        e.scratch_start(0);
+        e.scratch_end(0, 1.5);
+        let p2 = e.decks[0].pos_secs();
+        run(&mut e, 4.0);
+        let p3 = e.decks[0].pos_secs();
+        assert!(!e.decks[0].playing && p3 > p2 + 0.3, "should coast forward and stop: {p2} -> {p3}");
+    }
+
+    #[test]
+    fn clicked_seek_waits_for_the_bar_line() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(40.0, 48000), 1);
+        e.set_analysis(0, 1, grid(120.0, 0.0, 40.0)); // bars every 2 s
+        e.seek(0, 4.5);
+        e.play(0);
+        run(&mut e, 0.1);
+        // Clicked at 20.7 s: plays on to the bar line at 6 s, then carries on from 20 s.
+        e.seek_on_bar(0, 20.7, false);
+        assert_eq!(e.decks[0].bar_jump.map(|j| ((j.0 / 48000.0).round(), (j.1 / 48000.0).round())), Some((6.0, 20.0)));
+        run(&mut e, 1.0);
+        let p = e.decks[0].pos_secs();
+        assert!(p > 5.5 && p < 6.0, "still in the old bar: {p}");
+        run(&mut e, 1.0);
+        let p = e.decks[0].pos_secs();
+        assert!((p - 20.6).abs() < 0.02, "should have jumped on the line, keeping the beat: {p}");
+        // Shift: straight away.
+        e.seek_on_bar(0, 30.0, true);
+        run(&mut e, 0.05);
+        assert!((e.decks[0].pos_secs() - 30.0).abs() < 0.1);
     }
 
     #[test]

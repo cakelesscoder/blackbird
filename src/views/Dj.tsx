@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { AutoMix, cmd, DeckSnapshot, EngineSnapshot, Song, sub, WAVE_BINS_PER_SEC } from "../lib/api";
+import { AutoMix, cmd, DeckSnapshot, EngineSnapshot, MixStyleName, Song, sub, WAVE_BINS_PER_SEC } from "../lib/api";
 import { livePos, useApp, useEngine, useWaves } from "../lib/store";
 import { coverUrl, fmtTime, gainToKnob, knobToGain } from "../lib/util";
 import { Knob } from "../components/Panels";
 import { Fader } from "../components/Fader";
-import { JogWheel, useScratch } from "../components/JogWheel";
+import { JogWheel, pointerSteps, useScratch } from "../components/JogWheel";
 import { TrackTable } from "../components/TrackTable";
 import { QueueList } from "../components/QueueList";
 import { INext, IPause, IPlay, ISearch } from "../components/Icons";
@@ -117,7 +117,8 @@ function ScrollingWave({ deck }: { deck: number }) {
       const snap = useEngine.getState().snap?.decks[deck];
       // Nothing moved by a whole pixel and nothing changed: keep the last frame.
       const next = [W, H, gen, snap?.loaded, snap ? Math.round((livePos(deck) / span) * W) : 0, snap?.decoded, snap?.bpm, snap?.beat_offset,
-        snap?.loop_start, snap?.loop_end, snap?.cue, useApp.getState().player?.hotcues[deck]];
+        snap?.loop_start, snap?.loop_end, snap?.cue, useApp.getState().player?.hotcues[deck], snap?.bar_jump?.[0], snap?.bar_jump?.[1],
+        useApp.getState().player?.auto ? useApp.getState().player?.automix : null];
       if (sameSig(sig, next)) return;
       sig = next;
       if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
@@ -224,6 +225,40 @@ function ScrollingWave({ deck }: { deck: number }) {
         ctx.fillRect(x0, 0, dpr * 2, H);
         ctx.fillRect(x1 - dpr * 2, 0, dpr * 2, H);
       }
+      // Auto DJ plan: the stretch of this track the mix covers, and where it starts.
+      const player = useApp.getState().player;
+      const am = player?.auto ? player.automix : null;
+      if (am) {
+        const span0 = am.to === deck ? am.in_at : am.out_at;
+        if (span0 != null) {
+          const len = am.to === deck ? am.secs : am.secs * snap.rate;
+          const x0 = (span0 - t0) / secPerPx, x1 = (span0 + len - t0) / secPerPx;
+          if (x1 > 0 && x0 < W) {
+            ctx.fillStyle = colors.text;
+            ctx.globalAlpha = 0.13;
+            ctx.fillRect(x0, 0, x1 - x0, H);
+            ctx.globalAlpha = 0.9;
+            ctx.fillRect(x0 - dpr, 0, 2 * dpr, H);
+            ctx.font = `bold ${10 * dpr}px system-ui`;
+            const label = am.to === deck ? "IN" : "OUT";
+            const tw = ctx.measureText(label).width + 8 * dpr;
+            ctx.fillRect(x0, H - 14 * dpr, tw, 14 * dpr);
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = cssVar("--panel-solid");
+            ctx.fillText(label, x0 + 4 * dpr, H - 4 * dpr);
+          }
+        }
+      }
+      // A click-to-seek waiting for the bar line: where it jumps from and lands.
+      if (snap.bar_jump) {
+        const [at, to] = snap.bar_jump;
+        ctx.fillStyle = "#ffb020";
+        const xa = (at - t0) / secPerPx, xt = (to - t0) / secPerPx;
+        ctx.fillRect(xa - dpr, 0, 2 * dpr, H);
+        ctx.globalAlpha = 0.5;
+        ctx.fillRect(xt - dpr, 0, 2 * dpr, H);
+        ctx.globalAlpha = 1;
+      }
       // hot cues
       const cues = useApp.getState().player?.hotcues[deck] ?? [];
       cues.forEach((t, n) => {
@@ -263,9 +298,11 @@ function ScrollingWave({ deck }: { deck: number }) {
     let lastX = e.clientX;
     scratch.start();
     const mv = (ev: PointerEvent) => {
-      const dx = ev.clientX - lastX;
-      lastX = ev.clientX;
-      scratch.move((-dx / c.clientWidth) * span); // drag right = pull the record back
+      for (const p of pointerSteps(ev)) {
+        const dx = p.clientX - lastX;
+        lastX = p.clientX;
+        scratch.move((-dx / c.clientWidth) * span, p.timeStamp); // drag right = pull the record back
+      }
     };
     const up = () => {
       c.removeEventListener("pointermove", mv);
@@ -286,10 +323,22 @@ function ScrollingWave({ deck }: { deck: number }) {
   );
 }
 
+/** Auto DJ's mix point on this deck: the incoming start, or the outgoing hand-over (null if none). */
+function mixPoint(am: AutoMix | null, deck: number): { t: number; len: number; kind: "in" | "out" } | null {
+  if (!am) return null;
+  if (am.to === deck) return { t: am.in_at, len: am.secs, kind: "in" };
+  return am.out_at != null ? { t: am.out_at, len: am.secs, kind: "out" } : null;
+}
+
+const amStyle = (s: string) => (s === "BassSwap" ? "bass" : s === "Filter" ? "filter" : s === "Stems" ? "stems" : "fade");
+
 function Overview({ deck }: { deck: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const base = useRef<HTMLCanvasElement | null>(null);
   const wave = useWave(deck);
+  // While a mix point is being dragged: where it is (seconds), shown before the plan catches up.
+  const dragging = useRef<number | null>(null);
+  const [hover, setHover] = useState(false);
   useEffect(() => {
     const c = ref.current!;
     const ctx = c.getContext("2d")!;
@@ -305,7 +354,7 @@ function Overview({ deck }: { deck: number }) {
       const am = player?.auto ? player.automix : null;
       // The playhead moves a pixel every few seconds here: redraw only when something shows a change.
       const next = [W, H, themeGeneration(), wave, snap?.loaded, snap?.duration, snap ? Math.round((livePos(deck) / (snap.duration || 1)) * W) : 0,
-        snap?.decoded, snap?.cue, snap?.rate, am];
+        snap?.decoded, snap?.cue, snap?.rate, am, snap?.stem_map, snap?.bar_jump?.[1], dragging.current];
       if (sameSig(sig, next)) return;
       sig = next;
       if (c.width !== W || c.height !== H) { c.width = W; c.height = H; built = null; }
@@ -346,35 +395,115 @@ function Overview({ deck }: { deck: number }) {
       ctx.globalAlpha = 0.55;
       ctx.fillRect(0, 0, px, H);
       ctx.globalAlpha = 1;
+      // Stems separated so far, along the bottom (while a separation is still going).
+      if (snap.stem_map) {
+        const per = (snap.stem_chunk_secs / dur) * W;
+        ctx.fillStyle = text;
+        ctx.globalAlpha = 0.2;
+        ctx.fillRect(0, H - 3 * dpr, W, 3 * dpr);
+        ctx.globalAlpha = 0.9;
+        for (let k = 0; k < snap.stem_map.length; k++) if (snap.stem_map[k] === "1") ctx.fillRect(k * per, H - 3 * dpr, Math.ceil(per), 3 * dpr);
+        ctx.globalAlpha = 1;
+      }
       ctx.fillStyle = text;
       ctx.fillRect(px - dpr / 2, 0, Math.max(1, dpr), H);
       ctx.fillStyle = "#ffb020";
       ctx.fillRect((snap.cue / dur) * W - dpr / 2, 0, Math.max(1, dpr), H * 0.3);
-      // Auto DJ plan: where this track hands over / where the next one comes in.
-      if (am) {
+      if (snap.bar_jump) {
+        const xt = (snap.bar_jump[1] / dur) * W;
+        ctx.fillRect(xt - dpr, 0, 2 * dpr, H);
+      }
+      // Auto DJ plan: where this track hands over / where the next one comes in. Drag to move it.
+      const mp = mixPoint(am, deck);
+      if (mp) {
+        const t = dragging.current ?? mp.t;
+        const x0 = (t / dur) * W, x1 = ((t + mp.len * (mp.kind === "out" ? snap.rate : 1)) / dur) * W;
         ctx.fillStyle = text;
-        ctx.globalAlpha = 0.75;
-        if (am.to === deck) {
-          ctx.fillRect((am.in_at / dur) * W - dpr, 0, 2 * dpr, H);
-        } else if (am.out_at != null) {
-          const x0 = (am.out_at / dur) * W, x1 = ((am.out_at + am.secs * snap.rate) / dur) * W;
-          ctx.fillRect(x0 - dpr / 2, 0, Math.max(1, dpr), H);
-          ctx.globalAlpha = 0.18;
-          ctx.fillRect(x0, 0, Math.max(2 * dpr, x1 - x0), H);
-        }
+        ctx.globalAlpha = 0.3;
+        ctx.fillRect(x0, 0, Math.max(3 * dpr, x1 - x0), H);
         ctx.globalAlpha = 1;
+        ctx.fillRect(x0 - dpr, 0, 2 * dpr, H);
+        // A grab handle on top.
+        ctx.beginPath();
+        ctx.moveTo(x0 - 5 * dpr, 0); ctx.lineTo(x0 + 5 * dpr, 0); ctx.lineTo(x0, 7 * dpr);
+        ctx.fill();
+        ctx.font = `bold ${9 * dpr}px system-ui`;
+        const label = mp.kind === "in" ? "IN" : "OUT";
+        const tw = ctx.measureText(label).width;
+        const lx = mp.kind === "in" ? x0 + 3 * dpr : Math.max(0, x0 - tw - 3 * dpr);
+        ctx.fillStyle = cssVar("--panel-solid");
+        ctx.globalAlpha = 0.8;
+        ctx.fillRect(lx - 2 * dpr, H - 12 * dpr, tw + 4 * dpr, 11 * dpr);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = text;
+        ctx.fillText(label, lx, H - 3.5 * dpr);
       }
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
   }, [deck, wave]);
-  const seek = (e: React.MouseEvent) => {
+
+  /** The Auto DJ mix point under the pointer, if it's close enough to grab. */
+  const grabbable = (clientX: number) => {
     const snap = useEngine.getState().snap?.decks[deck];
-    if (!snap?.loaded) return;
+    const player = useApp.getState().player;
+    const mp = mixPoint(player?.auto ? player.automix : null, deck);
+    if (!snap?.loaded || !mp) return null;
     const r = ref.current!.getBoundingClientRect();
-    cmd.deckSeek(deck, ((e.clientX - r.left) / r.width) * snap.duration);
+    const x = ((mp.t / (snap.duration || 1)) * r.width) + r.left;
+    return Math.abs(clientX - x) <= 7 ? mp : null;
   };
-  return <canvas className="overview" ref={ref} onClick={seek} />;
+
+  const onDown = (e: React.PointerEvent) => {
+    const snap = useEngine.getState().snap?.decks[deck];
+    if (!snap?.loaded || e.button !== 0) return;
+    const c = ref.current!;
+    const r = c.getBoundingClientRect();
+    const at = (x: number) => Math.max(0, Math.min(1, (x - r.left) / r.width)) * snap.duration;
+    const mp = grabbable(e.clientX);
+    if (!mp) {
+      // Seek: on the bar (finish this one, carry on from the nearest bar to the click); Shift = now.
+      cmd.deckSeek(deck, at(e.clientX), !e.shiftKey);
+      return;
+    }
+    // Move Auto DJ's in / out point for the next mix (Auto DJ stays on).
+    try { c.setPointerCapture(e.pointerId); } catch { /* synthetic pointers */ }
+    dragging.current = mp.t;
+    const mv = (ev: PointerEvent) => { dragging.current = at(ev.clientX); };
+    const up = () => {
+      c.removeEventListener("pointermove", mv);
+      c.removeEventListener("pointerup", up);
+      c.removeEventListener("pointercancel", up);
+      const t = dragging.current;
+      const p = useApp.getState().player;
+      const am = p?.automix;
+      const next = am ? p?.deck_songs[am.to] : null;
+      if (t != null && am && next && Math.abs(t - mp.t) > 0.05) {
+        cmd.automixOverride({
+          to_song: next.id,
+          out_at: mp.kind === "out" ? t : am.out_at,
+          in_at: mp.kind === "in" ? t : am.in_at,
+          bars: Math.max(1, Math.round(am.secs / (am.bar_secs || 2))),
+          style: amStyle(am.style),
+        });
+      }
+      // Hold the dragged spot until the new plan arrives.
+      setTimeout(() => { dragging.current = null; }, 400);
+    };
+    c.addEventListener("pointermove", mv);
+    c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", up);
+  };
+  const custom = useApp((s) => s.player?.auto && s.player.automix?.custom && mixPoint(s.player.automix, deck) != null);
+  return (
+    <div className="overview-wrap">
+      <canvas className={`overview ${hover ? "grab" : ""}`} ref={ref} onPointerDown={onDown}
+        onPointerMove={(e) => { const g = grabbable(e.clientX) != null; if (g !== hover) setHover(g); }}
+        onPointerLeave={() => setHover(false)}
+        title="Click to jump there on the next bar (Shift: straight away). Drag the IN / OUT marker to move Auto DJ's mix point." />
+      {custom && <button className="overview-reset" onClick={() => cmd.automixOverride(null)} title="Go back to Auto DJ's own mix points">reset mix</button>}
+    </div>
+  );
 }
 
 // ---------------- deck ----------------
@@ -566,11 +695,7 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
           );
         })}
         <button className={`stem all ${allOn ? "" : "on"}`} disabled={allOn} title="All stems back on" onClick={() => STEMS.forEach((_, k) => cmd.deckStem(deck, k, 1))}>All</button>
-        {ready < 1 && (
-          <div className="stem-fill" title={`Still separating: ${Math.round(ready * 100)}% done, starting from where it's playing. Parts not done yet play the full mix.`}>
-            <i style={{ width: `${ready * 100}%` }} />
-          </div>
-        )}
+        {ready < 1 && <StemFill deck={deck} ready={ready} />}
       </div>
     );
   }
@@ -603,6 +728,30 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
         cmd.setStemsAuto(!auto);
       }}
         title={auto ? "Auto: every track loaded onto a deck is separated in the background. Click to turn off." : "Separate every track loaded onto a deck automatically, in the background"}>Auto</button>
+    </div>
+  );
+}
+
+/**
+ * How far along a separation is, laid out along the track: the parts already separated are
+ * filled in where they are (it starts at the playhead, or where Auto DJ will bring the track in).
+ */
+function StemFill({ deck, ready }: { deck: number; ready: number }) {
+  const map = useEngine((s) => s.snap?.decks[deck].stem_map ?? "");
+  const chunk = useEngine((s) => s.snap?.decks[deck].stem_chunk_secs ?? 1);
+  const dur = useEngine((s) => s.snap?.decks[deck].duration ?? 0);
+  const inAt = useApp((s) => (s.player?.auto && s.player.automix?.to === deck ? s.player.automix.in_at : null));
+  const pct = (t: number) => `${Math.max(0, Math.min(100, (t / (dur || 1)) * 100))}%`;
+  // Runs of ready chunks as one gradient: filled where separated, clear elsewhere.
+  const stops: string[] = [];
+  for (let k = 0; k < map.length; k++) {
+    const c = map[k] === "1" ? "var(--stem-ready, currentColor)" : "transparent";
+    stops.push(`${c} ${pct(k * chunk)}`, `${c} ${pct((k + 1) * chunk)}`);
+  }
+  return (
+    <div className="stem-fill" title={`Still separating: ${Math.round(ready * 100)}% done, starting ${inAt != null ? "where Auto DJ brings this track in" : "from where it's playing"}. Parts not done yet play the full mix.`}>
+      <i style={{ width: "100%", background: stops.length ? `linear-gradient(to right, ${stops.join(", ")})` : "transparent" }} />
+      {inAt != null && <b className="stem-fill-in" style={{ left: pct(inAt) }} />}
     </div>
   );
 }
@@ -888,8 +1037,9 @@ function AutoStatus({ transitioning }: { transitioning: boolean }) {
   );
 }
 
-type MixStyleUi = "fade" | "bass" | "filter" | "stems";
+type MixStyleUi = MixStyleName;
 const MIX_STYLES: [MixStyleUi, string, string][] = [
+  ["auto", "Auto", "As Auto DJ mixes: a stem blend when both tracks have stems (vocals handed over, basslines swapped, drums last), otherwise a bass swap"],
   ["bass", "Bass swap", "Incoming bass stays cut until halfway, then the basslines swap on the beat"],
   ["fade", "Fade", "Plain crossfade"],
   ["filter", "Filter", "The outgoing track is filtered away as it fades"],
@@ -934,8 +1084,8 @@ function MixButton() {
     xfRight: st.snap.crossfader > 0, mixTo: st.snap.mix_progress?.to ?? null, progress: st.snap.mix_progress ? Math.round(st.snap.mix_progress.progress * 500) / 500 : 0,
   } : null)));
   const [bars, setBars] = useState(() => Number(localStorage.getItem("deckify-mix-bars") ?? 16));
-  const [style, setStyle] = useState<MixStyleUi>(() => (localStorage.getItem("deckify-mix-style") as MixStyleUi) ?? "bass");
-  useEffect(() => { localStorage.setItem("deckify-mix-bars", String(bars)); localStorage.setItem("deckify-mix-style", style); }, [bars, style]);
+  const [style, setStyle] = useState<MixStyleUi>(() => (localStorage.getItem("deckify-mix-style2") as MixStyleUi) ?? "auto");
+  useEffect(() => { localStorage.setItem("deckify-mix-bars", String(bars)); localStorage.setItem("deckify-mix-style2", style); }, [bars, style]);
   if (!s) return null;
   const live = s.playing0 && !(s.playing1 && s.xfRight) ? 0 : s.playing1 ? 1 : null;
   const to = live == null ? null : 1 - live;

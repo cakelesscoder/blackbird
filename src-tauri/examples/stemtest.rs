@@ -22,7 +22,7 @@ fn main() -> anyhow::Result<()> {
     let name = std::env::args().nth(3).unwrap_or_else(|| "stemtest".into());
     let ready_at = std::cell::Cell::new(None::<f64>);
     let live = std::cell::RefCell::new(None);
-    stems::separate(&mut sep, &name, &buf, || ((start * 44100.0) as usize, false), &cancel, |st| { *live.borrow_mut() = Some(st); }, |f, eta| {
+    stems::separate(&mut sep, &name, &buf, || Some(((start * 44100.0) as usize, false)), &cancel, |st| { *live.borrow_mut() = Some(st); }, |f, eta| {
         if ready_at.get().is_none() {
             if let Some(st) = live.borrow().as_ref() {
                 if st.frame((start * 44100.0) as usize + 1000).is_some() { ready_at.set(Some(t.elapsed().as_secs_f64())); }

@@ -8,12 +8,16 @@ const SECS_PER_TURN = 1.8;
 
 /**
  * Grab-and-scratch helper shared by the jog wheel and the waveform: pointer
- * motion is summed and sent once per animation frame; the engine smooths it
- * into continuous platter motion.
+ * motion is summed and sent once per animation frame; the engine glides the
+ * record between updates, so it moves smoothly instead of in steps. Letting
+ * go while the hand is still moving throws the record: it keeps that speed and
+ * eases back to the motor's (or coasts to a stop if the deck was paused).
  */
 export function useScratch(deck: number) {
   const pending = useRef(0);
   const raf = useRef(0);
+  // Recent hand movement: [time ms, record position in seconds], for the throw speed.
+  const trail = useRef<[number, number][]>([]);
   const flush = () => {
     raf.current = 0;
     if (pending.current !== 0) {
@@ -22,17 +26,41 @@ export function useScratch(deck: number) {
     }
   };
   return {
-    start: () => cmd.deckScratch(deck, "start"),
-    move: (secs: number) => {
+    start: () => {
+      trail.current = [[performance.now(), 0]];
+      cmd.deckScratch(deck, "start");
+    },
+    move: (secs: number, at = performance.now()) => {
       pending.current += secs;
+      const t = trail.current;
+      t.push([at, (t.length ? t[t.length - 1][1] : 0) + secs]);
+      while (t.length > 2 && at - t[0][0] > 120) t.shift();
       if (!raf.current) raf.current = requestAnimationFrame(flush);
     },
     end: () => {
       if (raf.current) cancelAnimationFrame(raf.current);
       flush();
-      cmd.deckScratch(deck, "end");
+      // Speed over the last ~60 ms of movement (records per second of playback = 1 at normal
+      // speed); a hand that stopped before letting go doesn't throw.
+      const now = performance.now();
+      const t = trail.current;
+      let rate = 0;
+      const last = t[t.length - 1];
+      if (last && now - last[0] < 45) {
+        const from = t.find((p) => last[0] - p[0] <= 60) ?? t[0];
+        const dt = (last[0] - from[0]) / 1000;
+        if (dt > 0.012) rate = (last[1] - from[1]) / dt;
+      }
+      trail.current = [];
+      cmd.deckScratch(deck, "end", Math.max(-6, Math.min(6, rate)));
     },
   };
+}
+
+/** Pointer events between frames too (the browser merges them), for finer hand tracking. */
+export function pointerSteps(ev: PointerEvent): PointerEvent[] {
+  const c = typeof ev.getCoalescedEvents === "function" ? ev.getCoalescedEvents() : [];
+  return c.length ? c : [ev];
 }
 
 export function JogWheel({ deck, cover }: { deck: number; cover?: string }) {
@@ -68,12 +96,14 @@ export function JogWheel({ deck, cover }: { deck: number; cover?: string }) {
     let last = Math.atan2(e.clientY - cy, e.clientX - cx);
     scratch.start();
     const mv = (ev: PointerEvent) => {
-      const a = Math.atan2(ev.clientY - cy, ev.clientX - cx);
-      let d = a - last;
-      if (d > Math.PI) d -= Math.PI * 2;
-      if (d < -Math.PI) d += Math.PI * 2;
-      last = a;
-      scratch.move((d / (Math.PI * 2)) * SECS_PER_TURN);
+      for (const p of pointerSteps(ev)) {
+        const a = Math.atan2(p.clientY - cy, p.clientX - cx);
+        let d = a - last;
+        if (d > Math.PI) d -= Math.PI * 2;
+        if (d < -Math.PI) d += Math.PI * 2;
+        last = a;
+        scratch.move((d / (Math.PI * 2)) * SECS_PER_TURN, p.timeStamp);
+      }
     };
     const up = () => {
       el.removeEventListener("pointermove", mv);
@@ -88,7 +118,7 @@ export function JogWheel({ deck, cover }: { deck: number; cover?: string }) {
 
   return (
     <div ref={ref} className={`jog deck-${deck} ${scratching ? "touch" : ""} ${loaded ? "" : "empty"}`} onPointerDown={onDown}
-      title="Grab and turn to scratch. Hold still to stop the record; let go and it spins back up.">
+      title="Grab and turn to scratch. Hold still to stop the record; let go and it spins back up. Flick and let go to throw it.">
       <div ref={platter} className="jog-platter">
         <div className="jog-grooves" />
         {cover ? <img className="jog-label" src={coverUrl(cover, 128)} alt="" draggable={false} /> : <div className="jog-label blank" />}

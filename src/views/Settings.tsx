@@ -165,6 +165,10 @@ export function Settings() {
             <span>Stem blends in Auto DJ <span className="dim small">(when both tracks have stems: vocals hand over without clashing, basslines swap, drums carry the mix. Pair with "Separate stems automatically".)</span></span>
           </label>
           <label className="set-row check">
+            <input type="checkbox" checked={player.mix_live ?? true} onChange={(e) => cmd.setMixLive(e.target.checked)} />
+            <span>Live recordings in Auto DJ <span className="dim small">(off: Auto DJ passes over live versions in the queue, "Song (Live)", "Live at…" albums, and radio doesn't add them)</span></span>
+          </label>
+          <label className="set-row check">
             <input type="checkbox" checked={player.stems_auto} onChange={(e) => cmd.setStemsAuto(e.target.checked)} disabled={!player.stems_auto && !player.dj_mode} />
             <span>Separate stems automatically <span className="dim small">(every track loaded onto a deck in DJ mode, in the background, so stems are ready when you want them)</span></span>
           </label>

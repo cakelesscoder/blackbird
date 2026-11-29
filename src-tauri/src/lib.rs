@@ -153,6 +153,7 @@ pub fn run() {
             commands::set_restore_tempo,
             commands::set_mix_play,
             commands::set_mix_stems,
+            commands::set_mix_live,
             commands::set_eq,
             commands::set_dj_mode,
             commands::deck_load,

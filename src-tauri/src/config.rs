@@ -118,6 +118,8 @@ pub struct Settings {
     pub mix_play: String,
     /// Auto DJ blends on separated stems when both tracks have them.
     pub mix_stems: bool,
+    /// Auto DJ plays live recordings (false: it skips them, and radio doesn't add them).
+    pub mix_live: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -138,6 +140,6 @@ impl Default for EqSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true, radio: true, cast_reload: false, share_on: false, cast_smooth: false, stems_auto: false, stems_parallel: 0, mix_play: "varied".into(), mix_stems: true }
+        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true, radio: true, cast_reload: false, share_on: false, cast_smooth: false, stems_auto: false, stems_parallel: 0, mix_play: "varied".into(), mix_stems: true, mix_live: true }
     }
 }

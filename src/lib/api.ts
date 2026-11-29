@@ -60,6 +60,9 @@ export interface SessionInfo {
   auth: string;
 }
 
+/** "auto": a stem blend when both decks have stems, else a bass swap (as Auto DJ chooses). */
+export type MixStyleName = "auto" | "fade" | "bass" | "filter" | "stems";
+
 export type Repeat = "off" | "all" | "one";
 
 export interface EqSettings {
@@ -102,6 +105,8 @@ export interface PlayerView {
   mix_play: "full" | "medium" | "short" | "varied";
   /** Auto DJ blends on separated stems when both tracks have them. */
   mix_stems: boolean;
+  /** Auto DJ plays live recordings (false: skips them). */
+  mix_live: boolean;
   /** Separations run side by side: 0 = automatic, otherwise exactly this many. */
   stems_parallel: number;
   pause_others: boolean;
@@ -185,6 +190,11 @@ export interface DeckSnapshot {
   stems: boolean;
   /** How much of the track the stems cover so far (1 = finished). */
   stems_ready: number;
+  /** While separating: '1' / '0' per chunk of `stem_chunk_secs` of the track ('' once finished). */
+  stem_map: string;
+  stem_chunk_secs: number;
+  /** A click-to-seek waiting for the bar line: [jumps at, lands on] in track seconds. */
+  bar_jump: [number, number] | null;
   /** Stem gains: vocals, drums, bass, other. */
   stem_gain: number[];
   loop_start: number | null;
@@ -280,6 +290,7 @@ export const cmd = {
   setRestoreTempo: (on: boolean) => invoke("set_restore_tempo", { on }),
   setMixPlay: (play: "full" | "medium" | "short" | "varied") => invoke("set_mix_play", { play }),
   setMixStems: (on: boolean) => invoke("set_mix_stems", { on }),
+  setMixLive: (on: boolean) => invoke("set_mix_live", { on }),
   setRadio: (on: boolean) => invoke("set_radio", { on }),
   setCastReload: (on: boolean) => invoke("set_cast_reload", { on }),
   setCastSmooth: (on: boolean) => invoke("set_cast_smooth", { on }),
@@ -311,12 +322,13 @@ export const cmd = {
   deckLoad: (deck: number, song: Song) => invoke("deck_load", { deck, song }),
   deckToggle: (deck: number) => invoke("deck_toggle", { deck }),
   deckCue: (deck: number) => invoke("deck_cue", { deck }),
-  deckSeek: (deck: number, secs: number) => invoke("deck_seek", { deck, secs }),
+  /** `quantize`: finish the current bar, then carry on from the bar nearest `secs`. */
+  deckSeek: (deck: number, secs: number, quantize = false) => invoke("deck_seek", { deck, secs, quantize }),
   deckSet: (deck: number, param: string, value: number) => invoke("deck_set", { deck, param, value }),
   deckSync: (deck: number) => invoke<boolean>("deck_sync", { deck }),
   deckSetBpm: (deck: number, bpm: number | null) => invoke("deck_set_bpm", { deck, bpm }),
   deckLoop: (deck: number, action: "beats" | "halve" | "double" | "mark" | "exit", beats?: number) => invoke("deck_loop", { deck, action, beats }),
-  mixTo: (to: number, bars: number, style: "fade" | "bass" | "filter" | "stems") => invoke<number>("mix_to", { to, bars, style }),
+  mixTo: (to: number, bars: number, style: MixStyleName) => invoke<number>("mix_to", { to, bars, style }),
   mixCancel: () => invoke("mix_cancel"),
   deckKeylock: (deck: number, on: boolean) => invoke("deck_keylock", { deck, on }),
   padTrigger: (pad: number) => invoke("pad_trigger", { pad }),

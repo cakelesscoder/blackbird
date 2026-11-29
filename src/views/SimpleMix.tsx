@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { themeGeneration, themeVar } from "../lib/theme";
-import { cmd, WAVE_BINS_PER_SEC } from "../lib/api";
+import { cmd, MixStyleName, WAVE_BINS_PER_SEC } from "../lib/api";
 import { livePos, useApp, useEngine, useWaves } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
 import { Fader } from "../components/Fader";
@@ -74,7 +74,7 @@ export function SimpleMix() {
   const mixNow = async () => {
     try {
       await cmd.deckSeek(b, inAt);
-      await cmd.mixTo(b, bars, style as "fade" | "bass" | "filter" | "stems");
+      await cmd.mixTo(b, bars, style as MixStyleName);
     } catch (e) {
       useApp.getState().toast(String(e));
     }

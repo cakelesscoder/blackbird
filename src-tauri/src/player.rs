@@ -63,6 +63,26 @@ fn queue_without(queue: Vec<Song>, cur: Option<usize>, gone: impl Fn(&Song) -> b
 }
 
 /// Is this song by the artist with this id, or (lower-cased) name?
+/// Does this look like a live recording? From the title ("Song (Live)", "Song - Live at
+/// Wembley", "[Live]", "Unplugged"), the album ("Live at the Apollo", "Alive 2007" doesn't
+/// count) or the server's release type.
+pub fn is_live(s: &Song) -> bool {
+    let has = |t: &str, pats: &[&str]| pats.iter().any(|p| t.contains(p));
+    let title = s.title.to_lowercase();
+    const MARKED: [&str; 9] = ["(live", "[live", "- live", "– live", "live)", "live]", "(unplugged", "mtv unplugged", "(en vivo"];
+    if has(&title, &MARKED) || title.ends_with(" live") || has(&title, &["live version", "live session", "live recording"]) {
+        return true;
+    }
+    if let Some(album) = s.album.as_deref().map(str::to_lowercase) {
+        let starts = ["live at ", "live in ", "live from ", "live on "].iter().any(|p| album.starts_with(p));
+        if has(&album, &MARKED) || album == "live" || album.ends_with(" live") || starts || has(&album, &[" live at ", " live in ", " live from ", "unplugged"]) {
+            return true;
+        }
+    }
+    let typed = |v: &Value| v.as_str().is_some_and(|t| t.eq_ignore_ascii_case("live"));
+    s.extra.get("releaseTypes").and_then(|v| v.as_array()).is_some_and(|a| a.iter().any(typed))
+}
+
 pub fn song_is_by(s: &Song, id: Option<&str>, name: Option<&str>) -> bool {
     id.is_some_and(|id| s.extra.get("artistId").and_then(Value::as_str) == Some(id)) || name.is_some_and(|n| s.artist.as_deref().is_some_and(|a| a.trim().to_lowercase() == n))
 }
@@ -181,6 +201,7 @@ pub struct PlayerView {
     pub stems_parallel: u32,
     pub mix_play: String,
     pub mix_stems: bool,
+    pub mix_live: bool,
     pub pause_others: bool,
     pub inhibit_idle: bool,
     pub eq: crate::config::EqSettings,
@@ -339,6 +360,7 @@ impl Player {
             stems_parallel: self.settings.stems_parallel,
             mix_play: self.settings.mix_play.clone(),
             mix_stems: self.settings.mix_stems,
+            mix_live: self.settings.mix_live,
             pause_others: self.settings.pause_others,
             inhibit_idle: self.settings.inhibit_idle,
             eq: self.settings.eq.clone(),
@@ -417,7 +439,9 @@ impl Player {
                 }
                 j = 0;
             }
-            if !self.bad.contains(&self.queue[j].id) {
+            // Auto DJ set to leave out live recordings passes over them.
+            let skip_live = natural && self.auto && !self.settings.mix_live && is_live(&self.queue[j]);
+            if !self.bad.contains(&self.queue[j].id) && !skip_live {
                 return Some(j);
             }
             j += 1;
@@ -1296,6 +1320,9 @@ impl Core {
             }
             let have: HashSet<&str> = p.queue.iter().map(|s| s.id.as_str()).collect();
             picks.retain(|s| !have.contains(s.id.as_str()));
+            if !p.settings.mix_live {
+                picks.retain(|s| !is_live(s));
+            }
             // No second take on a song that's just been on (or is about to be), and one
             // version of each song per batch.
             let tail = p.queue.len().saturating_sub(12);
@@ -1604,19 +1631,33 @@ impl Core {
             // Work where it matters, asked afresh before every chunk: the playhead if it's playing,
             // where the Auto DJ will bring it in if it's the next track, else where it's cued. So
             // a mix-in point chosen after the separation began, or a seek, moves the work there.
-            let target = || -> (usize, bool) {
+            // For a track Auto DJ will bring in, the mix-in point comes from the finished analysis
+            // (beat-in, drop), which is usually still running when the download completes: wait for
+            // it (a little while at most) rather than starting on the provisional intro point.
+            let waiting_since = Instant::now();
+            let target = || -> Option<(usize, bool)> {
                 let p = self.player.lock();
                 let e = self.engine.lock();
                 let on: Vec<usize> = (0..2).filter(|&d| p.deck_song[d].as_ref().is_some_and(|s| s.id == id)).collect();
+                let patient = waiting_since.elapsed() < Duration::from_secs(25);
                 // (The same song on both decks: the one that's playing counts.)
                 let (secs, moving) = match on.iter().find(|&&d| e.decks[d].playing).or(on.first()) {
                     Some(&d) if e.decks[d].playing => (e.decks[d].pos_secs(), true),
-                    Some(&d) if d != p.active && p.plan.is_some() => (p.plan.as_ref().unwrap().1.start_secs, false),
+                    Some(&d) if p.auto && d != p.active && p.mix_secs() >= 0.5 => {
+                        let dk = &e.decks[d];
+                        let settled = dk.analysis.as_ref().is_some_and(|a| !a.partial);
+                        match p.plan.as_ref().filter(|(lid, _)| *lid == dk.load_id) {
+                            Some((_, m)) if settled => (m.start_secs, false),
+                            _ if patient => return None,
+                            Some((_, m)) => (m.start_secs, false),
+                            None => (dk.pos_secs(), false),
+                        }
+                    }
                     Some(&d) => (e.decks[d].pos_secs(), false),
                     None => (0.0, false),
                 };
                 // (A second early, so the stems are there when a mix starts just before the point.)
-                (((secs - 1.0).max(0.0) * crate::audio::stems::RATE as f64) as usize, moving)
+                Some((((secs - 1.0).max(0.0) * crate::audio::stems::RATE as f64) as usize, moving))
             };
             let mut last = Instant::now() - Duration::from_secs(1);
             let me = self.clone();
@@ -1707,6 +1748,18 @@ impl Core {
     pub fn set_mix_play(&self, play: &str) {
         let play = match play { "full" | "short" | "medium" => play, _ => "varied" };
         self.player.lock().settings.mix_play = play.to_string();
+        self.save_settings();
+        self.emit_player();
+    }
+
+    pub fn set_mix_live(&self, on: bool) {
+        {
+            let mut p = self.player.lock();
+            p.settings.mix_live = on;
+            // A live track may already be lined up as the next one: plan again.
+            p.preload = None;
+            p.plan = None;
+        }
         self.save_settings();
         self.emit_player();
     }
@@ -3459,6 +3512,19 @@ mod tests {
         let (kept, index) = queue_without(q, None, by);
         assert_eq!(kept.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["2", "5"]);
         assert_eq!(index, None);
+    }
+
+    #[test]
+    fn spots_live_recordings() {
+        let song = |title: &str, album: &str| Song { id: "x".into(), title: title.into(), artist: None, album: Some(album.into()), duration: None, suffix: None, extra: Default::default() };
+        assert!(is_live(&song("Yellow (Live)", "Parachutes")));
+        assert!(is_live(&song("Yellow - Live at Glastonbury", "x")));
+        assert!(is_live(&song("Yellow", "Live in Buenos Aires")));
+        assert!(is_live(&song("About a Girl", "MTV Unplugged in New York")));
+        assert!(!is_live(&song("Live Forever", "Definitely Maybe")));
+        assert!(!is_live(&song("One More Time", "Alive 2007")));
+        assert!(!is_live(&song("Live and Let Die", "Red Rose Speedway")));
+        assert!(!is_live(&song("Delivery", "Olive")));
     }
 
     #[test]

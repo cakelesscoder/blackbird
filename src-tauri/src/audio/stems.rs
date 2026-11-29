@@ -203,6 +203,21 @@ impl Stems {
         }
     }
 
+    /// Which chunks are separated (one byte each, 1 = ready), empty once the whole song is.
+    /// Chunk `k` covers frames from `k * STRIDE` (see `chunk_frames`).
+    pub fn chunk_map(&self) -> Vec<u8> {
+        let d = &self.prog.done;
+        if d.is_empty() || self.prog.count.load(Ordering::Acquire) >= d.len() {
+            return Vec::new();
+        }
+        d.iter().map(|c| c.load(Ordering::Relaxed) as u8).collect()
+    }
+
+    /// Frames each entry of `chunk_map` stands for (at `RATE`).
+    pub const fn chunk_frames() -> usize {
+        STRIDE
+    }
+
     /// Is frame `i` separated yet?
     #[inline(always)]
     pub fn ready_at(&self, i: usize) -> bool {
@@ -363,7 +378,7 @@ pub fn separate(
     sep: &mut Separator,
     song_id: &str,
     track: &TrackBuffer,
-    mut target: impl FnMut() -> (usize, bool),
+    mut target: impl FnMut() -> Option<(usize, bool)>,
     cancel: &AtomicBool,
     on_start: impl FnOnce(Arc<Stems>),
     mut progress: impl FnMut(f32, Option<f64>),
@@ -410,7 +425,14 @@ pub fn separate(
         if cancel.load(Ordering::Relaxed) {
             return Err(fail(anyhow!("cancelled")));
         }
-        let (want, moving) = target();
+        // None: where it's wanted isn't known yet (the mix-in point still being worked out).
+        let (want, moving) = match target() {
+            Some(t) => t,
+            None => {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                continue;
+            }
+        };
         let Some(k) = next_chunk(&done, want.min(n - 1), if moving { chunk_frames } else { 0 }) else { break };
         let t0 = Instant::now();
         let start = k * STRIDE;
