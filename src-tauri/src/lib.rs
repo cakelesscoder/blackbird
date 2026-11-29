@@ -92,7 +92,7 @@ pub fn run() {
                 *core.api.write() = Some(subsonic::Subsonic::new(session));
                 core.sync_track_info();
             }
-            core.engine.lock().load_builtin_pads();
+            core.load_pads();
             midi::spawn(core.clone(), core.midi.clone());
             core.restore_session();
             if core.player.lock().settings.share_on {
@@ -172,6 +172,13 @@ pub fn run() {
             commands::record_start,
             commands::record_stop,
             commands::pad_trigger,
+            commands::pad_release,
+            commands::pad_load_file,
+            commands::pad_edit,
+            commands::pad_swap,
+            commands::pad_peaks,
+            commands::pad_quant,
+            commands::pad_bank,
             commands::pad_capture,
             commands::pad_load,
             commands::pad_clear,

@@ -400,7 +400,7 @@ fn state(core: &Arc<Core>, rev: Option<u64>) -> Value {
         "mix_live": view.mix_live,
         "focus": view.genre_focus.as_ref().map(|g| json!({ "kind": "genre", "label": g.seed }))
             .or_else(|| view.era_focus.as_ref().map(|e| json!({ "kind": "era", "label": e.label }))),
-        "pads": snap.pads.iter().map(|p| json!({ "loaded": p.loaded, "name": p.name, "playing": p.playing, "looped": p.looped })).collect::<Vec<_>>(),
+        "pads": snap.pads.iter().enumerate().filter(|(_, p)| p.loaded).map(|(i, p)| json!({ "i": i, "name": p.name, "playing": p.playing, "pending": p.pending, "looped": p.looped, "mode": p.mode })).collect::<Vec<_>>(),
         "perms": perms,
     });
     if rev != Some(qrev) {
@@ -738,13 +738,18 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
             core.set_genre_focus(None);
             core.set_era_focus(None);
         }
-        "pad" => {
+        "pad" | "pad_up" => {
             need(p.mix, "mixing")?;
             let i = idx("i")?;
-            if i >= core.engine.lock().pads.len() {
+            let mut e = core.engine.lock();
+            if i >= e.pads.len() {
                 return Err(anyhow!("bad pad"));
             }
-            core.sampler_pad(i);
+            if op == "pad" {
+                e.pad_press(i);
+            } else {
+                e.pad_release(i);
+            }
         }
         "pads_stop" => {
             need(p.mix, "mixing")?;

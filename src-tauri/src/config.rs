@@ -34,6 +34,11 @@ pub fn save<T: Serialize>(path: &PathBuf, value: &T) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Sampler pads: their samples (WAV) and settings (pads.json).
+pub fn pads_dir() -> PathBuf {
+    data_dir().join("pads")
+}
+
 pub fn session_path() -> PathBuf {
     config_dir().join("session.json")
 }

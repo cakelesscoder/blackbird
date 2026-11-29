@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
 
@@ -403,12 +403,20 @@ pub fn deck_grid(core: S<'_>, deck: usize, action: String, value: Option<f64>) -
 
 #[tauri::command]
 pub fn pad_trigger(core: S<'_>, pad: usize) {
-    core.sampler_pad(pad)
+    core.engine.lock().pad_press(pad)
+}
+
+/// Let go of a pad (hold-mode pads stop).
+#[tauri::command]
+pub fn pad_release(core: S<'_>, pad: usize) {
+    core.engine.lock().pad_release(pad)
 }
 
 #[tauri::command]
 pub fn pad_capture(core: S<'_>, deck: usize, pad: usize, beats: Option<f64>) -> R<String> {
-    core.capture_loop(check_deck(deck)?, pad, beats.unwrap_or(4.0)).map_err(err)
+    let r = core.capture_loop(check_deck(deck)?, pad, beats.unwrap_or(4.0)).map_err(err)?;
+    core.save_pads();
+    Ok(r)
 }
 
 #[tauri::command]
@@ -416,15 +424,69 @@ pub fn pad_load(core: S<'_>, pad: usize, song: Song) {
     core.pad_load_song(pad, song)
 }
 
+/// Load an audio file (its first minute) onto a pad.
+#[tauri::command]
+pub fn pad_load_file(core: S<'_>, pad: usize, path: String) {
+    core.pad_load_file(pad, std::path::PathBuf::from(path))
+}
+
 #[tauri::command]
 pub fn pad_clear(core: S<'_>, pad: usize) {
     let old = core.engine.lock().pad_clear(pad);
     drop(old);
+    core.save_pads();
 }
 
 #[tauri::command]
 pub fn pad_gain(core: S<'_>, pad: usize, gain: f32) {
-    core.engine.lock().pad_gain(pad, gain)
+    core.engine.lock().pad_gain(pad, gain);
+    core.save_pads();
+}
+
+#[derive(Deserialize)]
+pub struct PadEdit {
+    name: Option<String>,
+    mode: Option<crate::audio::sampler::PadMode>,
+    start: Option<f64>,
+    end: Option<f64>,
+    gain: Option<f32>,
+}
+
+/// Rename a pad, change its mode, trim it or set its volume.
+#[tauri::command]
+pub fn pad_edit(core: S<'_>, pad: usize, edit: PadEdit) {
+    core.engine.lock().pad_edit(pad, edit.name, edit.mode, edit.start, edit.end, edit.gain);
+    core.save_pads();
+}
+
+/// Move a pad onto another (they swap places).
+#[tauri::command]
+pub fn pad_swap(core: S<'_>, a: usize, b: usize) {
+    core.engine.lock().pad_swap(a, b);
+    core.save_pads();
+}
+
+/// A pad's waveform (peak per bin, 0..255) for the trim editor.
+#[tauri::command]
+pub fn pad_peaks(core: S<'_>, pad: usize, bins: Option<usize>) -> Vec<u8> {
+    let s = core.engine.lock().pads.get(pad).and_then(|p| p.sample.clone());
+    s.map(|s| s.peaks(bins.unwrap_or(240).clamp(16, 2000))).unwrap_or_default()
+}
+
+/// Quantise pad starts: 0 = off, 1 = next beat, 4 = next bar.
+#[tauri::command]
+pub fn pad_quant(core: S<'_>, beats: u32) {
+    core.engine.lock().pad_quant = match beats {
+        0 => 0,
+        4 => 4,
+        _ => 1,
+    };
+}
+
+/// The bank on screen (a controller's sampler pads play it).
+#[tauri::command]
+pub fn pad_bank(core: S<'_>, bank: usize) {
+    core.pad_bank.store(bank.min(crate::audio::sampler::BANKS - 1), std::sync::atomic::Ordering::Relaxed);
 }
 
 #[tauri::command]
@@ -432,9 +494,11 @@ pub fn pads_stop(core: S<'_>) {
     core.engine.lock().pads_stop()
 }
 
+/// The first bank back to the built-in sounds.
 #[tauri::command]
 pub fn pads_reset(core: S<'_>) {
-    core.engine.lock().load_builtin_pads()
+    core.engine.lock().load_builtin_pads();
+    core.save_pads();
 }
 
 // ---------- MIDI ----------

@@ -228,6 +228,44 @@ pub struct PlayerView {
     pub automix: Option<AutoMixView>,
 }
 
+/// A saved sampler pad (pads.json); its sample is `<sid>.wav` beside it.
+#[derive(Serialize, Deserialize)]
+struct PadFile {
+    pad: usize,
+    sid: u64,
+    name: String,
+    looped: bool,
+    beats: f64,
+    bpm: Option<f64>,
+    #[serde(default)]
+    mode: crate::audio::sampler::PadMode,
+    #[serde(default)]
+    start: f64,
+    #[serde(default = "one")]
+    end: f64,
+    gain: f32,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+/// Decode up to `max_secs` of audio into a sampler sample.
+fn decode_sample(source: Box<dyn MediaSource>, ext: Option<&str>, max_secs: f64) -> anyhow::Result<crate::audio::sampler::Sample> {
+    let buf = decode_progressive(source, ext, Some(max_secs), Arc::new(AtomicBool::new(false)), |_| {})?;
+    let frames = buf.decoded_frames().min((buf.sample_rate as f64 * max_secs) as usize);
+    if frames < 64 {
+        anyhow::bail!("no audio in it");
+    }
+    let mut data = Vec::with_capacity(frames * 2);
+    for i in 0..frames {
+        let (l, r) = buf.frame(i);
+        data.push(l);
+        data.push(r);
+    }
+    Ok(crate::audio::sampler::Sample { data, rate: buf.sample_rate })
+}
+
 /// Manual settings for the next Auto DJ transition into `to_song`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct MixOverride {
@@ -515,6 +553,10 @@ pub struct Core {
     pub stems: Mutex<StemJobs>,
     bulk: Mutex<BulkAnalysis>,
     pub info_sync: crate::infosync::InfoSync,
+    /// The sampler bank shown (a controller's 8 sampler pads play this one).
+    pub pad_bank: std::sync::atomic::AtomicUsize,
+    /// Pad saves in flight are coalesced: one writer at a time.
+    pads_saving: Mutex<()>,
 }
 
 /// Background BPM / key detection for whole lists.
@@ -684,6 +726,8 @@ impl Core {
             stems: Default::default(),
             bulk: Default::default(),
             info_sync: Default::default(),
+            pad_bank: Default::default(),
+            pads_saving: Mutex::new(()),
         })
     }
 
@@ -1884,8 +1928,137 @@ impl Core {
 
     // ---------- sampler ----------
 
+    /// A controller's sampler pad `i` (0..8): plays that pad of the bank on screen.
     pub fn sampler_pad(&self, i: usize) {
-        self.engine.lock().pad_trigger(i);
+        let bank = self.pad_bank.load(Ordering::Relaxed);
+        self.engine.lock().pad_press(bank * crate::audio::sampler::BANK_PADS + i);
+    }
+
+    pub fn sampler_release(&self, i: usize) {
+        let bank = self.pad_bank.load(Ordering::Relaxed);
+        self.engine.lock().pad_release(bank * crate::audio::sampler::BANK_PADS + i);
+    }
+
+    /// Save the pads (samples as WAV files, settings in pads.json), off the caller's thread.
+    pub fn save_pads(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let _one = me.pads_saving.lock();
+            if let Err(e) = me.save_pads_now() {
+                eprintln!("saving sampler pads failed: {e:#}");
+            }
+        });
+    }
+
+    fn save_pads_now(&self) -> anyhow::Result<()> {
+        use crate::audio::sampler::Sample;
+        let pads: Vec<(usize, Arc<Sample>, PadFile)> = {
+            let e = self.engine.lock();
+            e.pads
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| {
+                    let s = p.sample.clone()?;
+                    Some((i, s, PadFile { pad: i, sid: p.sid, name: p.name.clone(), looped: p.looped, beats: p.beats, bpm: p.bpm, mode: p.mode, start: p.start, end: p.end, gain: p.gain }))
+                })
+                .collect()
+        };
+        let dir = config::pads_dir();
+        std::fs::create_dir_all(&dir)?;
+        let file = |sid: u64| dir.join(format!("{sid:016x}.wav"));
+        for (_, s, meta) in &pads {
+            let f = file(meta.sid);
+            if f.exists() {
+                continue;
+            }
+            let tmp = f.with_extension("tmp");
+            let spec = hound::WavSpec { channels: 2, sample_rate: s.rate, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+            let mut w = hound::WavWriter::create(&tmp, spec)?;
+            for v in &s.data {
+                w.write_sample(*v)?;
+            }
+            w.finalize()?;
+            std::fs::rename(tmp, f)?;
+        }
+        let metas: Vec<&PadFile> = pads.iter().map(|(_, _, m)| m).collect();
+        config::save(&dir.join("pads.json"), &metas)?;
+        // Samples no pad uses any more.
+        let keep: std::collections::HashSet<std::path::PathBuf> = pads.iter().map(|(_, _, m)| file(m.sid)).collect();
+        for e in std::fs::read_dir(&dir)?.flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "wav") && !keep.contains(&p) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        Ok(())
+    }
+
+    /// Load the saved pads; the first time, the built-in sounds.
+    pub fn load_pads(self: &Arc<Self>) {
+        use crate::audio::sampler::{Pad, Sample};
+        let dir = config::pads_dir();
+        let Some(metas) = config::load::<Vec<PadFile>>(&dir.join("pads.json")) else {
+            self.engine.lock().load_builtin_pads();
+            self.save_pads();
+            return;
+        };
+        for m in metas {
+            let read = || -> anyhow::Result<Sample> {
+                let mut r = hound::WavReader::open(dir.join(format!("{:016x}.wav", m.sid)))?;
+                let spec = r.spec();
+                let data: Vec<f32> = match spec.sample_format {
+                    hound::SampleFormat::Float => r.samples::<f32>().collect::<Result<_, _>>()?,
+                    hound::SampleFormat::Int => {
+                        let scale = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
+                        r.samples::<i32>().map(|v| v.map(|v| v as f32 * scale)).collect::<Result<_, _>>()?
+                    }
+                };
+                let data = if spec.channels == 1 { data.iter().flat_map(|v| [*v, *v]).collect() } else { data };
+                Ok(Sample { data, rate: spec.sample_rate })
+            };
+            match read() {
+                Ok(sample) if m.pad < crate::audio::sampler::PADS => {
+                    let pad = Pad {
+                        sample: Some(Arc::new(sample)),
+                        name: m.name,
+                        looped: m.looped,
+                        beats: m.beats,
+                        bpm: m.bpm,
+                        mode: m.mode,
+                        start: m.start,
+                        end: m.end,
+                        gain: m.gain,
+                        sid: m.sid,
+                        ..Pad::default()
+                    };
+                    let old = self.engine.lock().pad_restore(m.pad, pad);
+                    drop(old);
+                }
+                Ok(_) => {}
+                Err(e) => eprintln!("sampler pad {} couldn't be loaded: {e:#}", m.pad + 1),
+            }
+        }
+    }
+
+    /// Decode an audio file (its first minute) onto a pad as a one-shot.
+    pub fn pad_load_file(self: &Arc<Self>, pad: usize, path: std::path::PathBuf) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> anyhow::Result<String> {
+                let ext = path.extension().and_then(|e| e.to_str()).map(str::to_string);
+                let source: Box<dyn MediaSource> = Box::new(std::fs::File::open(&path)?);
+                let sample = decode_sample(source, ext.as_deref(), 60.0)?;
+                let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Sample".into());
+                let old = me.engine.lock().pad_set(pad, Arc::new(sample), name.clone(), false, 0.0, None);
+                drop(old);
+                me.save_pads();
+                Ok(name)
+            })();
+            match result {
+                Ok(name) => me.toast(format!("Pad {}: {name}", pad % crate::audio::sampler::BANK_PADS + 1)),
+                Err(e) => me.toast(format!("Couldn't load that file onto the pad: {e}")),
+            }
+        });
     }
 
     /// Capture the deck's active loop (or the last `beats` beats) onto a pad as a beat-locked loop.
@@ -1941,17 +2114,11 @@ impl Core {
                         (Box::new(net::open(&url, cancel.clone())?), song.suffix.clone())
                     }
                 };
-                let buf = decode_progressive(source, ext.as_deref(), Some(60.0_f64.min(song.duration.unwrap_or(60.0))), cancel, |_| {})?;
-                let frames = buf.decoded_frames().min(buf.sample_rate as usize * 60);
-                let mut data = Vec::with_capacity(frames * 2);
-                for i in 0..frames {
-                    let (l, r) = buf.frame(i);
-                    data.push(l);
-                    data.push(r);
-                }
-                let sample = Arc::new(crate::audio::sampler::Sample { data, rate: buf.sample_rate });
+                let _ = cancel;
+                let sample = Arc::new(decode_sample(source, ext.as_deref(), 60.0_f64.min(song.duration.unwrap_or(60.0)))?);
                 let old = me.engine.lock().pad_set(pad, sample, song.title.clone(), false, 0.0, None);
                 drop(old);
+                me.save_pads();
                 Ok(())
             })();
             if let Err(e) = result {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { AutoMix, cmd, DeckSnapshot, EngineSnapshot, MixStyleName, Song, sub, WAVE_BINS_PER_SEC } from "../lib/api";
+import { AutoMix, cmd, DeckSnapshot, MixStyleName, Song, sub, WAVE_BINS_PER_SEC } from "../lib/api";
 import { livePos, useApp, useEngine, useWaves } from "../lib/store";
 import { coverUrl, fmtTime, gainToKnob, knobToGain } from "../lib/util";
 import { Knob } from "../components/Panels";
@@ -15,6 +15,7 @@ import { GenreFocusChip } from "../components/GenreFocusChip";
 import { camelot, compatibility, compatibleKeys, keyName, shiftedKey, keyColor } from "../lib/music";
 import { themeGeneration, themeVar } from "../lib/theme";
 import { ArtistLink } from "../components/Links";
+import { SamplerPads } from "../components/Sampler";
 
 const DECK_NAMES = ["A", "B"];
 const setXf = (v: number) => cmd.setCrossfader(v);
@@ -1268,60 +1269,6 @@ function BeatMatch() {
         {phase != null && <i className="dot" style={{ left: `${50 + phase * 100}%` }} />}
       </div>
     </div>
-  );
-}
-
-// ---------------- sampler ----------------
-
-type PadInfo = EngineSnapshot["pads"][number];
-/** Pads flattened to primitives (progress in 2% steps), so unchanged pads don't re-render. */
-const PAD_FIELDS = 7;
-const flatPads = (pads: PadInfo[] | undefined) => (pads ?? []).flatMap((p) => [p.loaded, p.name, p.playing, p.looped, p.beats, p.gain, Math.round(p.progress * 50) / 50]);
-const unflatPads = (f: unknown[]): PadInfo[] => Array.from({ length: f.length / PAD_FIELDS }, (_, i) => {
-  const [loaded, name, playing, looped, beats, gain, progress] = f.slice(i * PAD_FIELDS, (i + 1) * PAD_FIELDS);
-  return { loaded, name, playing, looped, beats, gain, progress } as PadInfo;
-});
-
-function SamplerPads({ deck }: { deck: number }) {
-  const flat = useEngine(useShallow((s) => flatPads(s.snap?.pads)));
-  const pads = useMemo(() => unflatPads(flat), [flat]);
-  const [menu, setMenu] = useState<{ pad: number; x: number; y: number } | null>(null);
-  const toast = useApp.getState().toast;
-  const capture = async (pad: number, beats?: number) => {
-    setMenu(null);
-    try { toast(`Pad ${pad + 1}: ${await cmd.padCapture(deck, pad, beats)}`); } catch (e) { toast(String(e)); }
-  };
-  return (
-    <>
-      <div className="padgrid">
-        {pads.map((p, i) => (
-          <button key={i} data-drop={`pad-${i}`} className={`pad spad ${p.loaded ? "set" : ""} ${p.playing ? "on" : ""} ${p.looped ? "loop" : ""}`}
-            onClick={() => cmd.padTrigger(i)}
-            onContextMenu={(e) => { e.preventDefault(); setMenu({ pad: i, x: e.clientX, y: e.clientY }); }}
-            title={p.loaded ? `${p.name}${p.looped ? " (beat-locked loop)" : ""}. Right-click for options` : `Empty. Right-click to capture a loop from deck ${DECK_NAMES[deck]}, or drag a track here`}>
-            <span className="spad-name">{p.loaded ? p.name : "·"}</span>
-            {p.looped && <span className="spad-loop">⟲{p.beats}</span>}
-            {p.playing && <i className="spad-prog" style={{ width: `${p.progress * 100}%` }} />}
-          </button>
-        ))}
-      </div>
-      {menu && (
-        <div className="menu" style={{ left: Math.min(menu.x, window.innerWidth - 230), top: Math.min(menu.y, window.innerHeight - 230) }} onPointerLeave={() => setMenu(null)}>
-          <div className="menu-head">Pad {menu.pad + 1} · capture from deck {DECK_NAMES[deck]}</div>
-          <button onClick={() => capture(menu.pad)}>Active loop, or last 4 beats</button>
-          <button onClick={() => capture(menu.pad, 8)}>Last 8 beats</button>
-          <button onClick={() => capture(menu.pad, 16)}>Last 16 beats</button>
-          <div className="sep" />
-          <div className="menu-row">
-            <span className="dim small">Volume</span>
-            <Fader length={110} value={pads[menu.pad]?.gain ?? 0.8} max={1.5} onChange={(v) => cmd.padGain(menu.pad, v)} onReset={() => cmd.padGain(menu.pad, 0.8)} />
-          </div>
-          <button onClick={() => { cmd.padClear(menu.pad); setMenu(null); }}>Clear pad</button>
-          <button onClick={() => { cmd.padsStop(); setMenu(null); }}>Stop all pads</button>
-          <button onClick={() => { cmd.padsReset(); setMenu(null); }}>Reset pads to built-in sounds</button>
-        </div>
-      )}
-    </>
   );
 }
 

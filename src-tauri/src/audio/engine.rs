@@ -14,7 +14,7 @@ use serde::Serialize;
 use super::analysis::Analysis;
 use super::dsp::{soft_clip, DeckEq, GraphicEq, Limiter, SweepFilter};
 use super::fx::{Echo, Reverb};
-use super::sampler::{Pad, Sample, PADS};
+use super::sampler::{Pad, PadMode, Sample, PADS};
 use super::track::TrackBuffer;
 
 pub const DECKS: usize = 2;
@@ -541,6 +541,11 @@ pub struct Engine {
     /// Scrubbing both decks together: (the deck under the hand, how far the other one moves
     /// per second of it, so their beats move in step).
     scratch_pair: Option<(usize, f64)>,
+    /// Sampler quantise: pads pressed while the music plays start on the next grid line,
+    /// every this many beats (0 = straight away, 1 = beat, 4 = bar).
+    pub pad_quant: u32,
+    /// The master deck's beat count at the end of the last block (to spot grid lines).
+    pad_last_beats: Option<f64>,
     /// Peak limiter on the mix (before master volume, so the stream and recordings get it too).
     limiter: Limiter,
     /// A synced pair where the user moved `.0` by hand (scratch, throw, bar jump): sync holds
@@ -574,6 +579,8 @@ impl Engine {
             master: 0.9,
             transition: None,
             scratch_pair: None,
+            pad_quant: 1,
+            pad_last_beats: None,
             limiter: Limiter::new(out_rate as f32),
             sync_settle: None,
             transition_seq: 0,
@@ -681,30 +688,57 @@ impl Engine {
 
     // ---------- sampler ----------
 
+    /// The built-in sounds on the first bank (the other banks are left alone).
     pub fn load_builtin_pads(&mut self) {
         for (i, (name, s)) in super::sampler::builtin(self.out_rate).into_iter().enumerate().take(PADS) {
-            self.pads[i] = Pad { sample: Some(s), name, ..Pad::default() };
+            self.pads[i] = Pad { sample: Some(s), name, sid: rand::random(), ..Pad::default() };
+        }
+    }
+
+    /// Put a pad back as it was saved.
+    pub fn pad_restore(&mut self, i: usize, pad: Pad) -> Option<Arc<Sample>> {
+        let p = self.pads.get_mut(i)?;
+        std::mem::replace(p, pad).sample
+    }
+
+    /// Is there music to quantise to (a playing deck with a beat grid)?
+    fn pad_grid_live(&self) -> bool {
+        self.decks.iter().any(|d| d.running() && d.bpm().is_some())
+    }
+
+    pub fn pad_press(&mut self, i: usize) {
+        let wait = self.pad_quant > 0 && self.pad_grid_live();
+        if let Some(p) = self.pads.get_mut(i) {
+            p.press(wait);
+        }
+    }
+
+    pub fn pad_release(&mut self, i: usize) {
+        if let Some(p) = self.pads.get_mut(i) {
+            p.release();
         }
     }
 
     pub fn pad_trigger(&mut self, i: usize) {
-        if let Some(p) = self.pads.get_mut(i) {
-            p.trigger();
-        }
+        self.pad_press(i);
     }
 
     /// Put a sample on a pad; returns the previous one to drop outside the lock.
     pub fn pad_set(&mut self, i: usize, sample: Arc<Sample>, name: String, looped: bool, beats: f64, bpm: Option<f64>) -> Option<Arc<Sample>> {
         let p = self.pads.get_mut(i)?;
-        let old = p.sample.replace(sample);
-        p.name = name;
-        p.looped = looped;
-        p.beats = beats;
-        p.bpm = bpm;
-        p.playing = false;
-        p.pos = 0.0;
-        p.env = 0.0;
-        p.env_target = 0.0;
+        let gain = p.gain;
+        let old = p.sample.take();
+        *p = Pad {
+            sample: Some(sample),
+            name,
+            looped,
+            beats,
+            bpm,
+            gain,
+            mode: if looped { PadMode::Toggle } else { PadMode::Oneshot },
+            sid: rand::random(),
+            ..Pad::default()
+        };
         old
     }
 
@@ -721,9 +755,39 @@ impl Engine {
         }
     }
 
+    /// Change a pad's settings (any of them).
+    pub fn pad_edit(&mut self, i: usize, name: Option<String>, mode: Option<PadMode>, start: Option<f64>, end: Option<f64>, gain: Option<f32>) {
+        let Some(p) = self.pads.get_mut(i) else { return };
+        if let Some(n) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+            p.name = n.chars().take(40).collect();
+        }
+        if let Some(m) = mode {
+            p.mode = m;
+        }
+        if let Some(a) = start {
+            p.start = a.clamp(0.0, 0.99);
+        }
+        if let Some(b) = end {
+            p.end = b.clamp(0.01, 1.0);
+        }
+        if p.end <= p.start + 0.005 {
+            p.end = (p.start + 0.005).min(1.0);
+        }
+        if let Some(g) = gain {
+            p.gain = g.clamp(0.0, 1.5);
+        }
+    }
+
+    /// Swap two pads (drag one onto another).
+    pub fn pad_swap(&mut self, a: usize, b: usize) {
+        if a < self.pads.len() && b < self.pads.len() && a != b {
+            self.pads.swap(a, b);
+        }
+    }
+
     pub fn pads_stop(&mut self) {
         for p in &mut self.pads {
-            p.env_target = 0.0;
+            p.stop();
         }
     }
 
@@ -1675,7 +1739,13 @@ impl Engine {
                 let w = |i: usize| self.decks[i].volume * if i == 0 { 1.0 - self.crossfader } else { 1.0 + self.crossfader };
                 w(a).partial_cmp(&w(b)).unwrap_or(std::cmp::Ordering::Equal)
             });
-        let pads_active = self.pads.iter().any(|p| p.playing);
+        let pads_active = self.pads.iter().any(|p| p.playing || p.pending);
+        if self.pads.iter().any(|p| p.pending) && (master.is_none() || self.pad_quant == 0) {
+            // Nothing to wait for: start now.
+            for p in self.pads.iter_mut().filter(|p| p.pending) {
+                p.begin();
+            }
+        }
         for frame in out.chunks_mut(channels) {
             let mut cue = (0.0f32, 0.0f32);
             if self.transition.is_some() {
@@ -1822,6 +1892,20 @@ impl Engine {
                     }
                     None => (None, None),
                 };
+                // Quantised presses start as the music crosses a beat / bar line.
+                if let Some(b) = mb {
+                    let q = self.pad_quant.max(1) as f64;
+                    if let Some(last) = self.pad_last_beats {
+                        if (b / q).floor() > (last / q).floor() && b - last < 1.0 {
+                            for p in self.pads.iter_mut().filter(|p| p.pending) {
+                                p.begin();
+                            }
+                        }
+                    }
+                    self.pad_last_beats = Some(b);
+                } else {
+                    self.pad_last_beats = None;
+                }
                 for p in self.pads.iter_mut() {
                     let (l, r) = p.next(out_rate, mb, mbpm);
                     mix.0 += l;
@@ -1896,6 +1980,7 @@ impl Engine {
             spectrum: Vec::new(),
             wave: Vec::new(),
             recording: self.recorder.as_ref().map(|_| self.rec_frames as f64 / self.out_rate as f64),
+            pad_quant: self.pad_quant,
             pads: self
                 .pads
                 .iter()
@@ -1903,10 +1988,15 @@ impl Engine {
                     loaded: p.sample.is_some(),
                     name: p.name.clone(),
                     playing: p.playing && p.env_target > 0.0,
+                    pending: p.pending,
                     looped: p.looped,
                     beats: p.beats,
                     gain: p.gain,
-                    progress: p.sample.as_ref().map_or(0.0, |s| (p.pos / s.frames().max(1) as f64) as f32),
+                    mode: p.mode,
+                    trimmed: !p.looped && (p.start > 0.0 || p.end < 1.0),
+                    start: p.start,
+                    end: p.end,
+                    progress: p.progress(),
                 })
                 .collect(),
             mix_progress: match &self.transition {
@@ -2050,6 +2140,8 @@ pub struct EngineSnapshot {
     /// Seconds recorded so far, while recording.
     pub recording: Option<f64>,
     pub pads: Vec<PadSnapshot>,
+    /// Sampler quantise (0 off, 1 beat, 4 bar).
+    pub pad_quant: u32,
     /// A timed mix in progress (Auto DJ or the Mix button).
     pub mix_progress: Option<MixProgress>,
 }
@@ -2059,9 +2151,16 @@ pub struct PadSnapshot {
     pub loaded: bool,
     pub name: String,
     pub playing: bool,
+    /// Waiting for the next beat / bar (quantise).
+    pub pending: bool,
     pub looped: bool,
     pub beats: f64,
     pub gain: f32,
+    pub mode: PadMode,
+    pub trimmed: bool,
+    /// Trim points (fractions of the sample).
+    pub start: f64,
+    pub end: f64,
     pub progress: f32,
 }
 
@@ -2468,6 +2567,30 @@ mod tests {
         e.make_follower(1);
         run(&mut e, 1.0);
         assert!((e.decks[1].pos_secs() - before - 1.0).abs() < 0.02, "the follower hopped");
+    }
+
+    /// Quantised pads wait for the music's next beat; with nothing playing they start at once.
+    #[test]
+    fn quantised_pad_starts_on_the_beat() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(30.0, 48000), 1);
+        e.set_analysis(0, 1, grid(120.0, 0.0, 30.0)); // beats every 0.5 s
+        let s = super::super::sampler::builtin(48000).remove(1).1; // kick
+        e.pad_set(0, s, "Kick".into(), false, 0.0, None);
+        e.pad_quant = 1;
+        e.pad_press(0);
+        assert!(e.pads[0].playing && !e.pads[0].pending, "nothing playing: straight away");
+        e.pads_stop();
+        run(&mut e, 0.1);
+        e.seek(0, 10.1);
+        e.play(0);
+        run(&mut e, 0.05);
+        e.pad_press(0);
+        assert!(e.pads[0].pending);
+        run(&mut e, 0.25); // ~10.4 s: not yet
+        assert!(e.pads[0].pending && !e.pads[0].playing);
+        run(&mut e, 0.15); // past 10.5 s
+        assert!(e.pads[0].playing && !e.pads[0].pending, "should start on the beat at 10.5 s");
     }
 
     /// Scrubbing both decks together moves them in step and keeps them in phase.

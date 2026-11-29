@@ -158,6 +158,9 @@ svg { width:22px; height:22px; fill:currentColor; }
 .pads { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
 .pads button { aspect-ratio:1.5; padding:4px; font-size:11px; line-height:1.15; overflow:hidden; word-break:break-word; }
 .pads button.on { background:var(--accent2); color:#06201d; border-color:transparent; font-weight:700; }
+.pads button.wait { border-color:var(--accent2); color:var(--accent2); animation:blink .5s infinite alternate; }
+@keyframes blink { to { opacity:.5; } }
+.pads button { touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
 </style>
 </head>
 <body>
@@ -582,7 +585,7 @@ function renderMix() {
   $("mixlive").classList.toggle("on", S.mix_live !== false);
   $("mixlive").disabled = !can;
   const pads = S.pads || [];
-  $("pads").innerHTML = pads.map((p, k) => `<button data-pad="${k}" class="${p.playing ? "on" : ""}" ${can && p.loaded ? "" : "disabled"}>${p.loaded ? esc(p.name) + (p.looped ? " ⟳" : "") : k + 1}</button>`).join("");
+  if (!padHeld) $("pads").innerHTML = pads.length ? pads.map((p) => `<button data-pad="${p.i}" data-mode="${p.mode}" class="${p.playing ? "on" : ""} ${p.pending ? "wait" : ""}" ${can ? "" : "disabled"}>${esc(p.name)}${p.looped ? " ⟳" : ""}${p.mode === "hold" ? " ✋" : ""}</button>`).join("") : '<div class="sub" style="grid-column:1/-1">No pads loaded on the host.</div>';
   $("padstop").disabled = !can;
 }
 function tickDecks() {
@@ -654,7 +657,18 @@ $("amstyle").querySelectorAll("button").forEach((b) => (b.onclick = () => cmd("a
 $("amreset").onclick = () => cmd("automix_adjust", { reset: true });
 $("mixnow").onclick = () => cmd("mix_now").then(() => toast("Mixing on the next bar"));
 $("mixlive").onclick = () => cmd("mix_live", { on: S.mix_live === false });
-$("pads").addEventListener("click", (e) => { const b = e.target.closest("button[data-pad]"); if (b) cmd("pad", { i: +b.dataset.pad }); });
+// Pads fire on touch (no click delay); hold-mode pads stop when let go.
+let padHeld = null;
+$("pads").addEventListener("pointerdown", (e) => {
+  const b = e.target.closest("button[data-pad]"); if (!b || b.disabled) return;
+  e.preventDefault();
+  padHeld = b;
+  b.classList.add("on");
+  cmd("pad", { i: +b.dataset.pad });
+});
+const padUp = () => { if (!padHeld) return; const b = padHeld; padHeld = null; if (b.dataset.mode === "hold") cmd("pad_up", { i: +b.dataset.pad }); };
+window.addEventListener("pointerup", padUp);
+window.addEventListener("pointercancel", padUp);
 $("padstop").onclick = () => cmd("pads_stop");
 $("mixstems").onclick = () => cmd("mix_stems", { on: !S.mix_stems });
 $("playlen").querySelectorAll("button").forEach((b) => (b.onclick = () => cmd("mix_play", { v: b.dataset.v })));

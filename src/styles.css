@@ -1261,3 +1261,36 @@ body.scrub-both .jog.deck-1 { box-shadow: inset 0 0 0 2px var(--accent2), 0 0 18
 .mix-scrub.held span { color: var(--text); }
 .mix-scrub.off { opacity: .45; cursor: default; }
 .mix-both { display: inline-flex; gap: 4px; }
+
+/* ---------------- sampler ---------------- */
+.sampler { display: flex; flex-direction: column; gap: 4px; }
+.sampler-bar { display: flex; align-items: center; gap: 6px; }
+.sampler-banks button { min-width: 22px; position: relative; }
+.sampler-banks button.unused:not(.on) { color: var(--text-faint); }
+.sampler-banks button.live::after { content: ""; position: absolute; right: 2px; top: 2px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent2); }
+.sampler-stop { margin-left: auto; height: 20px; width: 26px; border-radius: 5px; background: var(--panel-3); color: var(--text-dim); font-size: .7em; }
+.sampler-stop:hover { color: var(--danger); }
+.padgrid .spad { user-select: none; -webkit-user-select: none; touch-action: none; justify-content: center; }
+.padgrid .spad .spad-name { pointer-events: none; }
+.padgrid .spad:not(.set) .spad-name { color: var(--text-faint); font-weight: 500; }
+.padgrid .spad .spad-tag { position: absolute; left: 4px; top: 1px; font-size: .78em; color: var(--text-faint); pointer-events: none; }
+.padgrid .spad .spad-more { position: absolute; right: 1px; top: -2px; padding: 0 4px; font-size: 1em; color: var(--text-faint); opacity: 0; cursor: pointer; }
+.padgrid .spad:hover .spad-more { opacity: 1; }
+.padgrid .spad .spad-more:hover { color: var(--text); }
+.padgrid .spad.wait { border-color: var(--accent2); animation: pad-wait .25s infinite alternate; }
+@keyframes pad-wait { to { background: color-mix(in srgb, var(--accent2) 22%, var(--panel-3)); } }
+.padgrid .spad .spad-prog { pointer-events: none; }
+
+.pad-editor { position: fixed; z-index: 450; background: var(--panel-solid); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: 0 16px 40px rgba(0,0,0,.45); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: .9rem; animation: pagein .12s ease; }
+.pe-head { display: flex; align-items: center; justify-content: space-between; font-size: .75em; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint); }
+.pe-x { width: 22px; height: 22px; border-radius: 6px; color: var(--text-dim); }
+.pe-x:hover { background: var(--panel-3); color: var(--text); }
+.pe-name { font: inherit; font-weight: 650; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; outline: none; }
+.pe-name:focus { border-color: var(--accent); }
+.pe-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pe-trim { display: flex; flex-direction: column; gap: 4px; }
+.pe-trim-btns { display: flex; align-items: center; gap: 6px; }
+.pe-wave { width: 100%; height: 54px; border-radius: 6px; background: var(--panel-2); cursor: ew-resize; touch-action: none; }
+.pe-sec { font-size: .7em; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); margin-top: 2px; }
+.pe-btns { display: flex; flex-wrap: wrap; gap: 5px; }
+.pe-foot { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--border); padding-top: 6px; }

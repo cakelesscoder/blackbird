@@ -227,8 +227,29 @@ export interface EngineSnapshot {
   mix_progress: { to: number; progress: number } | null;
   /** Seconds recorded, while recording. */
   recording: number | null;
-  pads: { loaded: boolean; name: string; playing: boolean; looped: boolean; beats: number; gain: number; progress: number }[];
+  pads: PadSnap[];
+  /** Sampler quantise: 0 off, 1 next beat, 4 next bar. */
+  pad_quant: number;
 }
+
+export type PadMode = "oneshot" | "hold" | "toggle";
+export interface PadSnap {
+  loaded: boolean;
+  name: string;
+  playing: boolean;
+  /** Waiting for the next beat / bar (quantise). */
+  pending: boolean;
+  looped: boolean;
+  beats: number;
+  gain: number;
+  mode: PadMode;
+  trimmed: boolean;
+  start: number;
+  end: number;
+  progress: number;
+}
+export const BANK_PADS = 8;
+export const PAD_BANKS = 4;
 
 export interface DownloadEntry {
   path: string;
@@ -337,6 +358,13 @@ export const cmd = {
   mixCancel: () => invoke("mix_cancel"),
   deckKeylock: (deck: number, on: boolean) => invoke("deck_keylock", { deck, on }),
   padTrigger: (pad: number) => invoke("pad_trigger", { pad }),
+  padRelease: (pad: number) => invoke("pad_release", { pad }),
+  padLoadFile: (pad: number, path: string) => invoke("pad_load_file", { pad, path }),
+  padEdit: (pad: number, edit: { name?: string; mode?: PadMode; start?: number; end?: number; gain?: number }) => invoke("pad_edit", { pad, edit }),
+  padSwap: (a: number, b: number) => invoke("pad_swap", { a, b }),
+  padPeaks: (pad: number, bins?: number) => invoke<number[]>("pad_peaks", { pad, bins }),
+  padQuant: (beats: number) => invoke("pad_quant", { beats }),
+  padBank: (bank: number) => invoke("pad_bank", { bank }),
   padCapture: (deck: number, pad: number, beats?: number) => invoke<string>("pad_capture", { deck, pad, beats }),
   padLoad: (pad: number, song: Song) => invoke("pad_load", { pad, song }),
   padClear: (pad: number) => invoke("pad_clear", { pad }),

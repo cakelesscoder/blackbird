@@ -336,7 +336,8 @@ fn dispatch(core: &Arc<Core>, state: &Shared, b: &Binding, value: u8) {
     }
     let a = b.action.as_str();
     // Buttons act on press only (except touch).
-    if b.mode == Mode::Button && !press && a != "jog_touch" {
+    // (Sampler pads hear the release too, for hold-mode pads.)
+    if b.mode == Mode::Button && !press && a != "jog_touch" && !a.starts_with("sampler") {
         return;
     }
     match a {
@@ -417,7 +418,11 @@ fn dispatch(core: &Arc<Core>, state: &Shared, b: &Binding, value: u8) {
         }
         a if a.starts_with("sampler") => {
             if let Ok(n) = a[7..].parse::<usize>() {
-                core.sampler_pad(n.saturating_sub(1));
+                if press {
+                    core.sampler_pad(n.saturating_sub(1));
+                } else {
+                    core.sampler_release(n.saturating_sub(1));
+                }
             }
         }
         _ => {}
