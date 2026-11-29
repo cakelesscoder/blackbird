@@ -163,7 +163,7 @@ pub struct Player {
     skip_at: Option<Instant>,
     /// Since when both decks have been audible with no mix scheduled (a blend started by hand,
     /// or a restored session): Auto DJ finishes it if it carries on.
-    blend_since: Option<Instant>,
+    blend_since: Option<(Instant, u64)>,
     /// The user's edits to the upcoming Auto DJ transition (simple mixer).
     mix_override: Option<MixOverride>,
     /// Restored decks: position and mixer settings to apply once enough has loaded.
@@ -2821,8 +2821,9 @@ impl Core {
             // Both decks audible and nothing scheduled: a blend started by hand (play pressed on the
             // cued deck, the phone, a controller) or a restored session. Left alone, Auto DJ would
             // plan around the old deck as if the other weren't playing and the two tracks would
-            // run over each other until one ran out. Give the hand a few bars, then finish the
-            // blend into the track with more left to play.
+            // run over each other until one ran out. While the hand is still at work (crossfader
+            // or channel faders moving) it's left alone; once they've sat still for 16 bars,
+            // Auto DJ finishes the blend into the newer track (never back to the old one).
             let restoring = p.restore.iter().any(Option::is_some);
             let blend = p.auto && p.advancing.is_none() && p.takeover.is_none() && e.transition.is_none() && p.skip_at.is_none() && !restoring && {
                 let x = e.crossfader as f64;
@@ -2836,18 +2837,23 @@ impl Core {
             if !blend {
                 p.blend_since = None;
             } else {
-                let since = *p.blend_since.get_or_insert_with(Instant::now);
+                // What the hand would move: any change restarts the wait.
+                let q = |v: f32| (v * 50.0).round() as i64 as u64;
+                let sig = q(e.crossfader + 1.0) | q(e.decks[0].volume) << 8 | q(e.decks[1].volume) << 16 | q(e.decks[0].filter + 1.0) << 24 | q(e.decks[1].filter + 1.0) << 32;
+                if p.blend_since.map_or(true, |(_, s)| s != sig) {
+                    p.blend_since = Some((Instant::now(), sig));
+                }
+                let since = p.blend_since.unwrap().0;
                 let a = p.active;
                 let bar = e.decks[a].live_bpm().map_or(2.0, |b| 240.0 / b);
-                if since.elapsed().as_secs_f64() > (4.0 * bar).clamp(6.0, 12.0) {
+                if since.elapsed().as_secs_f64() > (16.0 * bar).clamp(20.0, 45.0) {
                     p.blend_since = None;
                     let rem = |d: usize| e.decks[d].remaining_secs(true);
-                    let keep = if rem(0) >= rem(1) { 0 } else { 1 };
-                    let from = 1 - keep;
+                    // The newer track: the one that isn't Auto DJ's current deck. (Time left
+                    // can't decide it: a track still streaming in only counts what's decoded.)
+                    let keep = 1 - p.active;
+                    let from = p.active;
                     // Whatever was planned assumed the other deck was free.
-                    if p.active != from {
-                        p.adopt_deck(from);
-                    }
                     p.plan = None;
                     p.ramped = None;
                     p.preload = None;

@@ -58,6 +58,7 @@ export function DjView() {
       <LayoutSwitch />
       <div className="dj-waves">
         <ScrollingWave deck={0} />
+        <MixScrub />
         <ScrollingWave deck={1} />
       </div>
       <Coach on={coach} toggle={toggleCoach} />
@@ -95,6 +96,55 @@ function LayoutSwitch() {
 function useWave(deck: number) {
   const loadId = useEngine((s) => s.snap?.decks[deck].load_id ?? 0);
   return useWaves((s) => (s.waves[deck]?.loadId === loadId ? s.waves[deck] : null));
+}
+
+/** A grip between the two waveforms: drag it to scrub both decks together, beat for beat
+ *  (same scale as the waveforms, Shift for 4× faster). Let go while moving to throw both. */
+function MixScrub() {
+  const active = useApp((s) => s.player?.active ?? 0);
+  const loaded = useEngine(useShallow((s) => (s.snap ? [s.snap.decks[0].loaded, s.snap.decks[1].loaded] : [false, false])));
+  const lead = loaded[active] ? active : 1 - active;
+  const both = loaded[0] && loaded[1];
+  const scratch = useScratch(lead);
+  const ref = useRef<HTMLDivElement>(null);
+  const [held, setHeld] = useState(false);
+  const onDown = (e: React.PointerEvent) => {
+    if (!loaded[lead] || e.button !== 0) return;
+    e.preventDefault();
+    const el = ref.current!;
+    try { el.setPointerCapture(e.pointerId); } catch { /* synthetic pointers */ }
+    let lastX = e.clientX;
+    let shift = 0;
+    scratch.start(both);
+    document.body.classList.toggle("scrub-both", both);
+    setHeld(true);
+    const mv = (ev: PointerEvent) => {
+      for (const p of pointerSteps(ev)) {
+        const dx = p.clientX - lastX;
+        lastX = p.clientX;
+        const span = p.shiftKey ? 40 : 10;
+        scratch.move((-dx / el.clientWidth) * span, p.timeStamp); // drag right = pull back, like the waveforms
+        shift += dx;
+      }
+      el.style.backgroundPositionX = `${shift}px`;
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", mv);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      scratch.end();
+      setHeld(false);
+    };
+    el.addEventListener("pointermove", mv);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+  return (
+    <div ref={ref} className={`mix-scrub ${held ? "held" : ""} ${loaded[lead] ? "" : "off"}`} onPointerDown={onDown}
+      title={both ? "Drag to scrub both decks together, in step (Shift: faster). Let go while moving to throw them." : "Drag to scrub the loaded deck"}>
+      <span>{both ? "⇆ SCRUB BOTH" : `⇆ SCRUB ${DECK_NAMES[lead]}`}</span>
+    </div>
+  );
 }
 
 function ScrollingWave({ deck }: { deck: number }) {
