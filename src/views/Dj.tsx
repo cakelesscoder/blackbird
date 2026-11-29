@@ -1032,7 +1032,8 @@ function AutoStatus({ transitioning }: { transitioning: boolean }) {
   const kind = am ? (am.sync ? "beat-matched" : "fade") : p.sync_mix ? "beat-matched" : "fade";
   return (
     <span className="dim small autodj-status" title={am?.reason ? `Next mix: ${am.reason}` : undefined}>
-      {ramp ?? `${Math.round(am?.secs ?? p.mix_secs)}s ${kind}${p.crossfade ? "" : " (auto)"}`}{am?.reason && !ramp ? ` · ${am.reason}` : ""}
+      <span className="autodj-what">{ramp ?? `${Math.round(am?.secs ?? p.mix_secs)}s ${kind}${p.crossfade ? "" : " (auto)"}`}</span>
+      {am?.reason && !ramp && <span className="autodj-why">{am.reason}</span>}
     </span>
   );
 }
