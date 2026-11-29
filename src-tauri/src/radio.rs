@@ -17,7 +17,8 @@ use serde_json::Value;
 
 use crate::player::{Core, Song};
 
-const PICKS: usize = 12;
+/// Songs per radio batch (radio tops the queue up again before it runs low).
+const PICKS: usize = 25;
 
 fn songs(v: Option<&Value>) -> Vec<Song> {
     v.and_then(Value::as_array)
@@ -266,7 +267,7 @@ fn rank(cands: Vec<(Song, Rel)>, recent: &[Song], queued: &HashSet<String>, bpms
             break;
         }
         let n = per_artist.entry(song.artist.clone().unwrap_or_default().to_lowercase()).or_default();
-        if *n >= 2 {
+        if *n >= 3 {
             continue;
         }
         *n += 1;

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use serde::Serialize;
 
 use super::analysis::Analysis;
-use super::dsp::{soft_clip, DeckEq, GraphicEq, SweepFilter};
+use super::dsp::{soft_clip, DeckEq, GraphicEq, Limiter, SweepFilter};
 use super::fx::{Echo, Reverb};
 use super::sampler::{Pad, Sample, PADS};
 use super::track::TrackBuffer;
@@ -55,6 +55,9 @@ pub struct Deck {
     pll_offset: f64,
     /// Nudging right now: hold the lock and re-learn the offset afterwards.
     pll_hold: bool,
+    /// Made a follower while already being heard: keep the bar offset it has (to the beat)
+    /// instead of hopping beats to line the bars up.
+    pll_learn: bool,
     // runtime
     eq_dsp: DeckEq,
     filt: SweepFilter,
@@ -144,6 +147,7 @@ impl Deck {
             pll: 0.0,
             pll_offset: 0.0,
             pll_hold: false,
+            pll_learn: false,
             eq_dsp: DeckEq::new(out_rate),
             filt: SweepFilter::new(out_rate),
             env: 0.0,
@@ -266,7 +270,7 @@ impl Deck {
     }
 
     /// Really audible-and-running (not fading out to a pause).
-    fn running(&self) -> bool {
+    pub fn running(&self) -> bool {
         self.playing && !self.pause_when_silent && self.track.is_some()
     }
 
@@ -498,6 +502,9 @@ pub struct Transition {
     pub meet_from: Option<f64>,
 }
 
+/// Beats in a bar (sync locks bars together, not just beats).
+const BAR_BEATS: f64 = 4.0;
+
 pub struct Engine {
     pub decks: [Deck; DECKS],
     pub crossfader: f32,
@@ -531,6 +538,14 @@ pub struct Engine {
     smooth_k: f32,
     meter_decay: f32,
     pub output_error: Option<String>,
+    /// Scrubbing both decks together: (the deck under the hand, how far the other one moves
+    /// per second of it, so their beats move in step).
+    scratch_pair: Option<(usize, f64)>,
+    /// Peak limiter on the mix (before master volume, so the stream and recordings get it too).
+    limiter: Limiter,
+    /// A synced pair where the user moved `.0` by hand (scratch, throw, bar jump): sync holds
+    /// off while it's handled, then slides that deck (only) back onto the beat.
+    sync_settle: Option<usize>,
 }
 
 /// Tempo ratio that brings `bpm` to `target`, allowing half/double time,
@@ -558,6 +573,9 @@ impl Engine {
             smooth_x: -1.0,
             master: 0.9,
             transition: None,
+            scratch_pair: None,
+            limiter: Limiter::new(out_rate as f32),
+            sync_settle: None,
             transition_seq: 0,
             last_transition_to: 0,
             out_rate,
@@ -589,6 +607,7 @@ impl Engine {
         self.smooth_k = 1.0 - (-1.0 / (0.008 * fs)).exp();
         self.meter_decay = (-1.0 / (0.25 * fs)).exp();
         self.master_eq.set_rate(fs);
+        self.limiter.set_rate(fs);
         for d in &mut self.decks {
             d.out_rate_hint = rate as f64;
             d.stretch = None;
@@ -826,8 +845,29 @@ impl Engine {
         d.env_target = 1.0;
     }
 
+    /// Hand on both records at once (scrubbing both decks): `deck` is the one being dragged; the
+    /// other moves with it, scaled by their speeds so the beats stay in step.
+    pub fn scratch_start_pair(&mut self, deck: usize) {
+        let o = 1 - deck;
+        self.scratch_start(deck);
+        self.scratch_pair = None;
+        if self.decks[o].track.is_some() && self.decks[deck].scratch.is_some() {
+            let base = |d: &Deck| (d.tempo + d.nudge).max(0.01);
+            let ratio = base(&self.decks[o]) / base(&self.decks[deck]);
+            self.scratch_start(o);
+            self.scratch_pair = Some((deck, ratio));
+        }
+    }
+
     /// Move the record by `delta_secs` (positive = forward).
     pub fn scratch_move(&mut self, deck: usize, delta_secs: f64) {
+        if let Some((d, ratio)) = self.scratch_pair.filter(|(d, _)| *d == deck) {
+            self.scratch_move_one(1 - d, delta_secs * ratio);
+        }
+        self.scratch_move_one(deck, delta_secs);
+    }
+
+    fn scratch_move_one(&mut self, deck: usize, delta_secs: f64) {
         let out_rate = self.out_rate as f64;
         let d = &mut self.decks[deck];
         let rate = d.src_rate();
@@ -846,6 +886,15 @@ impl Engine {
     /// record's speed as the hand let go (1 = normal play, negative = backwards): a fast
     /// flick keeps it spinning, slowing (or speeding) to the motor's speed, or to a stop.
     pub fn scratch_end(&mut self, deck: usize, throw: f64) {
+        if let Some((d, _)) = self.scratch_pair.take() {
+            if d == deck {
+                self.scratch_end_one(1 - d, throw);
+            }
+        }
+        self.scratch_end_one(deck, throw);
+    }
+
+    fn scratch_end_one(&mut self, deck: usize, throw: f64) {
         let out_rate = self.out_rate as f64;
         let d = &mut self.decks[deck];
         if let Some(sc) = d.scratch.take() {
@@ -968,20 +1017,21 @@ impl Engine {
         self.decks[deck].start(true);
     }
 
-    /// Nudge `deck`'s position so its beat phase matches the other deck's.
+    /// Move `deck` so its bars line up with the other deck's (downbeat on downbeat), by the
+    /// shortest way (at most two beats either way).
     fn align_phase(&mut self, deck: usize) {
-        let Some(target) = self.decks[1 - deck].beat_phase() else { return };
+        let o = 1 - deck;
+        let (Some(lbeats), Some(lb)) = (self.decks[o].beats(), self.decks[o].live_bpm()) else { return };
         let d = &mut self.decks[deck];
-        let (Some(phase), Some(bpm)) = (d.beat_phase(), d.bpm()) else { return };
-        let mut diff = target - phase;
-        if diff > 0.5 {
-            diff -= 1.0;
-        }
-        if diff < -0.5 {
-            diff += 1.0;
-        }
+        let (Some(fbeats), Some(bpm)) = (d.beats(), d.bpm()) else { return };
+        // Leader beats in this deck's beats (half / double time aware).
+        let live = bpm * d.tempo.max(0.01);
+        let m = [0.5, 1.0, 2.0].into_iter().min_by(|x, y| ((live / lb) - x).abs().total_cmp(&((live / lb) - y).abs())).unwrap_or(1.0);
+        let diff = (lbeats * m - fbeats + BAR_BEATS / 2.0).rem_euclid(BAR_BEATS) - BAR_BEATS / 2.0;
         let beat_frames = 60.0 / bpm * d.src_rate();
         let p = (d.pos + diff * beat_frames).max(0.0);
+        d.pll_offset = 0.0;
+        d.pll_learn = false;
         if d.playing && d.env > 0.0 {
             d.seek_frames(p);
         } else {
@@ -1045,7 +1095,7 @@ impl Engine {
         d.tempo_glide = Some((target, per_frame));
     }
 
-    /// Match `deck`'s tempo to the other deck and snap its beat phase into line.
+    /// Match `deck`'s tempo to the other deck and line its bars up with the other deck's.
     pub fn sync(&mut self, deck: usize) -> bool {
         let other = 1 - deck;
         let (Some(target_bpm), Some(_)) = (self.decks[other].live_bpm(), self.decks[other].beat_phase()) else {
@@ -1090,6 +1140,7 @@ impl Engine {
         self.decks[deck].pll = 0.0;
         self.decks[deck].pll_offset = 0.0;
         self.decks[deck].pll_hold = false;
+        self.decks[deck].pll_learn = self.decks[deck].running();
         self.decks[1 - deck].synced = false;
         self.decks[1 - deck].pll = 0.0;
     }
@@ -1098,21 +1149,20 @@ impl Engine {
     /// (so it follows tempo moves and glides) and a gentle phase-lock loop trims
     /// any drift, so the beats stay locked for the whole mix.
     fn follow_sync(&mut self) {
+        // In the user's hands: being scratched, coasting from a throw, spinning back up, or
+        // waiting to jump to another bar. Sync mustn't fight the hand (or jolt the other deck
+        // while it's moved).
+        let handled = |d: &Deck| d.scratch.is_some() || d.coast.is_some() || d.spin_up.is_some() || d.bar_jump.is_some();
+        let mut paired = false;
         for f in 0..DECKS {
             let l = 1 - f;
-            let active = self.decks[f].synced
-                && self.decks[f].running()
-                && self.decks[f].scratch.is_none()
-                && self.decks[l].running()
-                && !self.decks[l].synced;
+            let active = self.decks[f].synced && self.decks[f].running() && self.decks[l].running() && !self.decks[l].synced;
             let (lb, fb) = match (self.decks[l].bpm(), self.decks[f].bpm()) {
                 (Some(lb), Some(fb)) if active => (lb, fb),
-                _ => {
-                    self.decks[f].pll = 0.0;
-                    continue;
-                }
+                _ => continue,
             };
-            let l_live = lb * self.decks[l].rate();
+            // The leader's own speed: a settling bend on it isn't something to copy.
+            let l_live = lb * ((self.decks[l].tempo + self.decks[l].nudge) * (1.0 + if self.sync_settle == Some(l) { 0.0 } else { self.decks[l].pll })).max(0.01);
             // Pick the octave (half/double time) nearest to where the follower already is.
             let cur = self.decks[f].tempo;
             let mut best = (1.0, l_live / fb);
@@ -1124,19 +1174,64 @@ impl Engine {
             }
             let (m, ratio) = best;
             if !(0.5..=1.5).contains(&ratio) {
-                self.decks[f].pll = 0.0;
                 continue;
             }
             let (Some(lbeats), Some(fbeats)) = (self.decks[l].beats(), self.decks[f].beats()) else { continue };
-            let fd = &mut self.decks[f];
-            if fd.tempo_glide.is_none() {
-                fd.tempo = ratio;
+            paired = true;
+            let (hf, hl) = (handled(&self.decks[f]), handled(&self.decks[l]));
+            if hf || hl {
+                // Hold the phase where the hand puts it; tidy up once it's let go.
+                self.decks[f].pll = 0.0;
+                self.decks[l].pll = 0.0;
+                self.sync_settle = Some(if hl && !hf { l } else { f });
+                if !hf && self.decks[f].tempo_glide.is_none() {
+                    self.decks[f].tempo = ratio;
+                }
+                continue;
             }
-            // Phase error in follower beats; positive = follower is behind.
-            // At half time either alternate leader beat is a valid partner.
-            let span = if m < 1.0 { 0.5 } else { 1.0 };
+            if self.decks[f].tempo_glide.is_none() {
+                self.decks[f].tempo = ratio;
+            }
+            // Phase error in follower beats; positive = follower is behind. Locked by the bar
+            // (downbeat on downbeat), not just the beat, so phrases line up.
+            let span = BAR_BEATS;
             let wrap = |x: f64| (x + span / 2.0).rem_euclid(span) - span / 2.0;
             let raw = wrap(lbeats * m - fbeats);
+            if self.decks[f].pll_learn {
+                // Already playing when it became the follower: keep its bar offset (to the beat).
+                self.decks[f].pll_learn = false;
+                self.decks[f].pll_offset = raw.round();
+            }
+            let beat_secs = 60.0 / (fb * self.decks[f].tempo.max(0.01));
+            if let Some(x) = self.sync_settle {
+                // Let go after moving a deck by hand: whole beats (where the user put the bar)
+                // stay as they are; the fraction of a beat left over is taken up by the deck that
+                // was moved, so the other deck plays on untouched.
+                self.decks[f].pll_offset = raw.round();
+                self.decks[f].pll_hold = false;
+                let err_secs = (raw - raw.round()) * beat_secs;
+                let d = &mut self.decks[x];
+                // In the moved deck's direction: the follower catches up, the leader backs off.
+                let sign = if x == f { 1.0 } else { -1.0 };
+                if err_secs.abs() < 0.002 {
+                    d.pll = 0.0;
+                    self.sync_settle = None;
+                } else if err_secs.abs() > 0.06 {
+                    // Too far to slide: one declicked hop onto the beat.
+                    if d.pending_seek.is_none() {
+                        d.pll = 0.0;
+                        let fade = if d.env > 0.0 { RAMP_FRAMES as f64 * d.env as f64 * d.rate() * d.src_rate() / d.out_rate_hint } else { 0.0 };
+                        let p = (d.pos + sign * err_secs * d.rate() * d.src_rate() + fade).max(0.0);
+                        d.seek_frames(p);
+                        self.sync_settle = None;
+                    }
+                } else {
+                    // Slide it in over about half a second, like a hand easing the platter.
+                    d.pll = (sign * err_secs / 0.5).clamp(-0.04, 0.04);
+                }
+                continue;
+            }
+            let fd = &mut self.decks[f];
             if fd.nudge != 0.0 {
                 fd.pll = 0.0;
                 fd.pll_hold = true;
@@ -1148,7 +1243,6 @@ impl Engine {
                 fd.pll_offset = raw;
             }
             let err = wrap(raw - fd.pll_offset);
-            let beat_secs = 60.0 / (fb * fd.tempo.max(0.01));
             let err_secs = err * beat_secs;
             if err_secs.abs() > 0.06 && fd.pending_seek.is_none() {
                 // Way off (a jump, or the grid was refined while loading): snap into phase.
@@ -1163,6 +1257,13 @@ impl Engine {
                 // Close the gap over ~2 s, bending the pitch by at most 0.6 % (inaudible).
                 // The BPM shown leaves this correction out, so it doesn't wander.
                 fd.pll = (err_secs / 2.0).clamp(-0.006, 0.006);
+            }
+        }
+        if !paired {
+            // No synced pair playing: nothing to correct.
+            self.sync_settle = None;
+            for d in self.decks.iter_mut() {
+                d.pll = 0.0;
             }
         }
     }
@@ -1728,6 +1829,7 @@ impl Engine {
                 }
             }
             let mix = if self.master_eq.active() { self.master_eq.process(mix.0, mix.1) } else { mix };
+            let mix = self.limiter.process(mix.0, mix.1);
             // Visualiser taps the mix before master volume, so it moves even when you're quiet.
             self.viz[self.viz_pos] = (mix.0 + mix.1) * 0.5;
             self.viz_pos = (self.viz_pos + 1) % VIZ_N;
@@ -2294,6 +2396,108 @@ mod tests {
         run(&mut e, 0.2);
         let p2 = e.decks[0].pos_secs();
         assert!(e.decks[0].playing && p2 > p + 0.1, "should spin back up: {p} -> {p2}");
+    }
+
+    /// Scratching the leader while the other deck is synced: the synced deck plays on smoothly
+    /// (no catch-up hops while the hand moves), and on release the leader slides onto the beat,
+    /// keeping the whole beats (the bar) the user shuffled it by.
+    #[test]
+    fn scratching_one_synced_deck_leaves_the_other_alone() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(40.0, 48000), 1);
+        e.load(1, tone_track(40.0, 48000), 2);
+        e.set_analysis(0, 1, grid(120.0, 0.0, 40.0));
+        e.set_analysis(1, 2, grid(120.0, 0.0, 40.0));
+        e.seek(0, 10.0);
+        e.seek(1, 10.0);
+        e.play(0);
+        run(&mut e, 0.2);
+        e.sync(1);
+        e.play(1);
+        run(&mut e, 1.0);
+        assert!(phase_err_secs(&e, 1) < 0.002);
+        let apart0 = e.decks[1].beats().unwrap() - e.decks[0].beats().unwrap();
+        // Shuffle A back by a bar and a fraction (2.1 s), jiggling as a hand does.
+        e.scratch_start(0);
+        let mut steps = Vec::new();
+        for k in 0..60 {
+            e.scratch_move(0, if k % 2 == 0 { -0.12 } else { 0.05 });
+            let before = e.decks[1].pos;
+            run(&mut e, 0.01);
+            steps.push((e.decks[1].pos - before) / 480.0);
+        }
+        for v in &steps {
+            assert!((v - 1.0).abs() < 0.01, "the synced deck jittered: {steps:?}");
+        }
+        let b_before = e.decks[1].pos_secs();
+        e.scratch_end(0, 0.0);
+        run(&mut e, 2.0);
+        // B played straight through.
+        assert!((e.decks[1].pos_secs() - (b_before + 2.0)).abs() < 0.01, "B moved: {}", e.decks[1].pos_secs() - b_before);
+        // A is back on the beat, still a bar (4 beats) away from where it was relative to B.
+        assert!(phase_err_secs(&e, 1) < 0.003, "err {}", phase_err_secs(&e, 1));
+        let beats_apart = e.decks[1].beats().unwrap() - e.decks[0].beats().unwrap();
+        // (B kept playing while A was held, so A ends up a few whole beats further back.)
+        let moved = beats_apart - apart0;
+        assert!(moved >= 4.0 && (moved - moved.round()).abs() < 0.05, "A should be whole beats further behind: {apart0} -> {beats_apart}");
+    }
+
+    /// SYNC lines the bars up (downbeat on downbeat), not just the beats; a deck that's
+    /// already heard when it becomes the follower keeps its bar offset instead of hopping.
+    #[test]
+    fn sync_locks_bars_not_just_beats() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(40.0, 48000), 1);
+        e.load(1, tone_track(40.0, 48000), 2);
+        e.set_analysis(0, 1, grid(120.0, 0.0, 40.0));
+        e.set_analysis(1, 2, grid(120.0, 0.0, 40.0));
+        e.seek(0, 10.0);
+        e.seek(1, 15.0 + 1.0); // two beats into a bar against A's downbeat
+        e.play(0);
+        e.play(1);
+        run(&mut e, 0.5);
+        e.sync(1);
+        run(&mut e, 1.0);
+        let apart = e.decks[0].beats().unwrap() - e.decks[1].beats().unwrap();
+        assert!(((apart / 4.0) - (apart / 4.0).round()).abs() < 0.01, "bars should line up: {apart} beats apart");
+        // Becoming the follower while playing (as when Auto DJ takes over a blend): no hop.
+        e.decks[1].synced = false;
+        e.seek(1, 20.0 + 0.5); // one beat off the bar
+        run(&mut e, 0.3);
+        let before = e.decks[1].pos_secs();
+        e.make_follower(1);
+        run(&mut e, 1.0);
+        assert!((e.decks[1].pos_secs() - before - 1.0).abs() < 0.02, "the follower hopped");
+    }
+
+    /// Scrubbing both decks together moves them in step and keeps them in phase.
+    #[test]
+    fn scrubbing_both_decks_moves_them_together() {
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(40.0, 48000), 1);
+        e.load(1, tone_track(40.0, 48000), 2);
+        e.set_analysis(0, 1, grid(120.0, 0.0, 40.0));
+        e.set_analysis(1, 2, grid(120.0, 0.0, 40.0));
+        e.seek(0, 20.0);
+        e.seek(1, 20.0);
+        e.play(0);
+        run(&mut e, 0.2);
+        e.sync(1);
+        e.play(1);
+        run(&mut e, 1.0);
+        let (a0, b0) = (e.decks[0].pos_secs(), e.decks[1].pos_secs());
+        e.scratch_start_pair(0);
+        for _ in 0..50 {
+            e.scratch_move(0, -0.04);
+            run(&mut e, 0.01);
+        }
+        run(&mut e, 0.1);
+        let (a1, b1) = (e.decks[0].pos_secs(), e.decks[1].pos_secs());
+        assert!((a1 - (a0 - 2.0)).abs() < 0.03 && (b1 - (b0 - 2.0)).abs() < 0.03, "A {a0}->{a1}, B {b0}->{b1}");
+        e.scratch_end(0, 0.0);
+        run(&mut e, 1.5);
+        assert!(e.decks[0].playing && e.decks[1].playing);
+        assert!(phase_err_secs(&e, 1) < 0.003, "err {}", phase_err_secs(&e, 1));
     }
 
     #[test]

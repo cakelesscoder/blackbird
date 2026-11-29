@@ -5,7 +5,7 @@ import { livePos, useApp, useEngine, useWaves } from "../lib/store";
 import { coverUrl, fmtTime, gainToKnob, knobToGain } from "../lib/util";
 import { Knob } from "../components/Panels";
 import { Fader } from "../components/Fader";
-import { JogWheel, pointerSteps, useScratch } from "../components/JogWheel";
+import { JogWheel, grabBoth, pointerSteps, setScrubLink, useScratch, useScrubLink } from "../components/JogWheel";
 import { TrackTable } from "../components/TrackTable";
 import { QueueList } from "../components/QueueList";
 import { INext, IPause, IPlay, ISearch } from "../components/Icons";
@@ -73,10 +73,19 @@ export function DjView() {
 
 function LayoutSwitch() {
   const layout = useApp((s) => s.djLayout);
+  const link = useScrubLink();
   return (
-    <div className="seg mini dj-layout" title="Full decks, or a simple mixer for transitions and mashups (also in Settings)">
-      <button className={layout === "full" ? "on" : ""} onClick={() => setDjLayout("full")}>Full decks</button>
-      <button className={layout === "simple" ? "on" : ""} onClick={() => setDjLayout("simple")}>Simple mixer</button>
+    <div className="dj-layout">
+      {layout === "full" && (
+        <button className={`scrub-link ${link ? "on" : ""}`} onClick={() => setScrubLink(!link)}
+          title={link ? "Linked: grabbing either waveform or jog wheel scrubs both decks together, beat for beat. Click to unlink." : "Link the decks so grabbing one scrubs both, beat for beat (or hold Ctrl while you grab)"}>
+          ⛓ Link scrub
+        </button>
+      )}
+      <div className="seg mini" title="Full decks, or a simple mixer for transitions and mashups (also in Settings)">
+        <button className={layout === "full" ? "on" : ""} onClick={() => setDjLayout("full")}>Full decks</button>
+        <button className={layout === "simple" ? "on" : ""} onClick={() => setDjLayout("simple")}>Simple mixer</button>
+      </div>
     </div>
   );
 }
@@ -296,7 +305,7 @@ function ScrollingWave({ deck }: { deck: number }) {
     const c = ref.current!;
     try { c.setPointerCapture(e.pointerId); } catch { /* synthetic pointers */ }
     let lastX = e.clientX;
-    scratch.start();
+    scratch.start(grabBoth(e));
     const mv = (ev: PointerEvent) => {
       for (const p of pointerSteps(ev)) {
         const dx = p.clientX - lastX;
@@ -318,7 +327,7 @@ function ScrollingWave({ deck }: { deck: number }) {
   return (
     <div className={`wave-strip deck-${deck}`} data-drop={`deck-${deck}`}>
       <span className="wave-tag">{DECK_NAMES[deck]}</span>
-      <canvas ref={ref} onPointerDown={onDown} onWheel={(e) => setSpan((s) => Math.max(3, Math.min(40, s * (e.deltaY > 0 ? 1.15 : 0.87))))} />
+      <canvas ref={ref} onPointerDown={onDown} title="Grab to scratch (Ctrl+drag scrubs both decks together). Scroll to zoom." onWheel={(e) => setSpan((s) => Math.max(3, Math.min(40, s * (e.deltaY > 0 ? 1.15 : 0.87))))} />
     </div>
   );
 }

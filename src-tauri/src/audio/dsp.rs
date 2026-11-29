@@ -343,6 +343,43 @@ impl GraphicEq {
     }
 }
 
+/// Master peak limiter: holds the mix under `CEIL` so loudness normalisation can lift quiet,
+/// dynamic tracks to the level of loud ones (their brief peaks are caught here rather than
+/// clipping). Instant attack, smooth release; both channels share one gain so the image holds.
+#[derive(Debug, Clone)]
+pub struct Limiter {
+    g: f32,
+    release: f32,
+}
+
+impl Limiter {
+    /// Just under where the soft clipper starts bending, so the clipper stays out of the way.
+    const CEIL: f32 = 0.84;
+
+    pub fn new(fs: f32) -> Self {
+        let mut l = Self { g: 1.0, release: 0.0 };
+        l.set_rate(fs);
+        l
+    }
+
+    pub fn set_rate(&mut self, fs: f32) {
+        // Back to unity over ~150 ms.
+        self.release = 1.0 - (-1.0 / (0.15 * fs)).exp();
+    }
+
+    #[inline(always)]
+    pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let peak = l.abs().max(r.abs());
+        let want = if peak > Self::CEIL { Self::CEIL / peak } else { 1.0 };
+        if want < self.g {
+            self.g = want;
+        } else {
+            self.g += (want - self.g) * self.release;
+        }
+        (l * self.g, r * self.g)
+    }
+}
+
 /// Soft clipper so a hot mix saturates gently instead of hard clipping.
 #[inline(always)]
 pub fn soft_clip(x: f32) -> f32 {
@@ -426,6 +463,22 @@ mod tests {
         let mut eq = GraphicEq::new(fs);
         eq.set(true, &gains, 0.0, true);
         assert!(measure(&mut eq, 1000.0).abs() < 0.6);
+    }
+
+    #[test]
+    fn limiter_holds_peaks_and_recovers() {
+        let mut lim = Limiter::new(48000.0);
+        // A +6 dB burst is held at the ceiling...
+        for _ in 0..100 {
+            let (l, r) = lim.process(1.6, -1.6);
+            assert!(l.abs() <= 0.8401 && r.abs() <= 0.8401);
+        }
+        // ...and quiet material afterwards comes back to unity within half a second.
+        for _ in 0..24000 {
+            lim.process(0.1, 0.1);
+        }
+        let (l, _) = lim.process(0.1, 0.1);
+        assert!((l - 0.1).abs() < 0.002, "{l}");
     }
 
     #[test]

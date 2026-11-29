@@ -161,6 +161,9 @@ pub struct Player {
     radio_seed: Option<String>,
     /// Next was pressed with Auto on: mix into the next track as soon as it's ready.
     skip_at: Option<Instant>,
+    /// Since when both decks have been audible with no mix scheduled (a blend started by hand,
+    /// or a restored session): Auto DJ finishes it if it carries on.
+    blend_since: Option<Instant>,
     /// The user's edits to the upcoming Auto DJ transition (simple mixer).
     mix_override: Option<MixOverride>,
     /// Restored decks: position and mixer settings to apply once enough has loaded.
@@ -269,6 +272,8 @@ pub struct TrackInfoView {
 }
 
 pub const HOTCUES: usize = 8;
+/// Radio tops the queue up when fewer than this many songs are left to play.
+const RADIO_AHEAD: usize = 4;
 /// How many "player" and "queue" events have gone out (shown in the test dump).
 static EMITS: [std::sync::atomic::AtomicU64; 2] = [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
 /// Tempo changes beyond this (3 %) get key lock from the Auto DJ so the pitch doesn't move.
@@ -339,6 +344,7 @@ impl Player {
             radio_busy: false,
             radio_seed: None,
             skip_at: None,
+            blend_since: None,
             mix_override: None,
             restore: [None, None],
         }
@@ -1356,7 +1362,22 @@ impl Core {
                 let w = crate::flow::work(&s.title);
                 w.is_empty() || heard.insert(w)
             });
+            // Fit the batch into the running order: tempo and key flowing on from the song
+            // before it (the batch's own tempo-sorted order if too few are analysed).
+            let from = p.queue.last().cloned();
+            drop(p);
+            let mut ids: Vec<String> = picks.iter().map(|s| s.id.clone()).collect();
+            ids.extend(from.iter().map(|s| s.id.clone()));
+            let info = self.track_info_for(&ids);
+            if let Some(ordered) = crate::flow::order(from.as_ref(), picks.clone(), &info) {
+                picks = ordered;
+            }
+            let mut p = self.player.lock();
+            if p.queue.last().map(|s| &s.id) != from.as_ref().map(|s| &s.id) {
+                return; // the queue changed meanwhile
+            }
             p.queue.extend(picks.iter().cloned());
+            self.revalidate_next(&mut p);
         }
         let n = picks.len();
         if n > 0 {
@@ -2797,6 +2818,57 @@ impl Core {
                 }
             }
 
+            // Both decks audible and nothing scheduled: a blend started by hand (play pressed on the
+            // cued deck, the phone, a controller) or a restored session. Left alone, Auto DJ would
+            // plan around the old deck as if the other weren't playing and the two tracks would
+            // run over each other until one ran out. Give the hand a few bars, then finish the
+            // blend into the track with more left to play.
+            let restoring = p.restore.iter().any(Option::is_some);
+            let blend = p.auto && p.advancing.is_none() && p.takeover.is_none() && e.transition.is_none() && p.skip_at.is_none() && !restoring && {
+                let x = e.crossfader as f64;
+                let heard = |d: usize| {
+                    let dk = &e.decks[d];
+                    let side = if d == 0 { (1.0 - x) / 2.0 } else { (1.0 + x) / 2.0 };
+                    dk.running() && p.deck_song[d].is_some() && dk.volume > 0.1 && side > 0.1 && dk.scratch.is_none() && dk.remaining_secs(true) > 1.0
+                };
+                heard(0) && heard(1)
+            };
+            if !blend {
+                p.blend_since = None;
+            } else {
+                let since = *p.blend_since.get_or_insert_with(Instant::now);
+                let a = p.active;
+                let bar = e.decks[a].live_bpm().map_or(2.0, |b| 240.0 / b);
+                if since.elapsed().as_secs_f64() > (4.0 * bar).clamp(6.0, 12.0) {
+                    p.blend_since = None;
+                    let rem = |d: usize| e.decks[d].remaining_secs(true);
+                    let keep = if rem(0) >= rem(1) { 0 } else { 1 };
+                    let from = 1 - keep;
+                    // Whatever was planned assumed the other deck was free.
+                    if p.active != from {
+                        p.adopt_deck(from);
+                    }
+                    p.plan = None;
+                    p.ramped = None;
+                    p.preload = None;
+                    let both_bpm = e.decks[0].bpm().is_some() && e.decks[1].bpm().is_some();
+                    let bar = e.decks[from].live_bpm().map_or(2.0, |b| 240.0 / b);
+                    // Eight bars, or what the outgoing track has left.
+                    let secs = (8.0 * bar).min(p.mix_secs().max(4.0 * bar)).min((rem(from) - 0.5).max(1.0));
+                    let style = if both_bpm && secs >= 2.0 * bar { crate::audio::engine::MixStyle::BassSwap } else { crate::audio::engine::MixStyle::Fade };
+                    if both_bpm && !e.decks[0].synced && !e.decks[1].synced {
+                        // Keep the beats together while they're both heard.
+                        e.make_follower(from);
+                    }
+                    e.start_mix(from, keep, secs, both_bpm, style, if both_bpm { 4 } else { 1 });
+                    let song = p.deck_song[keep].clone().unwrap();
+                    let index = p.queue.iter().position(|s| s.id == song.id).unwrap_or_else(|| p.index.map_or(0, |i| i + 1));
+                    p.advancing = Some(Pending { deck: keep, load_id: e.decks[keep].load_id, index, song_id: song.id.clone() });
+                    eprintln!("Auto DJ: both decks playing, finishing the blend into {} over {secs:.1} s", ["A", "B"][keep]);
+                    changed = true;
+                }
+            }
+
             // Restored decks: once loaded far enough, seek back to where we were and reapply the mixer.
             for i in 0..2 {
                 let Some(r) = p.restore[i].as_ref() else { continue };
@@ -2822,9 +2894,11 @@ impl Core {
                 }
             }
 
-            // Radio: the queue is about to run out, so find more like what's playing.
-            if p.auto && p.settings.radio && p.repeat == Repeat::Off && !p.radio_busy && p.next_index(true).is_none() {
-                if let Some(seed) = p.index.and_then(|i| p.queue.get(i).cloned()) {
+            // Radio: the queue is getting short, so find more like what's at the end of it (topped
+            // up a few songs ahead, so Auto DJ always has the next mixes to plan).
+            let upcoming = p.index.map_or(p.queue.len(), |i| p.queue.len().saturating_sub(i + 1));
+            if p.auto && p.settings.radio && p.repeat == Repeat::Off && !p.radio_busy && !p.shuffle && upcoming < RADIO_AHEAD {
+                if let Some(seed) = p.queue.last().cloned().filter(|_| p.index.is_some()) {
                     if p.radio_seed.as_deref() != Some(seed.id.as_str()) {
                         p.radio_busy = true;
                         p.radio_seed = Some(seed.id.clone());

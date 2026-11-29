@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { cmd } from "../lib/api";
 import { livePos, useEngine } from "../lib/store";
 import { coverUrl } from "../lib/util";
@@ -26,9 +26,10 @@ export function useScratch(deck: number) {
     }
   };
   return {
-    start: () => {
+    /** `both`: scrub both decks together, the other one moving in step. */
+    start: (both = false) => {
       trail.current = [[performance.now(), 0]];
-      cmd.deckScratch(deck, "start");
+      cmd.deckScratch(deck, "start", undefined, both);
     },
     move: (secs: number, at = performance.now()) => {
       pending.current += secs;
@@ -52,9 +53,31 @@ export function useScratch(deck: number) {
         if (dt > 0.012) rate = (last[1] - from[1]) / dt;
       }
       trail.current = [];
+      releaseBoth();
       cmd.deckScratch(deck, "end", Math.max(-6, Math.min(6, rate)));
     },
   };
+}
+
+// "Link": grabbing either deck scrubs both (Ctrl / ⌘ while grabbing does the same for one drag).
+let linked = localStorage.getItem("deckify-scrub-link") === "1";
+const linkSubs = new Set<() => void>();
+export function setScrubLink(on: boolean) {
+  linked = on;
+  localStorage.setItem("deckify-scrub-link", on ? "1" : "0");
+  linkSubs.forEach((f) => f());
+}
+export function useScrubLink() {
+  return useSyncExternalStore((f) => { linkSubs.add(f); return () => linkSubs.delete(f); }, () => linked);
+}
+/** Should this grab scrub both decks? While it does, both waveforms show it. */
+export function grabBoth(e: { ctrlKey: boolean; metaKey: boolean }): boolean {
+  const both = linked || e.ctrlKey || e.metaKey;
+  document.body.classList.toggle("scrub-both", both);
+  return both;
+}
+export function releaseBoth() {
+  document.body.classList.remove("scrub-both");
 }
 
 /** Pointer events between frames too (the browser merges them), for finer hand tracking. */
@@ -94,7 +117,7 @@ export function JogWheel({ deck, cover }: { deck: number; cover?: string }) {
     const r = el.getBoundingClientRect();
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     let last = Math.atan2(e.clientY - cy, e.clientX - cx);
-    scratch.start();
+    scratch.start(grabBoth(e));
     const mv = (ev: PointerEvent) => {
       for (const p of pointerSteps(ev)) {
         const a = Math.atan2(p.clientY - cy, p.clientX - cx);

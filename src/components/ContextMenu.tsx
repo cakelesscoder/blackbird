@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { cmd, playShuffled, Song, sub } from "../lib/api";
+import { cmd, playShuffled, Song, startRadio as startRadioFrom, sub } from "../lib/api";
 import { Menu, mixIntoQueue, useApp } from "../lib/store";
 import { getAlbum, getArtist, isLocal } from "../lib/source";
 import { confirmBox, playlists, promptText } from "../lib/playlists";
@@ -124,11 +124,10 @@ export function ContextMenu() {
     toast(`Created "${name}" with ${s.length} track${s.length === 1 ? "" : "s"}`);
   });
   const startRadio = withSongs(async (s) => {
-    const seed = m.artist ? s[Math.floor(Math.random() * s.length)] : s[0];
-    await cmd.playQueue([seed], 0);
-    await cmd.setAuto(true);
-    if (!radioOn) await cmd.setRadio(true);
-    toast(`Radio from "${seed.title}": similar songs follow`);
+    // A song seeds the station by itself; an album or artist with a few of its songs.
+    await startRadioFrom(one && !m.album && !m.artist ? [s[0]] : s, radioOn);
+    const name = m.album ? m.album.name : m.artist ? m.artist.name : `"${s[0].title}"`;
+    toast(`${name} radio: a few of its songs, then similar ones follow`);
   });
 
   return (
@@ -154,7 +153,7 @@ export function ContextMenu() {
           <Item icon={<IShuffle size={14} />} onClick={withSongs(mixIntoQueue)}>Mix into queue</Item>
           {m.queueIndex != null && <Item icon={<ITrash size={14} />} onClick={act(() => cmd.queueRemove(m.queueIndex!))}>Remove from queue</Item>}
           {m.artist && byWho > 0 && <Item icon={<ITrash size={14} />} onClick={removeArtist}>Remove from queue ({byWho})</Item>}
-          {(one || m.artist) && <Item icon={<IMix size={14} />} onClick={startRadio}>Start radio</Item>}
+          {(one || m.artist || m.album) && <Item icon={<IMix size={14} />} onClick={startRadio}>{m.album ? "Album radio" : m.artist ? "Artist radio" : "Start radio"}</Item>}
         </>
       )}
 

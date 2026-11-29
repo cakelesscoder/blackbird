@@ -177,7 +177,10 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .page-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .shelf { display: flex; flex-direction: column; gap: 10px; }
 .shelf-head { display: flex; align-items: baseline; justify-content: space-between; }
-.shelf-row { display: grid; grid-auto-flow: column; grid-auto-columns: 150px; gap: 14px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; scrollbar-color: var(--panel-3) transparent; }
+/* The scrollbar gets its own strip under the names (padding), and no scrollbar-width: where
+   WebKit supports that property it switches back to the overlay scrollbar, which grows over the
+   artist names as the pointer comes near and takes the click. */
+.shelf-row { display: grid; grid-auto-flow: column; grid-auto-columns: 150px; gap: 14px; overflow-x: auto; overflow-y: hidden; padding-bottom: 16px; }
 /* A real (space-taking) scrollbar under the cards: the default overlay one grows over the
    artist names whenever the pointer comes near them. */
 .shelf-row::-webkit-scrollbar { height: 10px; }
@@ -1000,7 +1003,7 @@ h1.editable:hover { text-decoration: underline dotted var(--text-faint); }
 .analyse-pill { display: flex; align-items: center; gap: 8px; font-size: .82em; padding: 3px 6px 3px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); margin-right: 8px; white-space: nowrap; }
 
 /* ---------------- simple mixer ---------------- */
-.dj-layout { align-self: flex-end; margin-bottom: -4px; }
+.dj-layout { align-self: flex-end; margin-bottom: -4px; display: flex; align-items: center; gap: 8px; }
 .dj.simple { gap: 12px; }
 .smix { display: flex; flex-direction: column; gap: 12px; }
 .smix-cards { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; align-items: stretch; }
@@ -1232,3 +1235,17 @@ body.dbg-noambient .pb-ambient { display: none; }
   .padtabs button { height: calc(20px * var(--mx, 1)); }
   .stems .stem, .stems .stem-start, .stems .stem-auto { height: calc(28px * var(--mx, 1)); }
 }
+
+/* Linked scrubbing */
+.scrub-link { height: 22px; padding: 0 10px; border-radius: 999px; font-size: .75em; font-weight: 700; color: var(--text-dim); background: var(--panel-2); border: 1px solid var(--border); }
+.scrub-link:hover { color: var(--text); }
+.scrub-link.on { color: var(--accent-text); background: var(--accent); border-color: transparent; }
+body.scrub-both .wave-strip { box-shadow: inset 0 0 0 2px var(--accent); }
+body.scrub-both .wave-strip.deck-1 { box-shadow: inset 0 0 0 2px var(--accent2); }
+body.scrub-both .jog { box-shadow: inset 0 0 0 2px var(--accent), 0 0 18px var(--accent-soft); }
+body.scrub-both .jog.deck-1 { box-shadow: inset 0 0 0 2px var(--accent2), 0 0 18px var(--accent2-soft); }
+
+/* Names that go somewhere: a taller hit area than the text line, and a clear hover. */
+.nav-link { cursor: pointer; color: inherit; text-decoration: none; display: inline-block; padding: 2px 0; margin: -2px 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.nav-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.card-sub { padding-bottom: 2px; }

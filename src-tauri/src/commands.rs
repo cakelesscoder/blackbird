@@ -340,10 +340,12 @@ pub fn deck_loop(core: S<'_>, deck: usize, action: String, beats: Option<f64>) -
 
 /// Vinyl-style scratching: action = "start" | "move" | "end".
 #[tauri::command]
-pub fn deck_scratch(core: S<'_>, deck: usize, action: String, delta: Option<f64>) -> R<()> {
+pub fn deck_scratch(core: S<'_>, deck: usize, action: String, delta: Option<f64>, both: Option<bool>) -> R<()> {
     let deck = check_deck(deck)?;
     let mut e = core.engine.lock();
     match action.as_str() {
+        // `both`: a hand on both records, the other deck moving in step with this one.
+        "start" if both == Some(true) => e.scratch_start_pair(deck),
         "start" => e.scratch_start(deck),
         "move" => e.scratch_move(deck, delta.unwrap_or(0.0)),
         // On release, `delta` is how fast the hand was moving the record (1 = normal play): a throw.

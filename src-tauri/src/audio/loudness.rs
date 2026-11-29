@@ -3,8 +3,13 @@
 use super::dsp::{Biquad, Coeffs};
 use super::track::TrackBuffer;
 
-/// Normalisation target (LUFS). -14 matches the big streaming services.
-pub const TARGET_LUFS: f64 = -14.0;
+/// Normalisation target (LUFS): where today's club and pop masters sit after a few dB off
+/// (most land around -9), so quiet, dynamic tracks are lifted to meet them rather than
+/// everything dropping to the level of the quietest. The master limiter catches their peaks.
+pub const TARGET_LUFS: f64 = -12.0;
+/// How far a track may be lifted past its own sample peak (6 dB): brief transients over full
+/// scale are held by the master limiter; more than this would start to squash the music.
+const PEAK_HEADROOM: f32 = 2.0;
 /// ReplayGain 2.0 reference level.
 const RG_REFERENCE_LUFS: f64 = -18.0;
 
@@ -60,12 +65,13 @@ pub fn measure(track: &TrackBuffer) -> Option<Loudness> {
     Some(Loudness { lufs: lufs_of(gated.iter().sum::<f64>() / gated.len() as f64), peak })
 }
 
-/// Linear gain to bring a track to the target, without letting its peak clip.
+/// Linear gain to bring a track to the target. Boosts stop where its peaks would go more than
+/// `PEAK_HEADROOM` over full scale (the limiter holds what's over); cuts are never limited.
 pub fn gain_for(lufs: f64, peak: f32) -> f32 {
     let db = (TARGET_LUFS - lufs).clamp(-15.0, 9.0);
     let mut g = 10f64.powf(db / 20.0) as f32;
-    if peak > 0.0 {
-        g = g.min(0.99 / peak);
+    if peak > 0.0 && g > 1.0 {
+        g = g.min((PEAK_HEADROOM / peak).max(1.0));
     }
     g
 }
@@ -109,8 +115,14 @@ mod tests {
     #[test]
     fn gain_hits_target_and_respects_peak() {
         let g = gain_for(-20.0, 0.1);
-        assert!((20.0 * (g as f64).log10() - 6.0).abs() < 0.01);
-        let g = gain_for(-30.0, 0.9); // wants +16 dB (capped at +9) but peak caps it
-        assert!(g * 0.9 <= 0.99 + 1e-6);
+        assert!((20.0 * (g as f64).log10() - 8.0).abs() < 0.01);
+        let g = gain_for(-30.0, 0.9); // wants +18 dB (capped at +9) but the peak caps it
+        assert!(g * 0.9 <= PEAK_HEADROOM + 1e-6);
+        // A typical case: a dynamic -18 LUFS track peaking at full scale still comes up 6 dB.
+        let g = gain_for(-18.0, 1.0);
+        assert!((20.0 * (g as f64).log10() - 6.0).abs() < 0.05);
+        // Loud masters come down regardless of their peak.
+        let g = gain_for(-8.0, 1.0);
+        assert!((20.0 * (g as f64).log10() + 4.0).abs() < 0.01);
     }
 }

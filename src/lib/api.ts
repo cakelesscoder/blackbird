@@ -350,7 +350,7 @@ export const cmd = {
   deckGrid: (deck: number, action: "shift" | "downbeat" | "bpm" | "reset", value?: number) => invoke<[number, number]>("deck_grid", { deck, action, value }),
   recordStart: () => invoke<string>("record_start"),
   recordStop: () => invoke<[string, number]>("record_stop"),
-  deckScratch: (deck: number, action: "start" | "move" | "end", delta?: number) => invoke("deck_scratch", { deck, action, delta }),
+  deckScratch: (deck: number, action: "start" | "move" | "end", delta?: number, both?: boolean) => invoke("deck_scratch", { deck, action, delta, both }),
   deckHotcue: (deck: number, n: number, action?: "press" | "clear") => invoke("deck_hotcue", { deck, n, action }),
   setCueMode: (split: boolean, volume: number) => invoke("set_cue_mode", { split, volume }),
   setCrossfader: (x: number) => invoke("set_crossfader", { x }),
@@ -393,6 +393,21 @@ export interface MidiStatus {
 
 /** Shuffle and play: a random order that, where the songs are analysed, is arranged so each
  *  transition is close in tempo and key (unanalysed songs are shuffled in after them). */
+/** Start a radio station: a few of `seeds` (shuffled, in a mixable order) play first and set
+ *  the station's sound, then Auto DJ's radio carries on with similar songs. `radioOn` is the
+ *  current radio setting (it's switched on if it was off). */
+export async function startRadio(seeds: Song[], radioOn: boolean, n = 3) {
+  const a = [...seeds];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  const pick = a.slice(0, Math.max(1, n));
+  await cmd.playQueue(pick.length > 1 ? await cmd.flowOrder(pick).catch(() => pick) : pick, 0);
+  await cmd.setAuto(true);
+  if (!radioOn) await cmd.setRadio(true);
+}
+
 export async function playShuffled(songs: Song[], limit?: number) {
   const a = [...songs];
   for (let i = a.length - 1; i > 0; i--) {

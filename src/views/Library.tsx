@@ -1,9 +1,9 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Album, Artist, cmd, playShuffled, Playlist, Song, sub } from "../lib/api";
+import { Album, Artist, cmd, playShuffled, Playlist, Song, startRadio, sub } from "../lib/api";
 import { mixIntoQueue, useApp } from "../lib/store";
 import { coverUrl, fmtBytes, fmtDuration } from "../lib/util";
 import { TrackTable } from "../components/TrackTable";
-import { IDownload, IPlay, IShuffle, ITrash } from "../components/Icons";
+import { IDownload, IMix, IPlay, IShuffle, ITrash } from "../components/Icons";
 import { getAlbum, getArtist, isLocal, local } from "../lib/source";
 import { playlists, promptText } from "../lib/playlists";
 import { ArtistLink } from "../components/Links";
@@ -245,6 +245,13 @@ export function ArtistView({ id }: { id: string }) {
     if (shuffle) await playShuffled(all);
     else cmd.playQueue(all, 0);
   };
+  const radio = async () => {
+    // Seeded from their top tracks when the server knows them, else anything of theirs.
+    const seeds = top.data?.length ? top.data.slice(0, 8) : (fullAlbums ?? (await Promise.all(albums.slice(0, 6).map((a) => getAlbum(a.id))))).flatMap((al) => (al.song ?? []) as Song[]);
+    if (!seeds.length) return;
+    await startRadio(seeds, useApp.getState().player?.radio ?? false);
+    useApp.getState().toast(`${data.name} radio: a few of their songs, then similar artists`);
+  };
   const years = albums.map((a) => a.year).filter(Boolean) as number[];
   const span = years.length ? (Math.min(...years) === Math.max(...years) ? `${years[0]}` : `${Math.min(...years)}–${Math.max(...years)}`) : "";
   const trackCount = full.data?.reduce((n, a) => n + (a.song?.length ?? 0), 0);
@@ -260,6 +267,7 @@ export function ArtistView({ id }: { id: string }) {
           <div className="hero-actions">
             <button className="btn accent" onClick={() => playAll(false)}><IPlay size={14} /> Play</button>
             <button className="btn" onClick={() => playAll(true)}><IShuffle size={14} /> Shuffle</button>
+            <button className="btn" onClick={radio} title="A few of their best-known songs, then Auto DJ carries on with similar artists"><IMix size={14} /> Radio</button>
             <AnalyseButton songs={async () => (fullAlbums ?? (await Promise.all(albums.map((a) => getAlbum(a.id))))).flatMap((al) => al.song ?? [])} />
           </div>
         </div>
@@ -362,6 +370,10 @@ export function AlbumView({ id }: { id: string }) {
           <div className="hero-actions">
             <button className="btn accent" onClick={() => cmd.playQueue(songs, 0)}><IPlay size={14} /> Play</button>
             <button className="btn" onClick={() => playShuffled(songs)}><IShuffle size={14} /> Shuffle</button>
+            <button className="btn" disabled={!songs.length} title="A few songs from this album, then Auto DJ carries on with similar music"
+              onClick={async () => { await startRadio(songs, useApp.getState().player?.radio ?? false); useApp.getState().toast(`${data.name} radio: a few of its songs, then similar music`); }}>
+              <IMix size={14} /> Radio
+            </button>
             <button className="btn" onClick={() => cmd.queueAdd(songs)}>Add to queue</button>
             <button className="btn" onClick={() => mixIntoQueue(songs)} title="Spread these songs through the rest of the queue">Mix into queue</button>
             {!isLocal(id) && <DownloadButton songs={songs} />}
