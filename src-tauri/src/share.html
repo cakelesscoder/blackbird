@@ -206,7 +206,7 @@ svg { width:22px; height:22px; fill:currentColor; }
   </div>
   <div class="card">
     <div class="mixrow" id="mixctl">
-      <button class="primary" id="mixbtn">Mix to B</button>
+      <button class="primary" id="mixbtn">Mix to B</button><button class="primary" id="mixbtn2" hidden>Mix to B</button>
       <div class="seg" id="bars"><button data-v="4">4</button><button data-v="8" class="on">8</button><button data-v="16">16</button><button data-v="32">32</button></div>
       <span style="color:var(--dim);font-size:13px">bars</span>
     </div>
@@ -556,8 +556,14 @@ function renderMix() {
   const mixing = !!S.mixing;
   $("mixing").hidden = !mixing;
   $("mixctl").hidden = mixing;
-  $("mixbtn").textContent = "Mix to " + "AB"[other];
-  $("mixbtn").disabled = !can || !S.decks[other].loaded;
+  // Both decks playing: offer both directions.
+  const bothOn = S.decks[0].playing && S.decks[1].playing;
+  $("mixbtn").textContent = bothOn ? "◂ Mix to A" : "Mix to " + "AB"[other];
+  $("mixbtn").dataset.to = bothOn ? 0 : other;
+  $("mixbtn").disabled = !can || !S.decks[bothOn ? 0 : other].loaded;
+  $("mixbtn2").hidden = !bothOn;
+  $("mixbtn2").textContent = "Mix to B ▸";
+  $("mixbtn2").disabled = !can;
   $("auto").classList.toggle("on", S.auto);
   $("auto").disabled = !can;
   $("mixstems").classList.toggle("on", !!S.mix_stems);
@@ -636,7 +642,8 @@ $("xf").addEventListener("pointerdown", () => (xfDrag = true));
 window.addEventListener("pointerup", () => (xfDrag = volDrag = false));
 $("decks").addEventListener("pointerdown", (e) => { if (e.target.matches("input[type=range]")) volDrag = true; });
 $("xf").addEventListener("input", () => throttle("xf", () => cmd("crossfader", { x: +$("xf").value })));
-$("mixbtn").onclick = () => cmd("mix", { deck: S.active === 0 ? 1 : 0, bars, style });
+$("mixbtn").onclick = () => cmd("mix", { deck: +$("mixbtn").dataset.to, bars, style });
+$("mixbtn2").onclick = () => cmd("mix", { deck: 1, bars, style });
 $("mixcancel").onclick = () => cmd("mix_cancel");
 $("auto").onclick = () => cmd("auto", { on: !S.auto });
 $("amctl").addEventListener("click", (e) => {

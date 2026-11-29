@@ -1260,3 +1260,4 @@ body.scrub-both .jog.deck-1 { box-shadow: inset 0 0 0 2px var(--accent2), 0 0 18
 .mix-scrub.held { cursor: grabbing; border-color: var(--accent); background-color: color-mix(in srgb, var(--accent) 12%, var(--panel-2)); }
 .mix-scrub.held span { color: var(--text); }
 .mix-scrub.off { opacity: .45; cursor: default; }
+.mix-both { display: inline-flex; gap: 4px; }

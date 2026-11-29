@@ -1160,13 +1160,23 @@ function MixButton() {
       </div>
     );
   }
+  const mixInto = async (d: number) => { try { await cmd.mixTo(d, bars, style); } catch (e) { useApp.getState().toast(String(e)); } };
+  // Both decks playing: either could be the one to keep, so offer both ways.
+  const both = s.playing0 && s.playing1;
   return (
     <div className="mixbtn">
-      <button className="btn small accent" disabled={!ready}
-        title={ready ? `Ease both decks to ${DECK_NAMES[to!]}'s tempo, drop it on the beat and mix across over ${bars} bars` : "Play one deck and load the other to mix"}
-        onClick={async () => { try { await cmd.mixTo(to!, bars, style); } catch (e) { useApp.getState().toast(String(e)); } }}>
-        Mix ▸ {to != null ? DECK_NAMES[to] : ""}
-      </button>
+      {both ? (
+        <span className="mix-both">
+          <button className="btn small accent" onClick={() => mixInto(0)} title={`Both decks are playing: mix across into A over ${bars} bars (B fades out)`}>◂ Mix A</button>
+          <button className="btn small accent" onClick={() => mixInto(1)} title={`Both decks are playing: mix across into B over ${bars} bars (A fades out)`}>Mix B ▸</button>
+        </span>
+      ) : (
+        <button className="btn small accent" disabled={!ready}
+          title={ready ? `Ease both decks to ${DECK_NAMES[to!]}'s tempo, drop it on the beat and mix across over ${bars} bars` : "Play one deck and load the other to mix"}
+          onClick={() => mixInto(to!)}>
+          Mix ▸ {to != null ? DECK_NAMES[to] : ""}
+        </button>
+      )}
       <div className="seg mini">
         {[4, 8, 16, 32].map((n) => <button key={n} className={bars === n ? "on" : ""} onClick={() => setBars(n)} title={`${n} bars`}>{n}</button>)}
       </div>
