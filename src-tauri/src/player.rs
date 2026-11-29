@@ -469,6 +469,7 @@ pub struct Core {
     pub live: crate::livestream::Hub,
     pub stems: Mutex<StemJobs>,
     bulk: Mutex<BulkAnalysis>,
+    pub info_sync: crate::infosync::InfoSync,
 }
 
 /// Background BPM / key detection for whole lists.
@@ -479,8 +480,20 @@ struct BulkAnalysis {
     done: usize,
     total: usize,
     failed: usize,
+    /// The first failure of this run, for the closing message.
+    first_error: Option<String>,
     current: Option<String>,
     cancel: Arc<AtomicBool>,
+}
+
+/// Why a song couldn't be analysed, in words for the toast.
+fn bulk_failure_reason(e: &anyhow::Error) -> String {
+    let msg = format!("{e:#}");
+    if msg.contains("no suitable format reader") || msg.contains("no audio") {
+        "the file isn't recognisable audio (corrupt or empty on disk?)".into()
+    } else {
+        format!("{e}")
+    }
 }
 
 /// Background stem separation: one song at a time, newest request first.
@@ -562,7 +575,7 @@ pub struct DeckResume {
 }
 
 /// Bump when the detectors change so cached results are recomputed.
-const TRACK_INFO_VERSION: u32 = 1;
+pub(crate) const TRACK_INFO_VERSION: u32 = 1;
 
 /// What we remember about a song after analysing it once.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -625,6 +638,7 @@ impl Core {
             live: Default::default(),
             stems: Default::default(),
             bulk: Default::default(),
+            info_sync: Default::default(),
         })
     }
 
@@ -723,7 +737,8 @@ impl Core {
     }
 
     /// Write the BPM / key cache (serialised under the lock, written outside it).
-    fn save_track_info(&self) {
+    pub(crate) fn save_track_info(&self) {
+        self.info_sync.dirty.store(true, Ordering::Relaxed);
         let bytes = serde_json::to_vec(&*self.track_info.lock());
         if let Ok(b) = bytes {
             let path = config::track_info_path();
@@ -850,11 +865,17 @@ impl Core {
                         (s, a.cancel.clone())
                     }
                     None => {
+                        if a.failed > 0 {
+                            let n = a.failed;
+                            let first = a.first_error.take().unwrap_or_default();
+                            self.toast(if n == 1 { format!("Couldn't analyse {first}") } else { format!("Couldn't analyse {n} songs, e.g. {first}") });
+                        }
                         a.running = false;
                         a.current = None;
                         a.done = 0;
                         a.total = 0;
                         a.failed = 0;
+                        a.first_error = None;
                         break;
                     }
                 }
@@ -874,8 +895,15 @@ impl Core {
             {
                 let mut a = self.bulk.lock();
                 a.done += 1;
-                if r.is_err() && !cancel.load(Ordering::Relaxed) {
-                    a.failed += 1;
+                if let Err(e) = &r {
+                    if !cancel.load(Ordering::Relaxed) {
+                        let why = bulk_failure_reason(e);
+                        eprintln!("couldn't analyse \"{}\" ({}): {e:#}", song.title, song.id);
+                        a.failed += 1;
+                        if a.first_error.is_none() {
+                            a.first_error = Some(format!("\"{}\": {why}", song.title));
+                        }
+                    }
                 }
             }
             unsaved += 1;
@@ -889,6 +917,7 @@ impl Core {
         self.save_track_info();
         self.emit_bulk();
         self.emit_player();
+        self.sync_track_info();
     }
 
     fn load_thread(self: Arc<Self>, deck: usize, song: Song, load_id: u64, cancel: Arc<AtomicBool>) {
@@ -2566,8 +2595,16 @@ impl Core {
                 let mut saved = (0u64, String::new());
                 let mut last_save = Instant::now();
                 let mut last_debug = Instant::now();
+                let mut last_sync = Instant::now();
                 loop {
                     me.flush_settings(false);
+                    // New BPM / key results go to the server once a minute at most.
+                    if last_sync.elapsed() >= Duration::from_secs(60) {
+                        last_sync = Instant::now();
+                        if me.info_sync.dirty.load(Ordering::Relaxed) {
+                            me.sync_track_info();
+                        }
+                    }
                     if last_debug.elapsed() >= Duration::from_secs(1) {
                         last_debug = Instant::now();
                         me.debug_dump();

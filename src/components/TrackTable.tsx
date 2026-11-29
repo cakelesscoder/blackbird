@@ -37,7 +37,7 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
   const dj = useApp((s) => s.player?.dj_mode ?? false);
   const [info, setInfo] = useState<Record<string, { bpm: number | null; key: [number, boolean] | null }>>({});
   // Refetch as background analysis progresses (every 25 tracks, and when it finishes), not on every tick.
-  const analysed = useApp((s) => (s.analysing ? Math.floor(s.analysing.done / 25) : -1));
+  const analysed = useApp((s) => `${s.analysing ? Math.floor(s.analysing.done / 25) : -1}:${s.infoSynced}`);
   const fetchInfo = (ids: string[], live: () => boolean) => {
     if (!ids.length) return;
     cmd.trackInfo(ids).then((r) => live() && setInfo((cur) => ({ ...cur, ...r }))).catch(() => {});

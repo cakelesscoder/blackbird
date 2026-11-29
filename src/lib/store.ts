@@ -55,6 +55,8 @@ interface AppState {
   djLayout: "full" | "simple";
   /** Background BPM / key analysis of lists. */
   analysing: { running: boolean; done: number; total: number; current: string | null; failed: number } | null;
+  /** Bumped when BPM / key results arrive from the server (analysed on another machine). */
+  infoSynced: number;
   /** Stem model download progress [got, total], while downloading. */
   stemModel: [number, number] | null;
   /** Bumped when a playlist's contents change, so open views reload. */
@@ -117,6 +119,7 @@ export const useApp = create<AppState>((set, get) => ({
   keyWheel: false,
   djLayout: (localStorage.getItem("deckify-dj-layout") as "full" | "simple" | null) ?? "full",
   analysing: null,
+  infoSynced: 0,
   stemModel: null,
   playlistVersion: 0,
   prompt: null,
@@ -221,6 +224,7 @@ export async function initStore() {
     useEngine.setState({ snap: e.payload, at: performance.now() });
     syncWaves(e.payload);
   });
+  await listen<number>("track-info-synced", () => useApp.setState((s) => ({ infoSynced: s.infoSynced + 1 })));
   await listen<string>("toast", (e) => useApp.getState().toast(e.payload));
   await listen<StemJob[]>("stems", (e) => useApp.setState({ stemJobs: e.payload }));
   await listen<{ running: boolean; done: number; total: number; current: string | null; failed: number }>("analyse", (e) => useApp.setState({ analysing: e.payload.running ? e.payload : null }));

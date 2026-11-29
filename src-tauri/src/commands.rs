@@ -34,12 +34,13 @@ fn info(api: &Subsonic) -> SessionInfo {
     SessionInfo { url: api.session.url.clone(), user: api.session.user.clone(), name: api.session.name.clone(), auth }
 }
 
-async fn activate(core: &Core, session: Session) -> R<SessionInfo> {
+async fn activate(core: &Arc<Core>, session: Session) -> R<SessionInfo> {
     let api = Subsonic::new(session.clone());
     api.ping().await.map_err(|e| format!("{e:#}"))?;
     config::save(&config::session_path(), &session).map_err(err)?;
     let i = info(&api);
     *core.api.write() = Some(api);
+    core.sync_track_info();
     Ok(i)
 }
 

@@ -111,6 +111,27 @@ impl Subsonic {
         Ok(r)
     }
 
+    /// Like `get`, but sends the parameters as a form body (OpenSubsonic `formPost`), for
+    /// values too long for a URL.
+    pub async fn post(&self, endpoint: &str, params: &[(String, String)]) -> anyhow::Result<Value> {
+        let mut form: Vec<(String, String)> = self.auth().iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        form.extend(params.iter().cloned());
+        let resp = self
+            .http
+            .post(format!("{}/rest/{}", self.session.url, endpoint))
+            .form(&form)
+            .send()
+            .await
+            .with_context(|| format!("couldn't reach {}", self.session.url))?;
+        let status = resp.status();
+        let mut v: Value = resp.json().await.with_context(|| format!("bad response from server ({status})"))?;
+        let r = v.get_mut("subsonic-response").map(Value::take).ok_or_else(|| anyhow!("not a Subsonic server"))?;
+        if r.get("status").and_then(Value::as_str) != Some("ok") {
+            bail!("{}", r.pointer("/error/message").and_then(Value::as_str).unwrap_or("request failed"));
+        }
+        Ok(r)
+    }
+
     pub async fn ping(&self) -> anyhow::Result<()> {
         self.get("ping", &[]).await.map(|_| ())
     }

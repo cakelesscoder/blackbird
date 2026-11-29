@@ -6,6 +6,7 @@ mod library;
 mod cast;
 mod livestream;
 mod genres;
+mod infosync;
 mod flow;
 mod lyrics;
 mod radio;
@@ -89,6 +90,7 @@ pub fn run() {
             let core = Core::new(app.handle().clone(), engine);
             if let Some(session) = config::load::<subsonic::Session>(&config::session_path()) {
                 *core.api.write() = Some(subsonic::Subsonic::new(session));
+                core.sync_track_info();
             }
             core.engine.lock().load_builtin_pads();
             midi::spawn(core.clone(), core.midi.clone());
