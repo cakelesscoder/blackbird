@@ -182,6 +182,27 @@ pub async fn pick(core: &Core, recent: &[Song], queued: &HashSet<String>, bpms: 
             cands.retain(|(s, _)| fits(s));
         }
     }
+    // An era mix: songs from albums released in that period (a few of them, picked at random).
+    let era = core.player.lock().era_focus.clone();
+    if let Some(f) = era.filter(|f| !f.albums.is_empty()) {
+        let album_of = |s: &Song| s.extra.get("albumId").and_then(Value::as_str).map(str::to_string);
+        let inside: HashSet<&str> = f.albums.iter().map(String::as_str).collect();
+        if album_of(seed).is_some_and(|a| inside.contains(a.as_str())) {
+            let api = core.api.read().clone();
+            if let Some(api) = api {
+                let picks: Vec<String> = {
+                    use rand::seq::SliceRandom;
+                    f.albums.choose_multiple(&mut rand::thread_rng(), 8).cloned().collect()
+                };
+                for id in picks {
+                    if let Ok(r) = api.get("getAlbum", &q(&[("id", id)])).await {
+                        cands.extend(songs(r.pointer("/album/song")).into_iter().map(|x| (x, Rel::Genre)));
+                    }
+                }
+            }
+            cands.retain(|(s, _)| album_of(s).is_some_and(|a| inside.contains(a.as_str())));
+        }
+    }
     rank(cands, recent, queued, bpms, &mut rand::thread_rng())
 }
 

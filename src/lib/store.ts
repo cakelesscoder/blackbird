@@ -18,6 +18,7 @@ export type Route =
   | { name: "albums" }
   | { name: "songs" }
   | { name: "genres"; seed?: string }
+  | { name: "eras" }
   | { name: "artists" }
   | { name: "artist"; id: string }
   | { name: "album"; id: string }

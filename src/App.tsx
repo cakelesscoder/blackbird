@@ -15,6 +15,7 @@ import { IBack, IDeck, IForward, ISearch } from "./components/Icons";
 import { Login } from "./views/Login";
 import { AnalysePill, Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search, Songs } from "./views/Library";
 import { Genres } from "./views/Genres";
+import { Eras } from "./views/Eras";
 import { DjView } from "./views/Dj";
 import { Settings } from "./views/Settings";
 import { LocalView } from "./views/Local";
@@ -70,13 +71,14 @@ function RouteView() {
   const r = useApp((s) => s.route);
   const server = useApp((s) => !!s.session);
   // Without a server, the server-backed pages fall back to the local library.
-  if (!server && ["home", "albums", "songs", "artists", "playlists", "playlist", "favorites", "downloads"].includes(r.name)) return <LocalView />;
+  if (!server && ["home", "albums", "songs", "eras", "artists", "playlists", "playlist", "favorites", "downloads"].includes(r.name)) return <LocalView />;
   switch (r.name) {
     case "local": return <LocalView />;
     case "home": return <Home />;
     case "albums": return <Albums />;
     case "songs": return <Songs />;
     case "genres": return <Genres />;
+    case "eras": return <Eras />;
     case "artists": return <Artists />;
     case "artist": return <ArtistView id={r.id} />;
     case "album": return <AlbumView id={r.id} />;

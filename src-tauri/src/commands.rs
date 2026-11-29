@@ -976,6 +976,26 @@ pub async fn genre_mix(core: S<'_>, genre: String, width: u8, size: Option<usize
     Ok(songs)
 }
 
+/// Play `songs` (an era's worth, picked by the Eras page) as a mix: smooth running order,
+/// Auto DJ on, and its radio kept to `albums` (the albums released in that period).
+#[tauri::command]
+pub fn era_mix(core: S<'_>, songs: Vec<Song>, label: String, albums: Vec<String>) -> R<Vec<Song>> {
+    let songs = core.flow_order(songs);
+    if songs.is_empty() {
+        return Err("no songs from that period".into());
+    }
+    core.play_queue(songs.clone(), 0);
+    core.set_auto(true);
+    let album_count = albums.len();
+    core.set_era_focus(Some(crate::player::EraFocus { label, albums, album_count }));
+    Ok(songs)
+}
+
+#[tauri::command]
+pub fn clear_era_focus(core: S<'_>) {
+    core.set_era_focus(None)
+}
+
 #[tauri::command]
 pub fn clear_genre_focus(core: S<'_>) {
     core.set_genre_focus(None)

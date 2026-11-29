@@ -3,7 +3,7 @@ import { Route, useApp } from "../lib/store";
 import { playlists as pl } from "../lib/playlists";
 import { playlistMenu } from "../views/Library";
 import { useLayout } from "../lib/layout";
-import { IAlbum, IArtist, IDeck, IDownload, IFolder, IHeart, IHome, IList, IMix, IMusic, ISettings } from "./Icons";
+import { IAlbum, IArtist, ICalendar, IDeck, IDownload, IFolder, IHeart, IHome, IList, IMix, IMusic, ISettings } from "./Icons";
 
 export function Sidebar() {
   const route = useApp((s) => s.route);
@@ -13,6 +13,7 @@ export function Sidebar() {
   const server = useApp((s) => !!s.session);
   const playlists = useApp((s) => s.playlists);
   const genreFocus = useApp((s) => !!s.player?.genre_focus);
+  const eraFocus = useApp((s) => !!s.player?.era_focus);
   useEffect(() => {
     if (server) pl.refresh().catch(() => {});
   }, [server]);
@@ -47,6 +48,7 @@ export function Sidebar() {
           {item({ name: "albums" }, "Albums", <IAlbum size={16} />)}
           {item({ name: "songs" }, "Songs", <IMusic size={16} />)}
           {item({ name: "genres" }, "Genres", <IMix size={16} />, genreFocus && <span className="nav-dot" title="A genre mix is steering Auto DJ's radio" />)}
+          {item({ name: "eras" }, "Eras", <ICalendar size={16} />, eraFocus && <span className="nav-dot" title="An era mix is steering Auto DJ's radio" />)}
           {item({ name: "artists" }, "Artists", <IArtist size={16} />)}
           {item({ name: "playlists" }, "Playlists", <IList size={16} />)}
           {item({ name: "favorites" }, "Favourites", <IHeart size={16} />)}

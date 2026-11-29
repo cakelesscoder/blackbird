@@ -237,6 +237,8 @@ pub fn run() {
             commands::genre_mix,
             commands::genre_songs,
             commands::clear_genre_focus,
+            commands::era_mix,
+            commands::clear_era_focus,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

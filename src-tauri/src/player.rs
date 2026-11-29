@@ -123,6 +123,8 @@ struct Pending {
 pub struct Player {
     /// Set by a genre mix (see `GenreFocus`).
     pub genre_focus: Option<GenreFocus>,
+    /// Set by an era mix (see `EraFocus`).
+    pub era_focus: Option<EraFocus>,
     pub queue: Vec<Song>,
     pub index: Option<usize>,
     pub repeat: Repeat,
@@ -175,9 +177,20 @@ pub struct GenreFocus {
     pub genres: Vec<String>,
 }
 
+/// An era mix in progress ("Summer 2010", "1990s"): radio keeps to albums released then.
+#[derive(Serialize, Clone, Debug)]
+pub struct EraFocus {
+    pub label: String,
+    /// The albums released in that period (ids).
+    #[serde(skip)]
+    pub albums: Vec<String>,
+    pub album_count: usize,
+}
+
 #[derive(Serialize, Clone)]
 pub struct PlayerView {
     pub genre_focus: Option<GenreFocus>,
+    pub era_focus: Option<EraFocus>,
     pub queue: Vec<Song>,
     pub index: Option<usize>,
     pub repeat: Repeat,
@@ -297,6 +310,7 @@ impl Player {
     fn new(settings: Settings) -> Self {
         Self {
             genre_focus: None,
+            era_focus: None,
             queue: Vec::new(),
             index: None,
             repeat: Repeat::parse(&settings.repeat),
@@ -338,6 +352,7 @@ impl Player {
     pub fn view_with(&self, with_queue: bool) -> PlayerView {
         PlayerView {
             genre_focus: self.genre_focus.clone(),
+            era_focus: self.era_focus.clone(),
             queue: if with_queue { self.queue.clone() } else { Vec::new() },
             index: self.index,
             repeat: self.repeat,
@@ -1021,8 +1036,9 @@ impl Core {
 
     pub fn play_queue(self: &Arc<Self>, songs: Vec<Song>, index: usize) {
         let mut p = self.player.lock();
-        // A new queue ends any genre focus (genre_mix sets it again after this).
+        // A new queue ends any genre / era focus (genre_mix and era_mix set it again after this).
         p.genre_focus = None;
+        p.era_focus = None;
         p.queue = songs;
         if p.queue.is_empty() {
             p.index = None;
@@ -1234,6 +1250,11 @@ impl Core {
         self.emit_player();
     }
 
+    pub fn set_era_focus(&self, f: Option<EraFocus>) {
+        self.player.lock().era_focus = f;
+        self.emit_player();
+    }
+
     pub fn set_genre_focus(&self, f: Option<GenreFocus>) {
         self.player.lock().genre_focus = f;
         self.emit_player();
@@ -1317,6 +1338,10 @@ impl Core {
             if let Some(f) = &p.genre_focus {
                 let inside: HashSet<String> = f.genres.iter().map(|g| crate::genres::norm(g)).collect();
                 picks.retain(|s| crate::radio::genres(s).iter().any(|g| inside.contains(&crate::genres::norm(g))));
+            }
+            // An era mix: only albums from that period.
+            if let Some(f) = &p.era_focus {
+                picks.retain(|s| s.extra.get("albumId").and_then(Value::as_str).is_some_and(|a| f.albums.iter().any(|x| x == a)));
             }
             let have: HashSet<&str> = p.queue.iter().map(|s| s.id.as_str()).collect();
             picks.retain(|s| !have.contains(s.id.as_str()));
@@ -2603,6 +2628,7 @@ impl Core {
         }
         if !on {
             p.genre_focus = None;
+            p.era_focus = None;
             self.leave_auto(&mut p);
         } else {
             // Continue from whichever deck is audible.

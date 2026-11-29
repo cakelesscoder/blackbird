@@ -74,10 +74,13 @@ export interface EqSettings {
 }
 
 export interface GenreFocus { seed: string; width: number; genres: string[] }
+/** An era mix steering Auto DJ's radio ("Summer 2010"). */
+export interface EraFocus { label: string; album_count: number }
 
 export interface PlayerView {
   /** A genre mix is playing: Auto DJ's radio keeps to these genres. */
   genre_focus: GenreFocus | null;
+  era_focus: EraFocus | null;
   queue: Song[];
   index: number | null;
   repeat: Repeat;
@@ -312,6 +315,8 @@ export const cmd = {
   genreSongs: (genre: string, width: number, limit?: number) => invoke<[Song[], boolean]>("genre_songs", { genre, width, limit }),
   genreMix: (genre: string, width: number, size?: number) => invoke<Song[]>("genre_mix", { genre, width, size }),
   clearGenreFocus: () => invoke("clear_genre_focus"),
+  eraMix: (songs: Song[], label: string, albums: string[]) => invoke<Song[]>("era_mix", { songs, label, albums }),
+  clearEraFocus: () => invoke("clear_era_focus"),
   analyseSongs: (songs: Song[]) => invoke("analyse_songs", { songs }),
   analyseCancel: () => invoke("analyse_cancel"),
   automixOverride: (o: { to_song: string; out_at: number | null; in_at: number; bars: number; style: string } | null) => invoke("automix_override", { o }),
