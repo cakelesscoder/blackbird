@@ -1,5 +1,7 @@
 # Deckify
 
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-cakelesscoder-FFDD00?logo=buymeacoffee&logoColor=000)](https://buymeacoffee.com/cakelesscoder)
+
 Deckify is a desktop music player for your Navidrome (or other Subsonic) server and for
 music folders on your computer. It has a built-in two-deck DJ mode, so you can learn to mix
 with your own library: beat and bar sync, an Auto DJ that mixes your queue on the beat,
@@ -110,6 +112,24 @@ interface is React in a Tauri webview.
 - BPM and key results are shared between your computers through your own server, so a
   library is only analysed once (see below).
 
+### Fix metadata
+
+- **Fix metadata** on an album looks it up on MusicBrainz and shows what it would change:
+  genre, first release date, album artist, titles, artists, track and disc numbers, and a
+  missing or low-resolution cover from the Cover Art Archive. Tick the changes you want.
+- Deckify writes them into the music files (point it at the folder your server scans, on
+  the same computer or a mounted share) and asks Navidrome to rescan (needs an admin account).
+- **Find albums to fix** lists albums with no genre, year or cover, and albums split in two
+  by inconsistent tags.
+- Every fix can be undone from Settings; replaced covers are backed up first.
+
+### Updates
+
+- Deckify checks GitHub for a new release at start and every six hours (you can turn this
+  off), and shows an Update button when one is out.
+- Install downloads the build for your system, checks it against the SHA-256 GitHub
+  publishes, installs it and restarts. Nothing installs without asking you.
+
 ## Screenshots
 
 | | |
@@ -195,6 +215,8 @@ src-tauri/src/
   radio.rs, flow.rs, genres.rs   radio, running order, the genre tree
   share.rs, share.html, livestream.rs, cast.rs   phone remote, live stream, Cast
   infosync.rs     BPM/key sharing through the server
+  metafix.rs      tag fixes from MusicBrainz (lofty), with undo
+  updater.rs      release check, download, checksum and install
   midi.rs, media.rs, mediabus.rs, lyrics.rs, downloads.rs, config.rs
 src/              React + TypeScript UI (Vite, zustand); views/ and components/
 ```
@@ -222,10 +244,20 @@ Deckify has no accounts, analytics or telemetry. Here is every network connectio
   first ask for stems.
 - **Your local network, only while you use them.** The phone remote serves a web page on your
   LAN (protected by a random key); casting finds speakers with mDNS and connects to them.
+- **MusicBrainz and the Cover Art Archive**, only when you use Fix metadata: album and
+  artist names are searched on musicbrainz.org, and covers come from coverartarchive.org.
+- **GitHub.** The update check reads the latest release from api.github.com (turn it off in
+  Settings → Updates); updates download from github.com when you choose Install.
 - **Links you click.** "Open in Spotify" opens a Spotify search in your browser.
 
 Analysis results, loudness, hot cues, lyrics, stems, sampler pads and the queue stay in the
 app's data and config folders on your computer.
+
+## Support
+
+Deckify is free. If it's become part of how you listen or mix, you can
+[buy me a coffee](https://buymeacoffee.com/cakelesscoder). Bug reports and feature ideas in
+[Issues](https://github.com/cakelesscoder/deckify/issues) help just as much.
 
 ## License
 
