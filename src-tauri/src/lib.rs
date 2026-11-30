@@ -9,6 +9,7 @@ mod genres;
 mod infosync;
 mod flow;
 mod lyrics;
+mod metafix;
 mod radio;
 mod share;
 mod media;
@@ -239,6 +240,15 @@ pub fn run() {
             commands::automix_override,
             commands::set_stems_auto,
             commands::set_stems_parallel,
+            commands::stems_machine,
+            metafix::metafix_settings,
+            metafix::metafix_set_folder,
+            metafix::metafix_propose,
+            metafix::metafix_apply,
+            metafix::metafix_history,
+            metafix::metafix_undo,
+            metafix::metafix_check,
+            metafix::server_rescan,
             commands::genre_info,
             commands::genre_distances,
             commands::genre_mix,

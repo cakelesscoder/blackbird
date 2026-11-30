@@ -40,6 +40,9 @@ mp3lame-encoder = "0.3"
 ort = "=2.0.0-rc.15"
 memmap2 = "0.9.12"
 libc = "0.2.191"
+lofty = "0.25.5"
+imagesize = "0.15.0"
+walkdir = "2.5.1"
 
 # Decoding/DSP is painfully slow unoptimised; keep deps fast in dev builds.
 [profile.dev.package."*"]

@@ -158,6 +158,18 @@ export interface StemJob {
   eta: number | null;
   error: string | null;
 }
+export interface MetaRelease { id: string; title: string; artist: string; date: string; country: string; tracks: number; format: string; score: number }
+export interface MetaChange { id: string; track: number | null; label: string; old: string; new: string; suggested: boolean }
+export interface MetaProposal {
+  album_id: string; album: string; artist: string; folder: string | null;
+  tracks: { song_id: string; title: string; file: string | null }[];
+  release: MetaRelease | null; candidates: MetaRelease[]; changes: MetaChange[];
+  cover: { url: string; current: [number, number] | null } | null; note: string | null;
+}
+export interface MetaApplied { files: number; cover: boolean; rescan: { Ok: null } | { Err: string }; undo_id: string }
+export interface MetaUndo { id: string; when: number; album: string; artist: string; files: { path: string }[] }
+export interface AlbumIssue { id: string; name: string; artist: string; year: number | null; cover_art: string | null; issues: string[] }
+export interface StemsMachine { threads: number; memory_gb: number | null; free_gb: number | null; background: number; asked: number }
 export interface StemsInfo { model_ready: boolean; model_bytes: number; cache_bytes: number; jobs: StemJob[] }
 
 export interface DeckSnapshot {
@@ -320,6 +332,15 @@ export const cmd = {
   setCastSmooth: (on: boolean) => invoke("set_cast_smooth", { on }),
   openUrl: (url: string) => invoke("open_url", { url }),
   castResync: () => invoke("cast_resync"),
+  metafixSettings: () => invoke<{ folder: string | null }>("metafix_settings"),
+  metafixSetFolder: (folder: string | null) => invoke<void>("metafix_set_folder", { folder }),
+  metafixPropose: (albumId: string, release?: string) => invoke<MetaProposal>("metafix_propose", { albumId, release: release ?? null }),
+  metafixApply: (albumId: string, changes: string[], cover: boolean) => invoke<MetaApplied>("metafix_apply", { albumId, changes, cover }),
+  metafixHistory: () => invoke<MetaUndo[]>("metafix_history"),
+  metafixUndo: (id: string) => invoke<number>("metafix_undo", { id }),
+  metafixCheck: () => invoke<AlbumIssue[]>("metafix_check"),
+  serverRescan: () => invoke<void>("server_rescan"),
+  stemsMachine: () => invoke<StemsMachine>("stems_machine"),
   stemsInfo: () => invoke<StemsInfo>("stems_info"),
   stemsDownloadModel: () => invoke("stems_download_model"),
   stemsSeparate: (deck: number) => invoke("stems_separate", { deck }),

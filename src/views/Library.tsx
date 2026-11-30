@@ -7,6 +7,7 @@ import { IDownload, IMix, IPlay, IShuffle, ITrash } from "../components/Icons";
 import { getAlbum, getArtist, isLocal, local } from "../lib/source";
 import { playlists, promptText } from "../lib/playlists";
 import { ArtistLink } from "../components/Links";
+import { MetaFixDialog } from "../components/MetaFix";
 
 function useAsync<T>(f: () => Promise<T>, deps: unknown[]): { data: T | null; error: string | null; loading: boolean } {
   const [st, set] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: true });
@@ -353,6 +354,7 @@ function DownloadButton({ songs }: { songs: Song[] }) {
 export function AlbumView({ id }: { id: string }) {
   const go = useApp((s) => s.go);
   const { data, error } = useAsync(() => getAlbum(id), [id]);
+  const [fixing, setFixing] = useState(false);
   if (!data) return <div className="page"><Loading error={error} /></div>;
   const songs = data.song ?? [];
   return (
@@ -378,9 +380,11 @@ export function AlbumView({ id }: { id: string }) {
             <button className="btn" onClick={() => mixIntoQueue(songs)} title="Spread these songs through the rest of the queue">Mix into queue</button>
             {!isLocal(id) && <DownloadButton songs={songs} />}
             <AnalyseButton songs={songs} />
+            {!isLocal(id) && <button className="btn" onClick={() => setFixing(true)} title="Compare this album with MusicBrainz and fix its tags, dates, genres and cover in the files">Fix metadata</button>}
           </div>
         </div>
       </div>
+      {fixing && <MetaFixDialog albumId={id} onClose={() => setFixing(false)} />}
       <TrackTable songs={songs} showAlbum={false} numbered="track" discs />
     </div>
   );

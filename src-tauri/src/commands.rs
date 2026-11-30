@@ -845,6 +845,29 @@ pub fn stems_info(core: S<'_>) -> StemsInfo {
     StemsInfo { model_ready: stems::model_ready(), model_bytes: stems::MODEL_BYTES, cache_bytes: stems::cache_bytes(), jobs: core.stems.lock().jobs.clone() }
 }
 
+/// This computer, and what Auto picks for Parallel separations on it right now.
+#[derive(Serialize)]
+pub struct StemsMachine {
+    threads: usize,
+    memory_gb: Option<f64>,
+    free_gb: Option<f64>,
+    background: usize,
+    asked: usize,
+}
+
+#[tauri::command]
+pub fn stems_machine() -> StemsMachine {
+    let mem = crate::audio::stems::memory_mb();
+    let (background, asked) = crate::player::stem_auto_workers();
+    StemsMachine {
+        threads: std::thread::available_parallelism().map_or(1, |n| n.get()),
+        memory_gb: mem.map(|(t, _)| t as f64 / 1024.0),
+        free_gb: mem.map(|(_, a)| a as f64 / 1024.0),
+        background,
+        asked,
+    }
+}
+
 /// Download the separation model, emitting `stems-model` progress events ([got, total]).
 #[tauri::command]
 pub async fn stems_download_model(app: tauri::AppHandle) -> R<()> {

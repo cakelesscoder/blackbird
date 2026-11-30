@@ -625,6 +625,11 @@ fn stem_worker_limit(running: usize, loaded: usize, urgent_waiting: bool, manual
     cpu.min(running + room as usize).max(1)
 }
 
+/// What Auto would run at once with nothing running yet: (background work, work you asked for).
+pub fn stem_auto_workers() -> (usize, usize) {
+    (stem_worker_limit(0, 0, false, 0), stem_worker_limit(0, 0, true, 0))
+}
+
 /// The queue and what's known about its songs (sent as the "queue" event).
 #[derive(Serialize, Clone)]
 pub struct QueueView {

@@ -1,4 +1,5 @@
-import { cmd } from "../lib/api";
+import { useEffect, useState } from "react";
+import { cmd, MetaUndo, StemsMachine } from "../lib/api";
 import { PANEL_TITLES, PanelId, useLayout } from "../lib/layout";
 import { useApp } from "../lib/store";
 import { setDjLayout } from "./Dj";
@@ -13,6 +14,10 @@ export function Settings() {
   const djLayout = useApp((s) => s.djLayout);
   const session = useApp((s) => s.session);
   const ambientViz = useApp((s) => s.ambientViz);
+  const [machine, setMachine] = useState<StemsMachine | null>(null);
+  useEffect(() => {
+    cmd.stemsMachine().then(setMachine).catch(() => {});
+  }, [player?.stems_parallel]);
   const p = palette(t);
 
   const slider = (label: string, value: number, min: number, max: number, step: number, on: (v: number) => void, fmt = (v: number) => String(v)) => (
@@ -180,6 +185,15 @@ export function Settings() {
               ))}
             </div>
           </div>
+          {machine && (
+            <p className="dim small set-note">
+              This computer: {machine.threads} CPU threads
+              {machine.memory_gb != null ? `, ${Math.round(machine.memory_gb)} GB memory (${machine.free_gb!.toFixed(1)} GB free)` : ", memory unknown"}.{" "}
+              {(player.stems_parallel ?? 0) === 0
+                ? `Auto runs ${machine.background} at once in the background and ${machine.asked} for songs you ask for.`
+                : `Running up to ${player.stems_parallel} at once, if there's free memory for them (about 1.1 GB each).`}
+            </p>
+          )}
           <div className="set-row">
             <span title="Full decks, or a simple mixer for transitions and mashups">DJ view</span>
             <div className="seg">
@@ -193,6 +207,8 @@ export function Settings() {
           </label>
         </section>
       )}
+
+      {session && <MetaFixSettings />}
 
       {player && !navigator.userAgent.includes("Windows") && (
         <section className="set-card">
@@ -247,5 +263,69 @@ function WalPicker({ value, onPick, colors }: { value: number; onPick: (i: numbe
         <button key={i} className={value === i ? "on" : ""} style={{ background: colors[`color${i}`] }} title={`color${i}`} onClick={() => onPick(i)} />
       ))}
     </div>
+  );
+}
+
+/** The music folder for fixing metadata, and the fixes so far (each can be undone). */
+function MetaFixSettings() {
+  const go = useApp((s) => s.go);
+  const toast = useApp((s) => s.toast);
+  const [folder, setFolder] = useState("");
+  const [saved, setSaved] = useState<string | null>(null);
+  const [history, setHistory] = useState<MetaUndo[]>([]);
+  const refresh = () => cmd.metafixHistory().then(setHistory).catch(() => {});
+  useEffect(() => {
+    cmd.metafixSettings().then((s) => { setFolder(s.folder ?? ""); setSaved(s.folder); });
+    refresh();
+  }, []);
+  const save = async (f: string) => {
+    try {
+      await cmd.metafixSetFolder(f || null);
+      setFolder(f);
+      setSaved(f || null);
+      toast(f ? "Music folder set" : "Music folder cleared");
+    } catch (e) {
+      toast(String(e));
+    }
+  };
+  const browse = async () => {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const f = await open({ directory: true, multiple: false, title: "The folder Navidrome scans" });
+    if (typeof f === "string") save(f);
+  };
+  return (
+    <section className="set-card">
+      <h2>Fix metadata</h2>
+      <p className="dim small">
+        Deckify can look your albums up on MusicBrainz and fix genres, release dates, cover art, names and track numbers in the files on your server, then have Navidrome rescan.
+        It needs to reach the files: choose the folder Navidrome scans, as this computer sees it (the same machine, or a mounted share).
+      </p>
+      <div className="set-row">
+        <span>Music folder</span>
+        <input className="input mono" value={folder} placeholder="/mnt/music" onChange={(e) => setFolder(e.target.value)} onBlur={() => folder !== (saved ?? "") && save(folder.trim())} />
+        <button className="btn" onClick={browse}>Browse…</button>
+      </div>
+      <div className="set-row">
+        <span />
+        <div className="row-gap">
+          <button className="btn accent" disabled={!saved} onClick={() => go({ name: "metadata" })}>Find albums to fix</button>
+          <span className="dim small">or open any album and choose Fix metadata. Rescans need a Navidrome admin account.</span>
+        </div>
+        <span />
+      </div>
+      {history.length > 0 && (
+        <div className="metafix-history">
+          <div className="dim small">Recent fixes</div>
+          {history.slice(0, 8).map((h) => (
+            <div key={h.id} className="metafix-hrow">
+              <span><b>{h.album}</b> <span className="dim">· {h.artist} · {h.files.length} files · {new Date(h.when * 1000).toLocaleString()}</span></span>
+              <button className="btn small" onClick={async () => {
+                try { const n = await cmd.metafixUndo(h.id); toast(`Put back the old tags on ${n} files`); refresh(); } catch (e) { toast(String(e)); }
+              }}>Undo</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

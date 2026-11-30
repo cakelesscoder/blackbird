@@ -1294,3 +1294,39 @@ body.scrub-both .jog.deck-1 { box-shadow: inset 0 0 0 2px var(--accent2), 0 0 18
 .pe-sec { font-size: .7em; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); margin-top: 2px; }
 .pe-btns { display: flex; flex-wrap: wrap; gap: 5px; }
 .pe-foot { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--border); padding-top: 6px; }
+
+.set-note { margin: -2px 0 10px; line-height: 1.45; }
+
+/* Fix metadata */
+.mono { font-family: ui-monospace, "JetBrains Mono", monospace; }
+.row-gap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; }
+.modal.metafix { width: min(900px, 94vw); max-height: 88vh; display: flex; flex-direction: column; }
+.metafix h2 { margin: 0; }
+.metafix-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-end; flex-wrap: wrap; }
+.metafix-release { display: grid; gap: 3px; min-width: 0; flex: 1 1 320px; max-width: 520px; }
+.metafix-release select { width: 100%; }
+.metafix-note { padding: 8px 12px; border-radius: 8px; background: var(--accent-soft); font-size: .92em; line-height: 1.45; }
+.metafix-error { padding: 8px 12px; border-radius: 8px; background: rgba(220, 60, 60, .14); color: #e56; font-size: .92em; }
+.metafix-ok { padding: 8px 0; color: var(--accent); }
+.metafix-list { overflow: auto; display: grid; gap: 12px; padding-right: 4px; min-height: 0; flex: 1; }
+.metafix-group { display: grid; gap: 2px; }
+.metafix-gtitle { display: flex; gap: 10px; align-items: baseline; font-weight: 600; font-size: .92em; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.metafix-row { display: grid; grid-template-columns: 20px 130px minmax(0, 1fr) 16px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 4px 0; cursor: pointer; font-size: .92em; }
+.metafix-label { color: var(--text-dim, inherit); opacity: .8; }
+.metafix-old { text-decoration: line-through; opacity: .6; overflow-wrap: anywhere; }
+.metafix-new { overflow-wrap: anywhere; }
+.metafix-cover { display: flex; gap: 12px; align-items: center; cursor: pointer; padding: 4px 0; }
+.metafix-cover img { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; }
+.metafix-foot { display: flex; gap: 8px; align-items: center; justify-content: flex-end; border-top: 1px solid var(--border); padding-top: 10px; }
+.metafix-foot .dim { margin-right: auto; }
+.metafix-filter { margin: 10px 0 14px; flex-wrap: wrap; }
+.metafix-albums { display: grid; gap: 6px; }
+.metafix-album { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 6px 8px; border-radius: 8px; background: var(--panel-2); }
+.metafix-album.done { opacity: .55; }
+.metafix-album img, .metafix-album .art-ph { width: 44px; height: 44px; border-radius: 4px; object-fit: cover; }
+.metafix-album-meta { min-width: 0; }
+.metafix-album-meta a { cursor: pointer; font-weight: 600; }
+.metafix-tags { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.metafix-history { display: grid; gap: 4px; margin-top: 6px; }
+.metafix-hrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: .92em; }

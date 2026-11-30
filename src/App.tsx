@@ -18,6 +18,7 @@ import { Genres } from "./views/Genres";
 import { Eras } from "./views/Eras";
 import { DjView } from "./views/Dj";
 import { Settings } from "./views/Settings";
+import { Metadata } from "./views/Metadata";
 import { LocalView } from "./views/Local";
 
 export default function App() {
@@ -88,6 +89,7 @@ function RouteView() {
     case "search": return <Search q={r.q} />;
     case "downloads": return <Downloads />;
     case "dj": return <DjView />;
+    case "metadata": return <Metadata />;
     default: return <Settings />;
   }
 }

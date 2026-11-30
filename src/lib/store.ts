@@ -29,6 +29,7 @@ export type Route =
   | { name: "downloads" }
   | { name: "dj" }
   | { name: "settings" }
+  | { name: "metadata" }
   | { name: "local" };
 
 export interface ToastAction { label: string; run: () => void }
