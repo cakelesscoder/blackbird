@@ -617,7 +617,8 @@ fn stem_worker_limit(running: usize, loaded: usize, urgent_waiting: bool, manual
         return 1;
     }
     let cpu = if manual > 0 { manual } else if urgent_waiting { cpu_workers().max(if powerful { 2 } else { 1 }) } else { 2 };
-    let Some((total, avail)) = memory_mb() else { return if manual > 0 { manual } else { 1 } };
+    // Memory unknown: trust the CPU count.
+    let Some((total, avail)) = memory_mb() else { return cpu.max(1) };
     let reserve = (total / 4).max(1536);
     let pending = running.saturating_sub(loaded) as u64 * WORKER_MB;
     let room = avail.saturating_sub(reserve + pending) / WORKER_MB;

@@ -308,11 +308,66 @@ pub fn default_threads() -> usize {
     urgent_threads(1)
 }
 
-/// (total, available) memory in MB, if the OS tells us.
+/// (total, available) memory in MB, if the OS tells us. Without it only one separation runs at
+/// a time, so every platform needs this.
+#[cfg(target_os = "linux")]
 pub fn memory_mb() -> Option<(u64, u64)> {
     let m = std::fs::read_to_string("/proc/meminfo").ok()?;
     let get = |k: &str| m.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok()).map(|kb| kb / 1024);
     Some((get("MemTotal:")?, get("MemAvailable:")?))
+}
+
+#[cfg(target_os = "windows")]
+pub fn memory_mb() -> Option<(u64, u64)> {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        length: u32,
+        memory_load: u32,
+        total_phys: u64,
+        avail_phys: u64,
+        total_page_file: u64,
+        avail_page_file: u64,
+        total_virtual: u64,
+        avail_virtual: u64,
+        avail_extended_virtual: u64,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32;
+    }
+    let mut s: MemoryStatusEx = unsafe { std::mem::zeroed() };
+    s.length = std::mem::size_of::<MemoryStatusEx>() as u32;
+    if unsafe { GlobalMemoryStatusEx(&mut s) } == 0 {
+        return None;
+    }
+    Some((s.total_phys >> 20, s.avail_phys >> 20))
+}
+
+#[cfg(target_os = "macos")]
+#[allow(deprecated)]
+pub fn memory_mb() -> Option<(u64, u64)> {
+    unsafe {
+        let mut total: u64 = 0;
+        let mut len = std::mem::size_of::<u64>();
+        if libc::sysctlbyname(c"hw.memsize".as_ptr(), (&mut total as *mut u64).cast(), &mut len, std::ptr::null_mut(), 0) != 0 {
+            return None;
+        }
+        let mut vm: libc::vm_statistics64 = std::mem::zeroed();
+        let mut count = libc::HOST_VM_INFO64_COUNT;
+        if libc::host_statistics64(libc::mach_host_self(), libc::HOST_VM_INFO64, (&mut vm as *mut libc::vm_statistics64).cast(), &mut count) != 0 {
+            return None;
+        }
+        // Like Activity Monitor: free pages plus what macOS gives back on demand (inactive
+        // file cache, purgeable, speculative).
+        let pages = vm.free_count as u64 + vm.inactive_count as u64 + vm.purgeable_count as u64 + vm.speculative_count as u64;
+        let avail = pages * libc::vm_page_size as u64;
+        Some((total >> 20, avail >> 20))
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+pub fn memory_mb() -> Option<(u64, u64)> {
+    None
 }
 
 /// About what one running separation needs (model + working memory).
