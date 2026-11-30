@@ -10,6 +10,7 @@ mod infosync;
 mod flow;
 mod lyrics;
 mod metafix;
+mod updater;
 mod radio;
 mod share;
 mod media;
@@ -102,6 +103,7 @@ pub fn run() {
                 }
             }
             core.spawn_conductor();
+            updater::spawn(core.clone());
             // OS media keys / now-playing widgets.
             #[cfg(windows)]
             let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as usize);
@@ -249,6 +251,10 @@ pub fn run() {
             metafix::metafix_undo,
             metafix::metafix_check,
             metafix::server_rescan,
+            updater::update_status,
+            updater::update_check,
+            updater::update_settings,
+            updater::update_install,
             commands::genre_info,
             commands::genre_distances,
             commands::genre_mix,

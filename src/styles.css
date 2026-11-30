@@ -1330,3 +1330,14 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .metafix-tags { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .metafix-history { display: grid; gap: 4px; margin-top: 6px; }
 .metafix-hrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: .92em; }
+
+/* Updates */
+.update-pill { height: 26px; padding: 0 12px; border-radius: 999px; border: 0; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; margin-right: 8px; }
+.update-card { display: grid; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); }
+.update-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.update-notes { max-height: 260px; overflow: auto; font-size: .92em; line-height: 1.5; display: grid; gap: 2px; }
+.update-h { font-weight: 600; margin-top: 6px; }
+.update-li { padding-left: 4px; }
+.update-progress { position: relative; height: 22px; border-radius: 6px; background: var(--panel); overflow: hidden; }
+.update-progress > div { position: absolute; inset: 0 auto 0 0; background: var(--accent-soft); transition: width .2s; }
+.update-progress > span { position: relative; line-height: 22px; padding-left: 8px; }

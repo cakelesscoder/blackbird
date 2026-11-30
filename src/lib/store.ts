@@ -64,6 +64,10 @@ interface AppState {
   /** Bumped when a playlist's contents change, so open views reload. */
   playlistVersion: number;
   /** Small text / confirm dialog. */
+  /** A newer release, once the background check finds one (and it isn't skipped). */
+  update: import("./api").UpdateStatus | null;
+  /** Bytes [got, total] while an update downloads. */
+  updateProgress: [number, number] | null;
   prompt: { title: string; value?: string; ok: string; confirm?: boolean; resolve: (v: string | null) => void } | null;
   /** Running without a Navidrome server. */
   localOnly: boolean;
@@ -125,6 +129,8 @@ export const useApp = create<AppState>((set, get) => ({
   stemModel: null,
   playlistVersion: 0,
   prompt: null,
+  update: null,
+  updateProgress: null,
   localOnly: localStorage.getItem("deckify-local-only") === "1",
   localStatus: null,
   localVersion: 0,
@@ -238,6 +244,13 @@ export async function initStore() {
   });
   await listen<DownloadProgress[]>("downloads", (e) => useApp.setState({ progress: e.payload }));
   await listen("downloads-changed", () => useApp.getState().refreshDownloads());
+  await listen<import("./api").UpdateStatus>("update-available", (e) => {
+    const had = useApp.getState().update;
+    useApp.setState({ update: e.payload });
+    if (!had && e.payload.latest) useApp.getState().toast(`Deckify ${e.payload.latest.version} is available`, { label: "See what's new", run: () => useApp.getState().go({ name: "settings" }) });
+  });
+  await listen<[number, number]>("update-progress", (e) => useApp.setState({ updateProgress: e.payload }));
+  await listen<string>("update-installed", (e) => useApp.getState().toast(`Installed Deckify ${e.payload}. Restarting…`));
   const { local } = await import("./source");
   const refreshLocal = () => local.status().then((localStatus) => useApp.setState({ localStatus }));
   refreshLocal();

@@ -537,6 +537,7 @@ pub struct Core {
     pub media: Mutex<Option<std::sync::mpsc::Sender<crate::media::Msg>>>,
     pub recording: Mutex<Option<crate::audio::recorder::Recording>>,
     pub midi: crate::midi::Shared,
+    pub updater: crate::updater::Updater,
     #[cfg(target_os = "linux")]
     pub bus: Mutex<Option<std::sync::mpsc::Sender<crate::mediabus::BusCmd>>>,
     ducked: std::sync::atomic::AtomicBool,
@@ -724,6 +725,7 @@ impl Core {
             #[cfg(target_os = "linux")]
             bus: Mutex::new(None),
             ducked: std::sync::atomic::AtomicBool::new(false),
+            updater: Default::default(),
             queue_sig: Mutex::new(0),
             settings_dirty: Mutex::new(None),
             media_last: Mutex::new((None, false, Instant::now(), 0.0)),

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { cmd, MetaUndo, StemsMachine } from "../lib/api";
+import { cmd, MetaUndo, StemsMachine, UpdateStatus } from "../lib/api";
+import { confirmBox } from "../lib/playlists";
 import { PANEL_TITLES, PanelId, useLayout } from "../lib/layout";
 import { useApp } from "../lib/store";
 import { setDjLayout } from "./Dj";
@@ -208,6 +209,8 @@ export function Settings() {
         </section>
       )}
 
+      <UpdatesSettings />
+
       {session && <MetaFixSettings />}
 
       {player && !navigator.userAgent.includes("Windows") && (
@@ -328,4 +331,108 @@ function MetaFixSettings() {
       )}
     </section>
   );
+}
+
+/** Version, automatic checks, and installing a newer release (after you confirm). */
+function UpdatesSettings() {
+  const toast = useApp((s) => s.toast);
+  const progress = useApp((s) => s.updateProgress);
+  const [st, setSt] = useState<UpdateStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const publish = (s: UpdateStatus) => {
+    setSt(s);
+    useApp.setState({ update: s.available ? s : null });
+  };
+  const check = async () => {
+    setChecking(true);
+    setError(null);
+    try { publish(await cmd.updateCheck()); } catch (e) { setError(String(e)); } finally { setChecking(false); }
+  };
+  useEffect(() => {
+    cmd.updateStatus().then((s) => (s.checked_at ? setSt(s) : check()));
+  }, []);
+  const install = async () => {
+    const r = st?.latest;
+    if (!r?.asset) return;
+    const mb = (r.asset.size / 1048576).toFixed(0);
+    const how = navigator.userAgent.includes("Windows")
+      ? "Deckify will close, the installer runs, and the new version opens."
+      : navigator.userAgent.includes("Mac")
+        ? "Deckify will close, replace itself, and open again."
+        : "Deckify will replace itself and restart.";
+    if (!(await confirmBox(`Install Deckify ${r.version}? Downloads ${r.asset.name} (${mb} MB), checks it against GitHub's checksum, then installs it. ${how} Your queue and decks are restored.`, "Install"))) return;
+    setInstalling(true);
+    setError(null);
+    try {
+      await cmd.updateInstall();
+    } catch (e) {
+      setError(String(e));
+      setInstalling(false);
+      useApp.setState({ updateProgress: null });
+    }
+  };
+  const latest = st?.latest;
+  const skipped = !!latest && st?.settings.skip === latest.version;
+  return (
+    <section className="set-card" id="updates">
+      <h2>Updates</h2>
+      <div className="set-row">
+        <span>Version</span>
+        <span>
+          Deckify {st?.current ?? "…"}
+          {st && !st.available && latest && <span className="dim small"> · up to date</span>}
+          {st?.checked_at && <span className="dim small"> · checked {new Date(st.checked_at * 1000).toLocaleString()}</span>}
+        </span>
+        <button className="btn" disabled={checking || installing} onClick={check}>{checking ? "Checking…" : "Check now"}</button>
+      </div>
+      <label className="set-row check">
+        <input type="checkbox" checked={st?.settings.auto_check ?? true} onChange={async (e) => { const settings = await cmd.updateSettings({ autoCheck: e.target.checked }); st && setSt({ ...st, settings }); }} />
+        <span>Check for updates automatically <span className="dim small">(at start and every six hours; nothing installs without asking you)</span></span>
+      </label>
+      {st?.error && <div className="metafix-error">Couldn't check: {st.error}</div>}
+      {error && <div className="metafix-error">{error}</div>}
+      {st?.available && latest && (
+        <div className="update-card">
+          <div className="update-head">
+            <div>
+              <b>Deckify {latest.version}</b> <span className="dim small">· {new Date(latest.published).toLocaleDateString()}</span>
+              {skipped && <span className="dim small"> · skipped</span>}
+            </div>
+            <a className="small" href={latest.url} target="_blank" rel="noreferrer">Release page ↗</a>
+          </div>
+          <div className="update-notes">{notesToLines(latest.notes)}</div>
+          {st.cant_install && <div className="metafix-note">{st.cant_install}</div>}
+          {!latest.asset && <div className="metafix-note">This release has no download for this system yet (the macOS build can take a few minutes after a release). Check again shortly.</div>}
+          {installing && progress && (
+            <div className="update-progress">
+              <div style={{ width: `${Math.min(100, (progress[0] / Math.max(1, progress[1])) * 100)}%` }} />
+              <span className="dim small">{progress[0] >= progress[1] ? "Installing…" : `Downloading ${(progress[0] / 1048576).toFixed(1)} of ${(progress[1] / 1048576).toFixed(1)} MB`}</span>
+            </div>
+          )}
+          <div className="row-gap">
+            <button className="btn accent" disabled={installing || !latest.asset || !!st.cant_install} onClick={install}>{installing ? "Installing…" : `Install ${latest.version}`}</button>
+            {!skipped
+              ? <button className="btn" disabled={installing} onClick={async () => { const settings = await cmd.updateSettings({ skip: latest.version }); setSt({ ...st, settings }); useApp.setState({ update: null }); toast(`Skipping ${latest.version}; you'll hear about the next one`); }}>Skip this version</button>
+              : <button className="btn" onClick={async () => { const settings = await cmd.updateSettings({ clearSkip: true }); setSt({ ...st, settings }); }}>Don't skip</button>}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Release notes (Markdown) as plain lines: headings bold, bullets kept, the Downloads list dropped. */
+function notesToLines(md: string) {
+  const lines = md.split(/\r?\n/);
+  const cut = lines.findIndex((l) => /^\*\*Downloads\*\*/.test(l.trim()));
+  return (cut >= 0 ? lines.slice(0, cut) : lines)
+    .filter((l) => l.trim())
+    .map((l, i) => {
+      const t = l.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").trim();
+      if (/^#+\s/.test(t)) return <div key={i} className="update-h">{t.replace(/^#+\s*/, "")}</div>;
+      if (/^[-*]\s/.test(t)) return <div key={i} className="update-li">• {t.replace(/^[-*]\s*/, "")}</div>;
+      return <div key={i} className={l.trim().startsWith("**") ? "update-h" : ""}>{t}</div>;
+    });
 }

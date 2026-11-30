@@ -114,9 +114,21 @@ function TopBar() {
         <input id="global-search" placeholder="Search artists, albums, tracks  (Ctrl+F)" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       <span className="spacer" />
+      <UpdatePill />
       <AnalysePill />
       <ModeSwitch />
     </div>
+  );
+}
+
+function UpdatePill() {
+  const update = useApp((s) => s.update);
+  if (!update?.available || !update.latest) return null;
+  return (
+    <button className="update-pill" title="A new version of Deckify is ready to install" onClick={() => {
+      useApp.getState().go({ name: "settings" });
+      setTimeout(() => document.getElementById("updates")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+    }}>Update to {update.latest.version}</button>
   );
 }
 
