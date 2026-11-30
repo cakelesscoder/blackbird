@@ -111,7 +111,13 @@ struct ScrobbleState {
     played: f64,
     now_playing_sent: bool,
     submitted: bool,
+    /// Auto DJ mixed out of this track as planned (not a skip): it counts as played once
+    /// AUTO_SCROBBLE_SECS of it have been heard, since shorter play lengths and late
+    /// entries can leave less than half of a song in the mix.
+    mixed_out: bool,
 }
+
+const AUTO_SCROBBLE_SECS: f64 = 30.0;
 
 struct Pending {
     deck: usize,
@@ -159,6 +165,9 @@ pub struct Player {
     /// Radio: a lookup is running / the song it was last run for.
     radio_busy: bool,
     radio_seed: Option<String>,
+    /// The queue was just cleared: radio waits (so you can pick what's next) until the playing
+    /// song is nearly over or something is added.
+    radio_hold: bool,
     /// Next was pressed with Auto on: mix into the next track as soon as it's ready.
     skip_at: Option<Instant>,
     /// Since when both decks have been audible with no mix scheduled (a blend started by hand,
@@ -317,6 +326,8 @@ pub struct TrackInfoView {
 pub const HOTCUES: usize = 8;
 /// Radio tops the queue up when fewer than this many songs are left to play.
 const RADIO_AHEAD: usize = 4;
+/// After the queue is cleared, radio only steps in this close to the end of the playing song.
+const RADIO_HOLD_SECS: f64 = 60.0;
 /// How many "player" and "queue" events have gone out (shown in the test dump).
 static EMITS: [std::sync::atomic::AtomicU64; 2] = [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
 /// Tempo changes beyond this (3 %) get key lock from the Auto DJ so the pitch doesn't move.
@@ -386,6 +397,7 @@ impl Player {
             settings,
             radio_busy: false,
             radio_seed: None,
+            radio_hold: false,
             skip_at: None,
             blend_since: None,
             mix_override: None,
@@ -558,11 +570,20 @@ pub struct Core {
     pub live: crate::livestream::Hub,
     pub stems: Mutex<StemJobs>,
     bulk: Mutex<BulkAnalysis>,
+    /// Replan asked for while too few upcoming songs were analysed: run it when analysis ends.
+    replan_pending: AtomicBool,
     pub info_sync: crate::infosync::InfoSync,
     /// The sampler bank shown (a controller's 8 sampler pads play this one).
     pub pad_bank: std::sync::atomic::AtomicUsize,
     /// Pad saves in flight are coalesced: one writer at a time.
     pads_saving: Mutex<()>,
+}
+
+/// What a replan did: planned now, or started analysing this many songs first.
+#[derive(Serialize, Clone, Copy)]
+pub struct Replan {
+    pub planned: bool,
+    pub analysing: usize,
 }
 
 /// Background BPM / key detection for whole lists.
@@ -738,6 +759,7 @@ impl Core {
             live: Default::default(),
             stems: Default::default(),
             bulk: Default::default(),
+            replan_pending: AtomicBool::new(false),
             info_sync: Default::default(),
             pad_bank: Default::default(),
             pads_saving: Mutex::new(()),
@@ -1020,6 +1042,10 @@ impl Core {
         self.emit_bulk();
         self.emit_player();
         self.sync_track_info();
+        if self.replan_pending.swap(false, Ordering::AcqRel) {
+            let ok = self.queue_replan_with(0.0).planned;
+            self.toast(if ok { "Analysis done: queue replanned for smooth mixing" } else { "Analysis done, but there was nothing to replan" });
+        }
     }
 
     fn load_thread(self: Arc<Self>, deck: usize, song: Song, load_id: u64, cancel: Arc<AtomicBool>) {
@@ -1393,8 +1419,12 @@ impl Core {
             p.radio_busy = false;
             // The queue may have been replaced while the station was being put together (a genre
             // mix, an album…): its picks belong to what was playing then, not to this queue.
-            let still = p.queue.last().is_some_and(|s| s.id == seed.id) || p.index.and_then(|i| p.queue.get(i)).is_some_and(|s| s.id == seed.id);
-            if !p.auto || !still {
+            // Songs added meanwhile (an album or two after clearing) also make these picks stale.
+            let upcoming = p.index.map_or(p.queue.len(), |i| p.queue.len().saturating_sub(i + 1));
+            let still = p.queue.last().is_some_and(|s| s.id == seed.id) && upcoming < RADIO_AHEAD;
+            if !p.auto || !still || p.radio_hold {
+                // Free the seed so the radio can look again once the queue runs short.
+                p.radio_seed = None;
                 return;
             }
             // A genre mix is on: nothing from outside its genres gets in.
@@ -2474,7 +2504,29 @@ impl Core {
     /// e.g. after mixing an album in. The next track stays put when it's already cued or
     /// mixing in on the other deck. Returns false (queue untouched) when too few of the
     /// upcoming songs are analysed to plan.
-    pub fn queue_replan(self: &Arc<Self>) -> bool {
+    pub fn queue_replan(self: &Arc<Self>) -> Replan {
+        let r = self.queue_replan_with(crate::flow::MIN_KNOWN);
+        if r.planned {
+            return r;
+        }
+        // Too many new songs (an album or a few just added): analyse them, then plan.
+        let todo: Vec<Song> = {
+            let p = self.player.lock();
+            let start = p.index.map_or(0, |i| i + 1).min(p.queue.len());
+            let info = self.track_info.lock();
+            p.queue[start..].iter().filter(|s| !info.contains_key(&s.id)).cloned().collect()
+        };
+        if todo.is_empty() {
+            return r;
+        }
+        let n = todo.len();
+        self.replan_pending.store(true, Ordering::Release);
+        self.analyse_songs(todo);
+        Replan { planned: false, analysing: n }
+    }
+
+    fn queue_replan_with(self: &Arc<Self>, min_known: f64) -> Replan {
+        let none = Replan { planned: false, analysing: 0 };
         let info = self.queue_info();
         let mut p = self.player.lock();
         let mut start = p.index.map_or(0, |i| i + 1).min(p.queue.len());
@@ -2487,15 +2539,15 @@ impl Core {
         }
         let from = start.checked_sub(1).and_then(|i| p.queue.get(i).cloned());
         let rest = p.queue[start..].to_vec();
-        let Some(rest) = crate::flow::order(from.as_ref(), rest, &info) else {
-            return false;
+        let Some(rest) = crate::flow::order_with(from.as_ref(), rest, &info, min_known) else {
+            return none;
         };
         p.queue.truncate(start);
         p.queue.extend(rest);
         self.revalidate_next(&mut p);
         drop(p);
         self.emit_player();
-        true
+        Replan { planned: true, analysing: 0 }
     }
 
     pub fn queue_shuffle_upcoming(self: &Arc<Self>) {
@@ -2518,6 +2570,7 @@ impl Core {
         p.index = if p.queue.is_empty() { None } else { Some(0) };
         p.unshuffled = None;
         p.shuffle = false;
+        p.radio_hold = !p.queue.is_empty();
         self.revalidate_next(&mut p);
         drop(p);
         self.emit_player();
@@ -3092,7 +3145,10 @@ impl Core {
             // Radio: the queue is getting short, so find more like what's at the end of it (topped
             // up a few songs ahead, so Auto DJ always has the next mixes to plan).
             let upcoming = p.index.map_or(p.queue.len(), |i| p.queue.len().saturating_sub(i + 1));
-            if p.auto && p.settings.radio && p.repeat == Repeat::Off && !p.radio_busy && !p.shuffle && upcoming < RADIO_AHEAD {
+            if p.radio_hold && (upcoming > 0 || e.decks[p.active].remaining_secs(false) < RADIO_HOLD_SECS) {
+                p.radio_hold = false;
+            }
+            if p.auto && p.settings.radio && p.repeat == Repeat::Off && !p.radio_busy && !p.radio_hold && !p.shuffle && upcoming < RADIO_AHEAD {
                 if let Some(seed) = p.queue.last().cloned().filter(|_| p.index.is_some()) {
                     if p.radio_seed.as_deref() != Some(seed.id.as_str()) {
                         p.radio_busy = true;
@@ -3213,6 +3269,9 @@ impl Core {
                                             }
                                             prepare_incoming(&mut e, a, b, &plan);
                                             e.start_mix(a, b, plan.secs, plan.on_beat, plan.style, plan.quantum);
+                                            if !skipping {
+                                                p.scrobble[a].mixed_out = true;
+                                            }
                                             if plan.sync {
                                                 e.meet_tempo();
                                             }
@@ -3294,7 +3353,8 @@ impl Core {
                     st.now_playing_sent = true;
                     scrobbles.push((song.id.clone(), false));
                 }
-                if !st.submitted && len > 30.0 && st.played >= (len / 2.0).min(240.0) {
+                let enough = st.played >= (len / 2.0).min(240.0) || (st.mixed_out && st.played >= AUTO_SCROBBLE_SECS);
+                if !st.submitted && len > 30.0 && enough {
                     st.submitted = true;
                     scrobbles.push((song.id.clone(), true));
                 }
@@ -3344,9 +3404,9 @@ impl Core {
             if let Some(api) = self.api.read().clone() {
                 tauri::async_runtime::spawn(async move {
                     for (id, submission) in scrobbles {
-                        let _ = api
-                            .get("scrobble", &[("id".into(), id), ("submission".into(), submission.to_string())])
-                            .await;
+                        if let Err(e) = api.get("scrobble", &[("id".into(), id.clone()), ("submission".into(), submission.to_string())]).await {
+                            eprintln!("scrobble {id} (submission={submission}) failed: {e:#}");
+                        }
                     }
                 });
             }

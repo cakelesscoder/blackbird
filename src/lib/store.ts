@@ -275,10 +275,16 @@ export function livePos(deck: number): number {
   return Math.min(d.pos + Math.min(dt, 0.25) * d.rate, d.duration || Infinity);
 }
 
+function replanMessage(planned: boolean, analysing: number) {
+  if (planned) return "Queue replanned for smooth mixing";
+  if (analysing) return `Analysing ${analysing} new song${analysing === 1 ? "" : "s"} first. The queue is replanned when that's done`;
+  return "Nothing to replan yet: add a few more songs";
+}
+
 /** Re-plan the rest of the queue into one smooth running order. */
 export async function replanQueue() {
-  const ok = await cmd.queueReplan().catch(() => false);
-  useApp.getState().toast(ok ? "Queue replanned for smooth mixing" : "Too few upcoming tracks are analysed to plan");
+  const r = await cmd.queueReplan().catch(() => null);
+  useApp.getState().toast(replanMessage(r?.planned ?? false, r?.analysing ?? 0));
 }
 
 /** Mix songs through the rest of the queue, with a toast offering to replan the lot. */

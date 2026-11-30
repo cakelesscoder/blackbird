@@ -11,7 +11,7 @@ use rand::Rng;
 use crate::player::{Song, TrackInfoView};
 
 /// Below this share of analysed songs, ordering wouldn't be meaningful.
-const MIN_KNOWN: f64 = 0.5;
+pub const MIN_KNOWN: f64 = 0.5;
 /// Past this many songs, each step only looks at a random sample of what's left.
 const SAMPLE: usize = 600;
 /// 2-opt clean-up runs on lists up to this long.
@@ -357,12 +357,17 @@ pub fn spread_versions(from: Option<&Song>, songs: Vec<Song>) -> Vec<Song> {
 /// Order `songs` for smooth mixing, starting after `from` (the song playing now).
 /// Returns None when too few of them are analysed to do better than a shuffle.
 pub fn order(from: Option<&Song>, songs: Vec<Song>, info: &HashMap<String, TrackInfoView>) -> Option<Vec<Song>> {
+    order_with(from, songs, info, MIN_KNOWN)
+}
+
+/// `order` with a different share of songs that must be analysed (0 = any, as long as one is).
+pub fn order_with(from: Option<&Song>, songs: Vec<Song>, info: &HashMap<String, TrackInfoView>, min_known: f64) -> Option<Vec<Song>> {
     let n = songs.len();
     if n < 3 {
         return None;
     }
     let known = songs.iter().filter(|s| info.get(&s.id).is_some_and(|i| i.bpm.is_some())).count();
-    if (known as f64) < n as f64 * MIN_KNOWN {
+    if known == 0 || (known as f64) < n as f64 * min_known {
         return None;
     }
     let mut rng = rand::thread_rng();

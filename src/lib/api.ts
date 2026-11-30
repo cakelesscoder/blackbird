@@ -310,7 +310,7 @@ export const cmd = {
   queueMoveMany: (indices: number[], to: number | null) => invoke("queue_move_many", { indices, to }),
   queueClearPlayed: () => invoke("queue_clear_played"),
   queueShuffleUpcoming: () => invoke("queue_shuffle_upcoming"),
-  queueReplan: () => invoke<boolean>("queue_replan"),
+  queueReplan: () => invoke<{ planned: boolean; analysing: number }>("queue_replan"),
   next: () => invoke("next"),
   debugFlags: () => invoke<string[]>("debug_flags"),
   /** Mix songs into the rest of the queue, spread through it; resolves to how many were added. */

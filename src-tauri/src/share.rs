@@ -412,18 +412,20 @@ fn state(core: &Arc<Core>, rev: Option<u64>) -> Value {
 fn search(core: &Arc<Core>, q: &str) -> anyhow::Result<Value> {
     let q = q.trim();
     if q.is_empty() {
-        return Ok(json!({ "songs": [], "albums": [] }));
+        return Ok(json!({ "songs": [], "albums": [], "artists": [] }));
     }
     let api = core.api.read().clone();
-    let (songs, albums) = match api {
+    let (songs, albums, artists) = match api {
         Some(api) => {
-            let params = [("query".to_string(), q.to_string()), ("songCount".into(), "40".into()), ("artistCount".into(), "0".into()), ("albumCount".into(), "12".into())];
+            let params = [("query".to_string(), q.to_string()), ("songCount".into(), "40".into()), ("artistCount".into(), "6".into()), ("albumCount".into(), "12".into())];
             let r = tauri::async_runtime::block_on(api.get("search3", &params))?;
-            (r.pointer("/searchResult3/song").cloned().unwrap_or(json!([])), r.pointer("/searchResult3/album").cloned().unwrap_or(json!([])))
+            let get = |k: &str| r.pointer(&format!("/searchResult3/{k}")).cloned().unwrap_or(json!([]));
+            (get("song"), get("album"), get("artist"))
         }
         None => {
             let r = core.local.search(q);
-            (r.get("song").cloned().unwrap_or(json!([])), r.get("album").cloned().unwrap_or(json!([])))
+            let get = |k: &str| r.get(k).cloned().unwrap_or(json!([]));
+            (get("song"), get("album"), get("artist"))
         }
     };
     let list: Vec<Value> = songs
@@ -431,7 +433,11 @@ fn search(core: &Arc<Core>, q: &str) -> anyhow::Result<Value> {
         .map(|a| a.iter().map(|s| json!({ "song": s, "view": serde_json::from_value::<Song>(s.clone()).ok().map(|s| song_json(&s)) })).collect())
         .unwrap_or_default();
     let albums: Vec<Value> = albums.as_array().map(|a| a.iter().take(12).map(album_json).collect()).unwrap_or_default();
-    Ok(json!({ "songs": list, "albums": albums }))
+    let artists: Vec<Value> = artists
+        .as_array()
+        .map(|a| a.iter().take(6).map(|a| json!({ "id": a["id"], "name": a["name"], "albums": a["albumCount"], "cover": a["coverArt"].as_str().or(a["id"].as_str()) })).collect())
+        .unwrap_or_default();
+    Ok(json!({ "songs": list, "albums": albums, "artists": artists }))
 }
 
 fn album_json(a: &Value) -> Value {
@@ -443,6 +449,24 @@ fn album_json(a: &Value) -> Value {
         "count": a["songCount"],
         "cover": a["coverArt"].as_str().or(a["id"].as_str()),
     })
+}
+
+/// All of an artist's songs, album by album, oldest first (for "add artist").
+fn artist_songs(core: &Arc<Core>, id: &str) -> anyhow::Result<Vec<Value>> {
+    let artist = match core.api.read().clone() {
+        Some(api) => tauri::async_runtime::block_on(api.get("getArtist", &[("id".to_string(), id.to_string())]))?.pointer("/artist").cloned(),
+        None => core.local.artist(id),
+    }
+    .ok_or_else(|| anyhow!("no such artist"))?;
+    let mut albums: Vec<Value> = artist["album"].as_array().cloned().unwrap_or_default();
+    albums.sort_by_key(|a| a["year"].as_i64().unwrap_or(0));
+    let mut out = Vec::new();
+    for a in albums {
+        if let Some(id) = a["id"].as_str() {
+            out.extend(album_songs(core, id)?);
+        }
+    }
+    Ok(out)
 }
 
 /// An album's songs, in order (for "add album").
@@ -533,15 +557,24 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
             need(p.queue, "queue editing")?;
             core.queue_clear();
         }
-        "add_album" => {
+        // A whole album or artist: "mix" spreads it through the rest of the queue (each song
+        // where it fits), otherwise it goes at the end or next as a block.
+        "add_album" | "add_artist" => {
             need(p.queue, "queue editing")?;
-            let songs: Vec<Song> = album_songs(core, v["id"].as_str().unwrap_or(""))?.into_iter().filter_map(|s| serde_json::from_value(s).ok()).collect();
+            let id = v["id"].as_str().unwrap_or("");
+            let raw = if op == "add_album" { album_songs(core, id)? } else { artist_songs(core, id)? };
+            let songs: Vec<Song> = raw.into_iter().filter_map(|s| serde_json::from_value(s).ok()).collect();
             let n = songs.len();
             if n == 0 {
-                return Err(anyhow!("That album has no songs"));
+                return Err(anyhow!("No songs there"));
             }
-            core.queue_add(songs, v["next"].as_bool().unwrap_or(false));
-            return Ok(json!({ "ok": true, "added": n }));
+            let added = if v["mix"].as_bool().unwrap_or(false) {
+                core.queue_scatter(songs)
+            } else {
+                core.queue_add(songs, v["next"].as_bool().unwrap_or(false));
+                n
+            };
+            return Ok(json!({ "ok": true, "added": added }));
         }
         "add" => {
             need(p.queue, "queue editing")?;
@@ -662,7 +695,8 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
         }
         "replan" => {
             need(p.queue, "queue editing")?;
-            return Ok(json!({ "ok": true, "replanned": core.queue_replan() }));
+            let r = core.queue_replan();
+            return Ok(json!({ "ok": true, "replanned": r.planned, "analysing": r.analysing }));
         }
         "deck_sync" => {
             need(p.mix, "mixing")?;

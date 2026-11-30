@@ -154,9 +154,9 @@ pub fn queue_shuffle_upcoming(core: S<'_>) {
     core.queue_shuffle_upcoming()
 }
 
-/// Re-plan the upcoming queue for smooth mixing. False when too few songs are analysed.
+/// Re-plan the upcoming queue for smooth mixing, or analyse the new songs first and plan after.
 #[tauri::command]
-pub fn queue_replan(core: S<'_>) -> bool {
+pub fn queue_replan(core: S<'_>) -> crate::player::Replan {
     core.queue_replan()
 }
 

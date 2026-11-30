@@ -132,6 +132,7 @@ svg { width:22px; height:22px; fill:currentColor; }
 .album { display:flex; gap:10px; overflow-x:auto; scrollbar-width:none; padding:4px 4px 8px; scroll-snap-type:x mandatory; }
 .album .al { flex:none; width:112px; scroll-snap-align:start; background:none; border:none; padding:0; text-align:left; }
 .album .al i { display:block; width:112px; height:112px; border-radius:10px; background:var(--panel2) center/cover; }
+.album .ar i { border-radius:50%; }
 .album .al b { display:block; font-size:13px; font-weight:600; margin-top:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .album .al span { display:block; font-size:12px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .back { display:flex; align-items:center; gap:8px; margin:10px 4px; }
@@ -423,7 +424,7 @@ function loadActs(acts, what) {
 $("qshuffle").onclick = () => cmd("shuffle_upcoming").then(() => { rev = null; toast("Shuffled what's to come"); });
 $("qclearplayed").onclick = () => cmd("clear_played").then(() => (rev = null));
 $("qclear").onclick = () => { if (confirm("Clear the queue? The current song keeps playing.")) cmd("clear_upcoming").then(() => (rev = null)); };
-$("replan").onclick = () => api("/api/cmd", { op: "replan" }).then((r) => { toast(r.replanned ? "Queue replanned for smooth mixing" : "Too few upcoming songs are analysed to plan"); rev = null; setTimeout(poll, 120); }).catch((e) => toast(e.message));
+$("replan").onclick = () => api("/api/cmd", { op: "replan" }).then((r) => { toast(r.replanned ? "Queue replanned for smooth mixing" : r.analysing ? `Analysing ${r.analysing} new song${r.analysing === 1 ? "" : "s"} first. The queue is replanned when that\u2019s done` : "Nothing to replan yet: add a few more songs"); rev = null; setTimeout(poll, 120); }).catch((e) => toast(e.message));
 
 function sheet(s, acts) {
   const el = $("sheet");
@@ -449,10 +450,20 @@ async function showAlbum(a) {
     const r = await api("/api/album?id=" + encodeURIComponent(a.id));
     openAlbum = a;
     const canAdd = S && S.perms.queue;
-    showSongs(r.songs, `<div class="back"><button data-back>‹ Back</button><b>${esc(a.name)}</b>${canAdd ? `<button data-alnext>Next</button><button data-aladd class="primary">Add all</button>` : ""}</div>`, "This album is empty.");
+    showSongs(r.songs, `<div class="back"><button data-back>‹ Back</button><b>${esc(a.name)}</b>${canAdd ? `<button data-aladd>Add to end</button><button data-almix class="primary">Mix in</button>` : ""}</div>`, "This album is empty.");
   } catch (e) { toast(e.message); }
 }
-const addAlbum = (a, next) => api("/api/cmd", { op: "add_album", id: a.id, next }).then((r) => { toast(`${next ? "Playing next" : "Added"}: ${a.name} (${r.added} songs)`); rev = null; setTimeout(poll, 120); }).catch((e) => toast(e.message));
+// how: "mix" (spread through the rest of the queue), "end" or "next".
+const addMany = (op, a, how) => api("/api/cmd", { op, id: a.id, mix: how === "mix", next: how === "next" })
+  .then((r) => { toast(`${how === "mix" ? "Mixed in" : how === "next" ? "Playing next" : "Added"}: ${a.name} (${r.added} song${r.added === 1 ? "" : "s"})`); rev = null; setTimeout(poll, 120); })
+  .catch((e) => toast(e.message));
+const addAlbum = (a, how) => addMany("add_album", a, how);
+const manyActs = (op, a, what) => [
+  ["Mix into queue", () => addMany(op, a, "mix")],
+  [`Add ${what} to end`, () => addMany(op, a, "end")],
+  [`Play ${what} next`, () => addMany(op, a, "next")],
+];
+let artists = [];
 let qh = 0;
 $("q").addEventListener("input", () => {
   clearTimeout(qh);
@@ -462,7 +473,9 @@ $("q").addEventListener("input", () => {
     try {
       const r = await api("/api/search?q=" + encodeURIComponent(q));
       albums = r.albums || [];
-      showSongs(r.songs, albums.length ? `<div class="sec">Albums</div><div class="album">${albums.map((a, i) => `<button class="al" data-al="${i}"><i style="background-image:url('${cover(a.cover, 240)}')"></i><b>${esc(a.name)}</b><span>${esc(a.artist || "")}${a.year ? " · " + a.year : ""}</span></button>`).join("")}</div><div class="sec">Songs</div>` : "", "No songs found.");
+      artists = r.artists || [];
+      const arts = artists.length ? `<div class="sec">Artists</div><div class="album">${artists.map((a, i) => `<button class="al ar" data-art="${i}"><i style="background-image:url('${cover(a.cover, 240)}')"></i><b>${esc(a.name)}</b><span>${a.albums ? a.albums + " album" + (a.albums === 1 ? "" : "s") : ""}</span></button>`).join("")}</div>` : "";
+      showSongs(r.songs, arts + (albums.length ? `<div class="sec">Albums</div><div class="album">${albums.map((a, i) => `<button class="al" data-al="${i}"><i style="background-image:url('${cover(a.cover, 240)}')"></i><b>${esc(a.name)}</b><span>${esc(a.artist || "")}${a.year ? " · " + a.year : ""}</span></button>`).join("")}</div><div class="sec">Songs</div>` : arts ? `<div class="sec">Songs</div>` : ""), "No songs found.");
     } catch (e) { toast(e.message); }
   }, 280);
 });
@@ -471,12 +484,18 @@ $("results").addEventListener("click", (e) => {
   if (al) {
     const a = albums[+al.dataset.al]; if (!a) return;
     const acts = [["Show songs", () => showAlbum(a)]];
-    if (S.perms.queue) acts.unshift(["Add album to queue", () => addAlbum(a, false)], ["Play album next", () => addAlbum(a, true)]);
+    if (S.perms.queue) acts.unshift(...manyActs("add_album", a, "album"));
     return sheet({ title: a.name, artist: [a.artist, a.count ? a.count + " songs" : ""].filter(Boolean).join(" · "), cover: a.cover }, acts);
   }
   if (e.target.closest("[data-back]")) { openAlbum = null; return $("q").dispatchEvent(new Event("input")); }
-  if (e.target.closest("[data-aladd]")) return addAlbum(openAlbum, false);
-  if (e.target.closest("[data-alnext]")) return addAlbum(openAlbum, true);
+  const ar = e.target.closest("[data-art]");
+  if (ar) {
+    const a = artists[+ar.dataset.art]; if (!a) return;
+    if (!S.perms.queue) return toast("The host turned off queue editing for guests");
+    return sheet({ title: a.name, artist: "All their songs", cover: a.cover }, manyActs("add_artist", a, "all"));
+  }
+  if (e.target.closest("[data-aladd]")) return addAlbum(openAlbum, "end");
+  if (e.target.closest("[data-almix]")) return addAlbum(openAlbum, "mix");
   const b = e.target.closest("button");
   if (!b) {
     const r = e.target.closest(".row"), x = r && results[+r.dataset.r]; if (!x) return;
