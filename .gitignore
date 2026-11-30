@@ -3,3 +3,16 @@ dist
 src-tauri/target
 src-tauri/gen
 scripts/casttest/sil.mp3
+*.tsbuildinfo
+
+# Personal app data: never commit (login, library caches, sampler pads, stems, models)
+session.json
+queue.json
+resume.json
+hotcues.json
+trackinfo.json
+loudness.json
+pads.json
+*.onnx
+.env
+.env.*

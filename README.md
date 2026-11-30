@@ -1,55 +1,233 @@
 # Deckify
 
-A desktop Navidrome (Subsonic) player with a built-in DJ mode, so you can learn to mix with your own library.
+Deckify is a desktop music player for your Navidrome (or other Subsonic) server and for
+music folders on your computer. It has a built-in two-deck DJ mode, so you can learn to mix
+with your own library: beat and bar sync, an Auto DJ that mixes your queue on the beat,
+stem separation that runs on your own machine, a sampler, MIDI controllers, and a phone
+remote for the people around you.
 
-- **Listening:** gapless playback, crossfades, a 10-band EQ, offline downloads, and a compact Feishin-style UI.
-- **DJ mode:** two decks with a 3-band isolator EQ, filter, tempo, BPM detection, SYNC with beat-lock, waveforms, cue, a beat-match meter, and Auto DJ (beat-matched transitions through your queue).
-- **Customisable:** theme presets, accent colours, Pywal (with wallpaper), and floating or docked panels you can drag around.
+It runs on Linux, Windows and macOS (Apple Silicon). The audio engine is native Rust; the
+interface is React in a Tauri webview.
 
-Listening mode skips all BPM and waveform analysis, so plain playback stays lightweight.
+![The library view](docs/images/library.webp)
 
-## Stack
+## Features
 
-- Tauri 2. The audio engine is native Rust (cpal + symphonia); the webview never touches audio.
-- React + TypeScript UI (Vite, zustand).
+### Listening
 
-```
-src-tauri/src/audio/   engine (mixer, decks, transitions), dsp, decode, tempo/analysis
-src-tauri/src/player.rs  queue + "conductor" (preload, gapless/crossfade/automix, scrobbles)
-src/                   UI
-```
+- Gapless playback and optional crossfades, a 10-band EQ with presets, and volume levelling
+  (EBU R128 loudness, per track or per album, with a master limiter).
+- Albums, songs, artists, playlists, favourites and search, in the same shapes for your
+  server and your local folders.
+- Offline downloads: originals are saved under `~/Music/Deckify/Artist/Album/` and played
+  from disk afterwards.
+- Lyrics, synced where possible, in a full-screen player with a visualiser.
+- Media keys and desktop now-playing widgets (MPRIS on Linux, System Media Transport Controls
+  on Windows). On Linux it can pause or duck other players, pause them when it starts, keep
+  the screen awake while music plays, and pause before the system suspends.
+- Themes, accent colours, Pywal colours (with the wallpaper), and panels you can float, dock
+  and rearrange.
+- Listening mode skips BPM and waveform analysis, so plain playback stays light.
 
-## Develop
+### DJ mode
+
+![DJ mode with two decks](docs/images/dj.webp)
+
+- Two decks with colour waveforms, jog wheels (grab to scratch, Ctrl+drag scrubs both decks),
+  cue, 8 hot cues per song, beat loops (halve/double), pitch bend, and key lock.
+- BPM, beat grid and musical key detection, done once per song and cached. The grid can be
+  nudged, reset, and given a downbeat ("make this bar 1").
+- SYNC with beat and bar lock, a beat-match meter, bar.beat and phrase counters, and a key
+  wheel that shows which keys mix with what's on the decks (Camelot notation).
+- Mixer: 3-band isolator EQ with full kills, a low-pass/high-pass filter, beat-synced echo,
+  reverb, channel faders, crossfader, and headphone cue (including split cue for one pair
+  of earphones: master in the left ear, cued decks in the right).
+- "Mix A ▸ / Mix B ▸" blends across over a chosen number of bars, starting on the bar.
+- A simple mixer view for transitions and mashups, as an alternative to the full decks.
+- Coach mode: live tips while you learn to mix.
+- Record the master output to WAV (saved in a `Deckify Recordings` folder next to your
+  music folder).
+- MIDI controllers: hot-plugged, with built-in presets for the Pioneer DDJ-FLX4 and the
+  Hercules DJControl Inpulse 200, and MIDI Learn for anything else.
+
+![The mixer](docs/images/mixer.webp)
+
+### Auto DJ
+
+- The queue mixes itself: each transition is beat-matched and placed on the bar and phrase
+  grid, using the track structure (where the beat comes in, the first drop, the outro).
+- Choose how much of each track it plays: full, most of it, highlights, or varied.
+- Optionally blends on separated stems when both tracks have them, eases the new track back
+  to its own tempo after the mix, and can skip live recordings.
+- Move its mix-in and mix-out points by dragging them on the waveform, or stop a mix where
+  it is. Hand blends you start yourself are finished by Auto DJ.
+- Shuffles, random mixes and radio starts are put in a mixable running order: each step is
+  close in tempo (half and double time count), harmonically compatible, and not the same
+  artist twice in a row. "Replan" re-orders the rest of the queue the same way.
+
+### Stem separation
+
+- Splits a track into vocals, drums, bass and the rest with HTDemucs (MIT licence) through
+  ONNX Runtime, on your own computer. Nothing is uploaded.
+- Mute or solo each stem on a deck. Separations are cached on disk; they can run
+  automatically for every track that lands on a deck, and several at once when there's
+  enough memory.
+- The model is a one-time download of about 166 MB (see [Privacy](#privacy-and-network-use)),
+  fetched only when you first ask for stems. It's checked against a SHA-256 hash.
+
+### Sampler
+
+![The sampler](docs/images/sampler.webp)
+
+- 4 banks of pads, each one-shot, hold or toggle, with built-in sounds on bank 1.
+- Capture the last 4, 8 or 16 beats (or the active loop) from a deck: captured loops start on
+  a bar line and stay locked to the playing deck's beat grid, even while scratching.
+- Load audio files or drag a track from the library onto a pad; trim, set volume, and
+  quantise pad starts to the beat or bar. Pads are saved between sessions.
+
+### Phone remote and casting
+
+<img src="docs/images/remote.webp" alt="The phone remote" width="300" align="right">
+
+- "Share the party" starts a small web server on your local network and shows a QR code.
+  Guests scan it to see the queue, and, if you allow it, add songs, control playback, or mix
+  (crossfader, decks, Auto DJ). A phone can also listen to the live mix.
+- Access needs the random key in the QR link; without it only the app icon is served.
+- Cast the live mix (transitions, EQ and effects included) to a Chromecast or Google Cast
+  speaker, in low-latency (WAV) or smooth (MP3) mode. See [docs/casting.md](docs/casting.md).
+
+<br clear="right">
+
+### Library, genres, eras and radio
+
+- **Genres**: a genre family tree that cleans up messy tags, with a Focus to Wide slider so
+  a mix can stay inside one subgenre or wander to its relatives.
+- **Eras**: browse by decade, year and season (northern or southern), and keep Auto DJ to an
+  era.
+- **Radio**: when Auto DJ reaches the end of the queue it keeps going with songs that fit:
+  the same and similar artists (from the server's similar-artist lists), shared genres,
+  tempo and era. Album radio and artist radio start from the context menu.
+- BPM and key results are shared between your computers through your own server, so a
+  library is only analysed once (see below).
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Library](docs/images/library.webp) | ![DJ mode](docs/images/dj.webp) |
+| ![Mixer](docs/images/mixer.webp) | ![Sampler](docs/images/sampler.webp) |
+| ![Settings](docs/images/settings.webp) | ![Phone remote](docs/images/remote.webp) |
+
+## Install
+
+Downloads are on the [releases page](https://github.com/cakelesscoder/deckify/releases).
+None of the builds are signed.
+
+**Linux (x86_64):** `deckify-X.Y.Z-linux-x86_64.tar.gz`
+
+Needs WebKitGTK 4.1 (`webkit2gtk-4.1`, or `libwebkit2gtk-4.1-0` on Debian and Ubuntu) and
+ALSA or PipeWire. Unpack it and run `./install.sh` (installs to `~/Programs/Deckify` and adds
+a launcher entry), or just run `./deckify`.
+
+**Windows (x64):** `Deckify_X.Y.Z_x64_en-US.msi`
+
+Needs the [Microsoft Visual C++ 2015-2022 Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
+(x64) and WebView2, which Windows 10 and 11 normally already have. Windows SmartScreen may
+warn about an unknown publisher.
+
+**macOS (Apple Silicon):** `Deckify_X.Y.Z_aarch64.dmg`
+
+The app isn't signed or notarised. On first launch, right-click it and choose Open, or run
+`xattr -dr com.apple.quarantine /Applications/Deckify.app`.
+
+## Requirements
+
+- A [Navidrome](https://www.navidrome.org/) server, or another Subsonic-compatible server
+  (Deckify uses OpenSubsonic extensions such as lyrics when the server has them). Or no
+  server at all: choose "Use music on this computer" at the login screen, and add folders
+  under Local Files. Local tracks work everywhere, including DJ mode.
+- Stem separation runs on the CPU and needs about 1 GB of free memory per separation.
+
+## Building from source
+
+You need Node.js (22 is what CI uses), a stable Rust toolchain, and the
+[Tauri 2 prerequisites](https://tauri.app/start/prerequisites/) for your platform (on Linux:
+WebKitGTK 4.1 development files, plus ALSA and D-Bus development files).
 
 ```sh
 npm install
-npm run tauri dev        # run
+npm run tauri dev        # run with hot reload
+npm run tauri build      # release build and installers
 cd src-tauri && cargo test --lib
 ```
 
-Dev-only tooling:
-- `DECKIFY_CTL=<file>`: each line appended to the file is evaluated in the webview (debug builds only).
-- `examples/probe.rs`: decode and analyse a single file or URL.
-- `examples/bench.rs`: run BPM analysis over a directory.
+The `ort` crate downloads a prebuilt ONNX Runtime during the first build.
 
-## Windows installer (cross-compiled from Linux)
+Packaging notes:
 
-```sh
-scripts/build-windows.sh   # -> src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/Deckify_*_x64-setup.exe
+- **Linux:** `npm run tauri build -- --no-bundle`, then `scripts/install-linux.sh` installs the
+  build to `~/Programs/Deckify` with a desktop entry and icons.
+- **Windows:** cross-compiled from Linux with `cargo-xwin`; the MSI is built with `wixl`. See
+  [scripts/windows/README.md](scripts/windows/README.md).
+- **macOS:** Macs can't be cross-built from Linux, so
+  [.github/workflows/macos.yml](.github/workflows/macos.yml) builds the `.dmg` on a GitHub
+  runner when a release is published and attaches it to the release.
+
+Development tooling:
+
+- `DECKIFY_CTL=<file>`: each line appended to the file is run as JavaScript in the page (only
+  when the page is served by the dev server).
+- `src-tauri/examples/`: `probe.rs` (decode and analyse one file or URL), `bench.rs` (BPM
+  analysis over a directory), `stemtest.rs`, and others.
+- `scripts/uitest/`: a harness that runs an isolated copy of the app on a virtual display with
+  its audio on a silent sink, for screenshots and frame-rate checks.
+
+## Architecture
+
 ```
-It needs `rustup target add x86_64-pc-windows-msvc`, `cargo install cargo-xwin`, clang/lld, and `makensis` 3.x on PATH.
-The installer is per-user (no admin prompt), adds Start-menu and uninstall entries, and bundles the WebView2 bootstrapper.
-
-## Linux install
-
-```sh
-npm run tauri build -- --no-bundle
-scripts/install-linux.sh   # -> ~/Programs/Deckify + ~/.local/share/applications/deckify.desktop
+src-tauri/src/
+  audio/          the realtime engine: two decks, mixer, crossfader, transitions (engine.rs),
+                  DSP and FX, decoding (symphonia), output (cpal), tempo/key/structure
+                  analysis, loudness, stems (ONNX Runtime), sampler, recorder
+  player.rs       the "conductor": queue, preloading, gapless/crossfade/Auto DJ, scrobbles
+  subsonic.rs     Subsonic/OpenSubsonic client
+  library.rs      local folders, served in the same shapes as the Subsonic API
+  radio.rs, flow.rs, genres.rs   radio, running order, the genre tree
+  share.rs, share.html, livestream.rs, cast.rs   phone remote, live stream, Cast
+  infosync.rs     BPM/key sharing through the server
+  midi.rs, media.rs, mediabus.rs, lyrics.rs, downloads.rs, config.rs
+src/              React + TypeScript UI (Vite, zustand); views/ and components/
 ```
 
-## macOS build
+The webview never touches audio. The Rust engine runs the mix sample by sample, so
+transitions land exactly on the beat however busy the interface is. The UI talks to it
+through Tauri commands and events.
 
-Macs can't be cross-built from Linux, so `.github/workflows/macos.yml` builds an Apple Silicon
-`.dmg` on a GitHub runner whenever a release is published, and attaches it to that release.
-To rebuild one by hand: Actions → macOS build → Run workflow, with the tag. The app isn't
-signed: on first launch, right-click it and choose Open (or `xattr -dr com.apple.quarantine /Applications/Deckify.app`).
+## Privacy and network use
+
+Deckify has no accounts, analytics or telemetry. Here is every network connection it makes:
+
+- **Your server.** Browsing, streaming, cover art, downloads, favourites, playlists, lyrics
+  (when the server has them), similar artists for radio, and scrobbles (play counts) all go
+  to the Subsonic server you log in to. Your password isn't stored: the app keeps the server
+  address, your username and a salted token in `session.json` in its config folder
+  (`~/.config/deckify` on Linux).
+- **BPM and key sync.** So a library is only analysed once, Deckify stores song ids with
+  their BPM, beat offset and key in the comment of one private playlist on your own server
+  (`deckify-trackinfo`, hidden in the app). Nothing else is put there.
+- **LRCLIB.** When a song has no lyrics locally or on your server, Deckify looks them up on
+  [lrclib.net](https://lrclib.net) by artist, title, album and duration. This is on by
+  default; untick the online lookup in the lyrics view to turn it off. Results are cached.
+- **Hugging Face.** The stem model is downloaded once from huggingface.co, only when you
+  first ask for stems.
+- **Your local network, only while you use them.** The phone remote serves a web page on your
+  LAN (protected by a random key); casting finds speakers with mDNS and connects to them.
+- **Links you click.** "Open in Spotify" opens a Spotify search in your browser.
+
+Analysis results, loudness, hot cues, lyrics, stems, sampler pads and the queue stay in the
+app's data and config folders on your computer.
+
+## License
+
+TODO: no license has been chosen yet. Until there is a LICENSE file, the code is not licensed
+for reuse. The bundled stem model, HTDemucs, is MIT-licensed.

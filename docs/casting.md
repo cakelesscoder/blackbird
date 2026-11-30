@@ -9,7 +9,7 @@ and `/live.wav` streams, served by the share server in `share.rs`).
 - The delay shown in the cast panel is `audio sent on the speaker's connection - the
   speaker's currentTime`. "Slipped" (drift) is how much that has grown since the stream was
   loaded: the starting delay is the device's own buffering, growth is stalls.
-- Device tested by the user: Google TV Streamer ("Living room TV").
+- Device tested: a Google TV Streamer.
 - With 256 kbit/s MP3 it settled **10.5 s** behind. `ss -tnpmi` on the running app showed
   the TV reading in real time with an empty send queue, so none of that was on this
   machine: the TV waits before it starts and stays that far behind.
@@ -47,9 +47,9 @@ whether the TV buffers by time, by a much larger byte count for WAV, or re-buffe
    ```sh
    ffmpeg -f lavfi -i anullsrc=r=48000:cl=stereo -t 60 -c:a libmp3lame -b:a 256k \
      -write_xing 0 -id3v2_version 0 -write_id3v1 0 scripts/casttest/sil.mp3
-   python3 scripts/casttest/probe.py 192.168.0.36 192.168.0.100 mp3,mp3pad,wav,wav05,wavlive
+   python3 scripts/casttest/probe.py <tv-ip> <this-pc-ip> mp3,mp3pad,wav,wav05,wavlive
    ```
-   It serves on port 7312 (ufw here allows 7311-7313 from the LAN).
+   It serves on port 7312, so the firewall must let the TV reach ports 7311-7313 on this machine.
 3. Depending on what that shows:
    - bytes still matter: raise the byte rate (24-bit / 96 kHz WAV) or pad;
    - the TV buffers by time whatever the format: the Default Media Receiver can't be
