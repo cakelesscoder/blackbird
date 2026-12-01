@@ -414,6 +414,11 @@ $("queue").addEventListener("click", (e) => {
   if (p.mix && !isCur) loadActs(acts, { i });
   acts.push(["Open in Spotify", () => window.open("https://open.spotify.com/search/" + encodeURIComponent([s.title, s.artist].filter(Boolean).join(" ")), "_blank")]);
   if (p.queue && !isCur) acts.push(["Remove from queue", () => cmd("remove", { i }), "color:#fc8181"]);
+  if (p.queue && s.artist) {
+    const who = s.artist.trim().toLowerCase();
+    const n = queue.filter((q, j) => j !== S.index && (q.artist || "").trim().toLowerCase() === who).length;
+    if (n > 1 || (n === 1 && isCur)) acts.push([`Remove all by ${esc(s.artist)} (${n})`, () => cmd("remove_artist", { i }).then(() => toast(`Removed ${s.artist} from the queue`)), "color:#fc8181"]);
+  }
   sheet(s, acts);
 });
 

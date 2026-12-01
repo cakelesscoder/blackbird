@@ -1346,3 +1346,9 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .update-progress { position: relative; height: 22px; border-radius: 6px; background: var(--panel); overflow: hidden; }
 .update-progress > div { position: absolute; inset: 0 auto 0 0; background: var(--accent-soft); transition: width .2s; }
 .update-progress > span { position: relative; line-height: 22px; padding-left: 8px; }
+.popover.q-artists { top: 28px; width: 260px; max-height: min(420px, 60vh); }
+.q-artists-list { display: grid; gap: 2px; overflow: auto; min-height: 0; }
+.q-artist { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 2px 0 2px 4px; border-radius: 6px; }
+.q-artist:hover { background: var(--panel-2); }
+.q-artist-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-artist .icon-btn:hover { color: #e56; }

@@ -142,7 +142,7 @@ export function ContextMenu() {
           <Item icon={<INext size={14} />} onClick={act(() => cmd.queueMoveMany(m.queueIndices!, null))}>Play next</Item>
           <Item icon={<IQueue size={14} />} onClick={act(() => cmd.queueMoveMany(m.queueIndices!, useApp.getState().player?.queue.length ?? 0))}>Move to end</Item>
           <Item icon={<ITrash size={14} />} onClick={act(() => cmd.queueRemoveMany(m.queueIndices!))}>Remove from queue{m.queueIndices.length > 1 ? ` (${m.queueIndices.length})` : ""}</Item>
-          {who && byWho > 1 && <Item icon={<IArtist size={14} />} onClick={removeArtist}>Remove all by {who.name} ({byWho})</Item>}
+          {who && byWho > (m.queueIndices.includes(queueAt ?? -1) ? 0 : 1) && <Item icon={<IArtist size={14} />} onClick={removeArtist}>Remove all by {who.name} ({byWho})</Item>}
         </>
       ) : (
         <>

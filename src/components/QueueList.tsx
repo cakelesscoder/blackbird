@@ -171,6 +171,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
           <>
             <span className="dim small">{queue.length} tracks · {fmtTime(totalTime)}</span>
             <span className="spacer" />
+            <QueueArtists queue={queue} idx={idx} />
             {server && queue.length > 0 && <button className="text-btn" onClick={saveAs} title="Save the whole queue as a new playlist">Save</button>}
             <button className="text-btn" onClick={replanQueue} title="Re-plan the tracks still to come into a smooth running order (tempo, key, artist variety), keeping the next track if it's already cued">Replan</button>
             <button className="text-btn" onClick={() => cmd.queueShuffleUpcoming()} title="Shuffle only the tracks still to come">Shuffle rest</button>
@@ -250,4 +251,58 @@ const QueueRow = memo(function QueueRow({ s, i, top, h, current, past, sel, drag
 /** Relative tempo gap, allowing half/double time. */
 function bpmDistance(a: number, b: number) {
   return Math.min(...[1, 0.5, 2].map((m) => Math.abs(Math.log((a * m) / b))));
+}
+
+/** Every artist still in the queue, with a one-click "take them all out" (the playing song stays). */
+function QueueArtists({ queue, idx }: { queue: Song[]; idx: number }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const f = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("pointerdown", f, true);
+    return () => window.removeEventListener("pointerdown", f, true);
+  }, [open]);
+  const artists = useMemo(() => {
+    if (!open) return [];
+    const by = new Map<string, { name: string; id: string | null; n: number }>();
+    queue.forEach((s, i) => {
+      if (i === idx || !s.artist?.trim()) return;
+      const k = s.artist.trim().toLowerCase();
+      const a = by.get(k) ?? { name: s.artist.trim(), id: s.artistId ?? null, n: 0 };
+      if (a.id !== (s.artistId ?? null)) a.id = null;
+      a.n++;
+      by.set(k, a);
+    });
+    return [...by.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  }, [open, queue, idx]);
+  if (queue.length < 2) return null;
+  const remove = async (a: { name: string; id: string | null }) => {
+    try {
+      const n = await cmd.queueRemoveArtist(a.id, a.name);
+      useApp.getState().toast(`Removed ${n} song${n === 1 ? "" : "s"} by ${a.name}`);
+    } catch (e) {
+      useApp.getState().toast(String(e));
+    }
+  };
+  return (
+    <div className="pop-anchor" ref={ref}>
+      <button className={`text-btn ${open ? "on" : ""}`} onClick={() => setOpen(!open)} title="Artists in the queue: take one out entirely">Artists</button>
+      {open && (
+        <div className="popover down q-artists">
+          <div className="pop-title">Artists in the queue</div>
+          {!artists.length && <div className="dim small">Nothing else queued.</div>}
+          <div className="q-artists-list scroll">
+            {artists.map((a) => (
+              <div key={a.name} className="q-artist">
+                <span className="q-artist-name" title={a.name}>{a.name}</span>
+                <span className="dim small">{a.n}</span>
+                <button className="icon-btn" title={`Remove all ${a.n} by ${a.name}`} onClick={() => remove(a)}><ITrash size={13} /></button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }

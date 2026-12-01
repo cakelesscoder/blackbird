@@ -534,6 +534,14 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
             need(p.queue, "queue editing")?;
             core.queue_remove(idx("i")?);
         }
+        "remove_artist" => {
+            // Everything by the artist of queue entry i (the song playing now stays).
+            need(p.queue, "queue editing")?;
+            let i = idx("i")?;
+            let song = core.player_view().queue.get(i).cloned().ok_or_else(|| anyhow!("no such queue entry"))?;
+            let id = song.extra.get("artistId").and_then(Value::as_str).map(String::from);
+            core.queue_remove_artist(id, song.artist.clone());
+        }
         "move" => {
             need(p.queue, "queue editing")?;
             core.queue_move(idx("from")?, idx("to")?);
