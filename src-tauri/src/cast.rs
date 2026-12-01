@@ -477,6 +477,18 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
                 if st == "IDLE" && playing {
                     let reason = msg.pointer("/status/0/idleReason").and_then(Value::as_str).unwrap_or("");
                     if reason == "ERROR" {
+                        if video.take().is_some() {
+                            // The TV didn't take to the video: carry on with sound only.
+                            set_status(core, |s| {
+                                s.video = false;
+                                s.note = Some("the TV couldn't play the video".into());
+                            });
+                            cur = load(&mut ch, false)?;
+                            media_session = None;
+                            base_lag = None;
+                            high = 0;
+                            continue;
+                        }
                         bail!("the speaker couldn't play the stream");
                     }
                     // A reload for new song details interrupts the previous load: that's us, not a stop.
@@ -493,7 +505,20 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
                     }
                 }
             }
-            (NS_MEDIA, "LOAD_FAILED") | (NS_MEDIA, "LOAD_CANCELLED") => bail!("the speaker couldn't load the stream"),
+            (NS_MEDIA, "LOAD_FAILED") | (NS_MEDIA, "LOAD_CANCELLED") => {
+                if video.take().is_some() {
+                    set_status(core, |s| {
+                        s.video = false;
+                        s.note = Some("the TV couldn't load the video".into());
+                    });
+                    cur = load(&mut ch, false)?;
+                    media_session = None;
+                    base_lag = None;
+                    high = 0;
+                    continue;
+                }
+                bail!("the speaker couldn't load the stream");
+            }
             _ => {}
         }
     }
