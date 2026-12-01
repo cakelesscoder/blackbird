@@ -90,7 +90,7 @@ function ListenBar() {
 
       <div className="pb-right">
         <div className="pop-anchor">
-          <button className={`icon-btn ${player?.mix_secs ? "on" : ""}`} title="Crossfade / automix" onClick={() => setXfOpen(!xfOpen)}>
+          <button className={`icon-btn ${player?.mix_secs ? "on" : ""}`} title={player?.dj_mode ? "Crossfade / automix" : "Transitions (gapless)"} onClick={() => setXfOpen(!xfOpen)}>
             <IMix size={16} />
           </button>
           {xfOpen && <CrossfadePop onClose={() => setXfOpen(false)} />}
@@ -181,8 +181,11 @@ function CrossfadePop({ onClose }: { onClose: () => void }) {
   return (
     <div className="popover xf-pop" onPointerLeave={onClose}>
       <div className="pop-title">Transitions</div>
+      {!p.dj_mode ? (
+        <p className="hint">Listen mode is gapless: every song plays to its end and the next one starts straight after, exactly as the album intends. Crossfades and Auto DJ mixing are in DJ mode.</p>
+      ) : (<>
       <label className="row">
-        <span>{secs === 0 ? (p.dj_mode ? "Crossfade: auto" : "Gapless") : `Crossfade ${secs}s`}</span>
+        <span>{secs === 0 ? "Crossfade: auto" : `Crossfade ${secs}s`}</span>
         <input type="range" className="slider" min={0} max={16} step={1} value={secs}
           style={{ ["--p" as string]: `${(secs / 16) * 100}%` }}
           onChange={(e) => setSecs(+e.target.value)}
@@ -196,17 +199,16 @@ function CrossfadePop({ onClose }: { onClose: () => void }) {
         <input type="checkbox" checked={p.restore_tempo} onChange={(e) => cmd.setRestoreTempo(e.target.checked)} />
         <span>Return to original tempo after mixing</span>
       </label>
+      </>)}
       <label className="row check" title="When the queue runs out, Auto DJ adds songs like the one playing">
         <input type="checkbox" checked={p.radio} onChange={(e) => cmd.setRadio(e.target.checked)} />
         <span>Radio when the queue ends</span>
       </label>
-      <p className="hint">
-        {secs === 0 && !p.dj_mode
-          ? "Tracks play back to back with no gap, exactly as the album intends."
-          : p.sync_mix
+      {p.dj_mode && <p className="hint">
+        {p.sync_mix
             ? `${secs === 0 ? "Auto DJ picks each mix's length (about 16 s, whole bars) and its in and out points from the tracks. " : ""}The outgoing track eases to the next track's BPM, then it drops in on the beat (half/double time aware). Silence at the ends is trimmed.`
             : "Plain crossfade. Silence at the ends is trimmed."}
-      </p>
+      </p>}
     </div>
   );
 }

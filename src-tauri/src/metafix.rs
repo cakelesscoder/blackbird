@@ -601,6 +601,8 @@ pub struct Proposal {
     changes: Vec<Change>,
     cover: Option<CoverChange>,
     note: Option<String>,
+    /// Safe to apply unattended: a confident release, and every song found and matched to it.
+    confident: bool,
 }
 
 /// What applying each change writes: (file, field, value).
@@ -650,7 +652,7 @@ async fn propose(core: &Arc<Core>, album_id: &str, release: Option<String>) -> a
             file: f.as_ref().map(|p| p.strip_prefix(&root).unwrap_or(p).display().to_string()),
         })
         .collect();
-    let mut proposal = Proposal { album_id: album_id.into(), album: album.clone(), artist: artist.clone(), folder: None, tracks, release: None, candidates: Vec::new(), changes: Vec::new(), cover: None, note: None };
+    let mut proposal = Proposal { album_id: album_id.into(), album: album.clone(), artist: artist.clone(), folder: None, tracks, release: None, candidates: Vec::new(), changes: Vec::new(), cover: None, note: None, confident: false };
     if files.iter().all(Option::is_none) {
         proposal.note = Some(format!(
             "Couldn't find this album's files in {}. Is that the folder Navidrome scans? Turning on \"Report real path\" for Deckify in Navidrome's player settings helps it find them.",
@@ -806,6 +808,7 @@ async fn propose(core: &Arc<Core>, album_id: &str, release: Option<String>) -> a
         notes.push(format!("You have {} songs; this release has {}. If that's wrong, pick another release.", songs.len(), rel.tracks.len()));
     }
     proposal.note = (!notes.is_empty()).then(|| notes.join(" "));
+    proposal.confident = missing == 0 && unmatched == 0 && !found.is_empty();
 
     // Cover art: when there's none, or it's small.
     let mut cover = None;
@@ -887,7 +890,7 @@ async fn rescan(core: &Arc<Core>) -> Result<(), String> {
     })
 }
 
-async fn apply(core: &Arc<Core>, album_id: &str, accepted: Vec<String>, cover: bool) -> anyhow::Result<Applied> {
+async fn apply(core: &Arc<Core>, album_id: &str, accepted: Vec<String>, cover: bool, scan: bool) -> anyhow::Result<Applied> {
     let plan = PLANS.lock().as_ref().and_then(|p| p.get(album_id).cloned()).ok_or_else(|| anyhow!("Look the album up again first"))?;
     let mut per_file: HashMap<PathBuf, Vec<(String, Option<String>)>> = HashMap::new();
     for id in &accepted {
@@ -944,7 +947,7 @@ async fn apply(core: &Arc<Core>, album_id: &str, accepted: Vec<String>, cover: b
     }
     let files = record.files.len();
     config::save(&dir.join(format!("{undo_id}.json")), &record)?;
-    let rescan = rescan(core).await;
+    let rescan = if scan { rescan(core).await } else { Ok(()) };
     Ok(Applied { files, cover: cover_done, rescan, undo_id })
 }
 
@@ -985,6 +988,39 @@ async fn undo(core: &Arc<Core>, id: &str) -> anyhow::Result<usize> {
     Ok(n)
 }
 
+// ---------- unattended fixing ----------
+
+#[derive(Serialize)]
+pub struct AutoResult {
+    /// "fixed", "ok" (nothing to change) or "skipped" (needs a person to look).
+    status: &'static str,
+    files: usize,
+    cover: bool,
+    changes: usize,
+    reason: Option<String>,
+}
+
+/// Look an album up and apply what the review dialog would tick by default, plus a better
+/// cover, but only when the match is confident. Doesn't rescan: the caller does once at the end.
+async fn auto_fix(core: &Arc<Core>, album_id: &str) -> anyhow::Result<AutoResult> {
+    let p = propose(core, album_id, None).await?;
+    let skip = |why: String| AutoResult { status: "skipped", files: 0, cover: false, changes: 0, reason: Some(why) };
+    if p.release.is_none() {
+        return Ok(skip(p.note.unwrap_or_else(|| "no confident MusicBrainz match".into())));
+    }
+    if !p.confident {
+        return Ok(skip(p.note.unwrap_or_else(|| "not every song matched the release".into())));
+    }
+    let picked: Vec<String> = p.changes.iter().filter(|c| c.suggested).map(|c| c.id.clone()).collect();
+    let cover = p.cover.is_some();
+    if picked.is_empty() && !cover {
+        return Ok(AutoResult { status: "ok", files: 0, cover: false, changes: 0, reason: None });
+    }
+    let n = picked.len();
+    let r = apply(core, album_id, picked, cover, false).await?;
+    Ok(AutoResult { status: "fixed", files: r.files, cover: r.cover, changes: n, reason: None })
+}
+
 // ---------- library check ----------
 
 #[derive(Serialize, Clone, Debug)]
@@ -999,7 +1035,7 @@ pub struct AlbumIssue {
 
 /// Albums whose server-side data looks incomplete: no genre, no year, no cover, or one album
 /// split in two by inconsistent tags.
-async fn check_library(core: &Arc<Core>) -> anyhow::Result<Vec<AlbumIssue>> {
+async fn all_albums(core: &Arc<Core>) -> anyhow::Result<Vec<Value>> {
     let api = core.api.read().clone().ok_or_else(|| anyhow!("not connected"))?;
     let mut all = Vec::new();
     for page in 0..200 {
@@ -1011,6 +1047,11 @@ async fn check_library(core: &Arc<Core>) -> anyhow::Result<Vec<AlbumIssue>> {
             break;
         }
     }
+    Ok(all)
+}
+
+async fn check_library(core: &Arc<Core>) -> anyhow::Result<Vec<AlbumIssue>> {
+    let all = all_albums(core).await?;
     let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, a) in all.iter().enumerate() {
         by_name.entry(norm(a.get("name").and_then(Value::as_str).unwrap_or(""))).or_default().push(i);
@@ -1083,7 +1124,7 @@ pub async fn metafix_propose(core: S<'_>, album_id: String, release: Option<Stri
 
 #[tauri::command]
 pub async fn metafix_apply(core: S<'_>, album_id: String, changes: Vec<String>, cover: bool) -> R<Applied> {
-    apply(&core, &album_id, changes, cover).await.map_err(err)
+    apply(&core, &album_id, changes, cover, true).await.map_err(err)
 }
 
 #[tauri::command]
@@ -1094,6 +1135,28 @@ pub fn metafix_history() -> Vec<UndoRecord> {
 #[tauri::command]
 pub async fn metafix_undo(core: S<'_>, id: String) -> R<usize> {
     undo(&core, &id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn metafix_auto(core: S<'_>, album_id: String) -> R<AutoResult> {
+    auto_fix(&core, &album_id).await.map_err(err)
+}
+
+/// Every album on the server, for an unattended pass over the whole library.
+#[tauri::command]
+pub async fn metafix_albums(core: S<'_>) -> R<Vec<AlbumIssue>> {
+    let all = all_albums(&core).await.map_err(err)?;
+    Ok(all
+        .iter()
+        .map(|a| AlbumIssue {
+            id: a.get("id").and_then(Value::as_str).unwrap_or("").into(),
+            name: a.get("name").and_then(Value::as_str).unwrap_or("").into(),
+            artist: a.get("artist").and_then(Value::as_str).unwrap_or("").into(),
+            year: a.get("year").and_then(Value::as_u64).filter(|y| *y > 0),
+            cover_art: a.get("coverArt").and_then(Value::as_str).map(String::from),
+            issues: Vec::new(),
+        })
+        .collect())
 }
 
 #[tauri::command]

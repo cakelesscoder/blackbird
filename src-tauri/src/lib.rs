@@ -250,6 +250,8 @@ pub fn run() {
             metafix::metafix_history,
             metafix::metafix_undo,
             metafix::metafix_check,
+            metafix::metafix_auto,
+            metafix::metafix_albums,
             metafix::server_rescan,
             updater::update_status,
             updater::update_check,

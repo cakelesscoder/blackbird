@@ -168,6 +168,7 @@ export interface MetaProposal {
 }
 export interface MetaApplied { files: number; cover: boolean; rescan: { Ok: null } | { Err: string }; undo_id: string }
 export interface MetaUndo { id: string; when: number; album: string; artist: string; files: { path: string }[] }
+export interface MetaAuto { status: "fixed" | "ok" | "skipped"; files: number; cover: boolean; changes: number; reason: string | null }
 export interface AlbumIssue { id: string; name: string; artist: string; year: number | null; cover_art: string | null; issues: string[] }
 export interface UpdateRelease { version: string; name: string; notes: string; url: string; published: string; asset: { name: string; url: string; size: number; sha256: string | null } | null }
 export interface UpdateStatus {
@@ -344,6 +345,8 @@ export const cmd = {
   metafixHistory: () => invoke<MetaUndo[]>("metafix_history"),
   metafixUndo: (id: string) => invoke<number>("metafix_undo", { id }),
   metafixCheck: () => invoke<AlbumIssue[]>("metafix_check"),
+  metafixAuto: (albumId: string) => invoke<MetaAuto>("metafix_auto", { albumId }),
+  metafixAlbums: () => invoke<AlbumIssue[]>("metafix_albums"),
   serverRescan: () => invoke<void>("server_rescan"),
   updateStatus: () => invoke<UpdateStatus>("update_status"),
   updateCheck: () => invoke<UpdateStatus>("update_check"),

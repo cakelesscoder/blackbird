@@ -149,7 +149,7 @@ export function Settings() {
             </div>
             <span className="dim small">to −14 LUFS</span>
           </div>
-          {slider("Crossfade", player.crossfade, 0, 16, 1, (v) => cmd.setCrossfade(v, player.sync_mix), (v) => (v ? `${v}s` : player.dj_mode ? "Auto (DJ mode: ~16 s, points picked per track)" : "Gapless"))}
+          {slider("Crossfade", player.crossfade, 0, 16, 1, (v) => cmd.setCrossfade(v, player.sync_mix), (v) => (v ? `${v}s (DJ mode only; Listen is always gapless)` : "Auto (DJ mode: ~16 s, points picked per track; Listen is always gapless)"))}
           <label className="set-row check">
             <input type="checkbox" checked={player.sync_mix} onChange={(e) => cmd.setCrossfade(player.crossfade, e.target.checked)} />
             <span>Beat-match crossfades <span className="dim small">(the outgoing track eases to the next track's BPM, then it drops in on the beat, half/double time aware. Turn on KEY lock to stop big ramps shifting pitch.)</span></span>

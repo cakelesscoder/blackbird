@@ -350,20 +350,21 @@ impl Player {
         h.finish()
     }
 
-    /// Crossfade length the Auto DJ works with. 0 in the setting means automatic: in DJ mode
-    /// a ~16 s mix (rounded to whole bars, points picked from the tracks), gapless when listening.
+    /// Crossfade length the Auto DJ works with. Listen mode is always gapless: every song plays
+    /// to its real end and the next starts on the following sample. In DJ mode, 0 in the setting
+    /// means automatic: a ~16 s mix (rounded to whole bars, points picked from the tracks).
     fn mix_secs(&self) -> f64 {
-        if self.settings.crossfade >= 0.5 {
-            self.settings.crossfade as f64
-        } else if self.settings.dj_mode {
-            AUTO_MIX_SECS
-        } else {
+        if !self.settings.dj_mode {
             0.0
+        } else if self.settings.crossfade >= 0.5 {
+            self.settings.crossfade as f64
+        } else {
+            AUTO_MIX_SECS
         }
     }
 
     fn wants_analysis(&self) -> bool {
-        self.settings.dj_mode || self.settings.crossfade > 0.0
+        self.settings.dj_mode
     }
 
     fn new(settings: Settings) -> Self {

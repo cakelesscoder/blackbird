@@ -1328,6 +1328,11 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .metafix-album-meta { min-width: 0; }
 .metafix-album-meta a { cursor: pointer; font-weight: 600; }
 .metafix-tags { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.metafix-auto { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
+.metafix-auto > span { flex: 1 1 300px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.metafix-autolog { margin: 0 0 14px; display: grid; gap: 4px; }
+.metafix-autolog summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.metafix-autolog .metafix-hrow a { cursor: pointer; }
 .metafix-history { display: grid; gap: 4px; margin-top: 6px; }
 .metafix-hrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: .92em; }
 
