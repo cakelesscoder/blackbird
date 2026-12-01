@@ -169,7 +169,7 @@ svg { width:22px; height:22px; fill:currentColor; }
 
 <div class="top"><img src="/icon.png" alt=""><span class="t">Deckify</span><span class="host"><span class="dot" id="dot"></span>{{HOST}}</span></div>
 
-<div class="safari" id="safari" hidden><span>Works best in Safari (audio keeps playing, add to Home Screen).</span><a id="safarigo" href="#">Open in Safari</a><button class="x" id="safarix" aria-label="Dismiss">✕</button></div>
+<div class="safari" id="safari" hidden><span id="safaritext">Works best in Safari (audio keeps playing, add to Home Screen).</span><a id="safarigo" href="#">Open in Safari</a><button class="x" id="safarix" aria-label="Dismiss">✕</button></div>
 
 <div class="now">
   <div class="bg" id="bg"></div>
@@ -261,11 +261,39 @@ const $ = (id) => document.getElementById(id);
   const other = /CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|GSA\/|DuckDuckGo|YaBrowser|Mercury|FBAN|FBAV|Instagram|Snapchat|Line\/|LinkedInApp|Twitter|WhatsApp/.test(ua) || !/Safari\//.test(ua);
   if (ios && other && !navigator.standalone) {
     const page = location.origin + "/?k=" + encodeURIComponent(KEY) + location.hash;
-    const safari = "x-safari-" + page;
-    $("safarigo").href = safari;
-    if (!sessionStorage.getItem("deckify-safari-tried")) {
-      sessionStorage.setItem("deckify-safari-tried", "1");
-      location.href = safari;
+    if (location.protocol === "https:") {
+      // iOS only has a hand-off link for https pages ("x-safari-https://...").
+      const safari = "x-safari-" + page;
+      $("safarigo").href = safari;
+      if (!sessionStorage.getItem("deckify-safari-tried")) {
+        sessionStorage.setItem("deckify-safari-tried", "1");
+        location.href = safari;
+      }
+    } else {
+      // Plain http (the share page on a home network): there's no link that opens Safari
+      // ("x-safari-http" isn't a thing, and iOS says no app can open it), so offer the link
+      // to copy into Safari instead.
+      $("safaritext").textContent = "Works best in Safari (audio keeps playing, add to Home Screen): copy this link and paste it into Safari.";
+      const go = $("safarigo");
+      go.textContent = "Copy link";
+      go.href = page;
+      go.onclick = (e) => {
+        e.preventDefault();
+        // (The clipboard API needs https; a selected text field works everywhere.)
+        const t = document.createElement("textarea");
+        t.value = page;
+        t.setAttribute("readonly", "");
+        t.style.cssText = "position:fixed;opacity:0;top:0;left:0";
+        document.body.appendChild(t);
+        t.select();
+        t.setSelectionRange(0, page.length);
+        let ok = false;
+        try { ok = document.execCommand("copy"); } catch {}
+        t.remove();
+        if (!ok && navigator.clipboard) navigator.clipboard.writeText(page).then(() => toast("Link copied: paste it into Safari"), () => prompt("Copy this link into Safari:", page));
+        else if (ok) toast("Link copied: paste it into Safari");
+        else prompt("Copy this link into Safari:", page);
+      };
     }
     if (!sessionStorage.getItem("deckify-safari-hide")) $("safari").hidden = false;
     $("safarix").onclick = () => { $("safari").hidden = true; sessionStorage.setItem("deckify-safari-hide", "1"); };
