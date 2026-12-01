@@ -785,7 +785,7 @@ pub fn debug_cast_video(core: S<'_>, on: bool) -> R<Option<String>> {
     let base = crate::share::ensure_server(core.inner()).map_err(|e| format!("{e:#}"))?;
     let _hold = crate::livestream::Hub::hold(core.inner());
     std::mem::forget(_hold);
-    *v = Some(crate::castvideo::start(core.inner(), &base.origin, &base.token).map_err(|e| format!("{e:#}"))?);
+    *v = Some(crate::castvideo::start(core.inner(), &base.origin, &base.token, Some(format!("{}/?k={}", base.origin, base.token))).map_err(|e| format!("{e:#}"))?);
     Ok(Some(format!("{}/hls/{}/live.m3u8", base.origin, base.token)))
 }
 

@@ -35,6 +35,8 @@ pub struct Share {
     running: Mutex<Option<Arc<Running>>>,
     /// Guests (the QR link) are allowed in. Off while only casting.
     guests: AtomicBool,
+    /// Guests were let in by casting (not by the user), so casting closes it again.
+    cast_opened: AtomicBool,
     perms: Mutex<Perms>,
     clients: Mutex<HashMap<IpAddr, (Instant, String)>>,
 }
@@ -103,6 +105,7 @@ pub fn status(core: &Core) -> ShareStatus {
 
 pub fn start(core: &Arc<Core>) -> anyhow::Result<ShareStatus> {
     ensure_server(core)?;
+    core.share.cast_opened.store(false, Ordering::Release); // the user's now: casting leaves it on
     core.share.guests.store(true, Ordering::Release);
     remember(core, true);
     Ok(status(core))
@@ -117,6 +120,24 @@ pub fn stop(core: &Arc<Core>) {
         if let Some(r) = core.share.running.lock().take() {
             r.server.unblock();
         }
+    }
+}
+
+/// Casting opens the share page to guests (the TV shows its QR code). Returns its link.
+pub fn open_for_cast(core: &Arc<Core>) -> anyhow::Result<String> {
+    let r = ensure_server(core)?;
+    if !core.share.guests.swap(true, Ordering::AcqRel) {
+        core.share.cast_opened.store(true, Ordering::Release);
+    }
+    Ok(format!("{}/?k={}", r.origin, r.token))
+}
+
+/// Casting stopped: close the share page again if casting was what opened it (and sharing
+/// wasn't switched on meanwhile).
+pub fn end_cast(core: &Arc<Core>) {
+    if core.share.cast_opened.swap(false, Ordering::AcqRel) && !core.player.lock().settings.share_on {
+        core.share.guests.store(false, Ordering::Release);
+        core.share.clients.lock().clear();
     }
 }
 

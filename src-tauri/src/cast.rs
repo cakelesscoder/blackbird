@@ -163,6 +163,9 @@ pub fn discover(core: &Core, wait: Duration) -> anyhow::Result<Vec<Device>> {
     Ok(found)
 }
 
+/// Counts cast sessions, so one that's ending doesn't undo what a newer one set up.
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()> {
     let dev = core.cast.devices.lock().iter().find(|d| d.id == id).cloned().ok_or_else(|| anyhow!("device not found; search again"))?;
     stop(core);
@@ -176,7 +179,13 @@ pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()>
     std::thread::Builder::new()
         .name("cast".into())
         .spawn(move || {
-            let r = session(&core, &dev, &base, mute_local, rx);
+            // Guests can join the mix while it's cast (the TV shows the QR code).
+            let gen = GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+            let join = crate::share::open_for_cast(&core).ok();
+            let r = session(&core, &dev, &base, mute_local, rx, join.as_deref());
+            if GENERATION.load(std::sync::atomic::Ordering::Acquire) == gen {
+                crate::share::end_cast(&core);
+            }
             core.engine.lock().local_mute = false;
             set_status(&core, |s| match r {
                 Ok(()) => {
@@ -234,14 +243,14 @@ fn media(url: &str, mime: &str, base: &crate::share::Running) -> Value {
     json!({ "contentId": url, "contentType": mime, "streamType": "BUFFERED", "metadata": meta })
 }
 
-fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_local: bool, ctl: Receiver<Ctl>) -> anyhow::Result<()> {
+fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_local: bool, ctl: Receiver<Ctl>, join: Option<&str>) -> anyhow::Result<()> {
     // Start buffering the mix now, so the speaker gets a few seconds' cushion when it connects
     // (and again whenever it reconnects for new song details).
     let _hold = crate::livestream::Hub::hold(core);
     // TVs get a now-playing video (started first: it needs a few seconds to have segments).
     let mut video = None;
     if dev.video && core.player.lock().settings.cast_video {
-        match crate::castvideo::start(core, &base.origin, &base.token) {
+        match crate::castvideo::start(core, &base.origin, &base.token, join.map(str::to_string)) {
             Ok(v) => video = Some(v),
             Err(e) => set_status(core, |s| s.note = Some(format!("{e:#}"))),
         }
@@ -377,7 +386,7 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
             }
             Ok(Ctl::Video(on)) if dev.video && on != video.is_some() => {
                 if on {
-                    match crate::castvideo::start(core, &base.origin, &base.token) {
+                    match crate::castvideo::start(core, &base.origin, &base.token, join.map(str::to_string)) {
                         Ok(mut v) => {
                             // Give it a moment to have segments (the sound carries on meanwhile).
                             let until = Instant::now() + Duration::from_secs(15);

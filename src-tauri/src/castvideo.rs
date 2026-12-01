@@ -128,8 +128,9 @@ impl Drop for Video {
     }
 }
 
-/// Start drawing and encoding. `origin` and `key` are the share server's, for the audio.
-pub fn start(core: &Arc<Core>, origin: &str, key: &str) -> anyhow::Result<Video> {
+/// Start drawing and encoding. `origin` and `key` are the share server's, for the audio;
+/// `join` is the share page, shown as a QR code so people can join the mix.
+pub fn start(core: &Arc<Core>, origin: &str, key: &str, join: Option<String>) -> anyhow::Result<Video> {
     let ffmpeg = ffmpeg().ok_or_else(|| anyhow!("ffmpeg isn't installed, so TVs get sound only (install ffmpeg to send video)"))?;
     let dir = std::env::temp_dir().join(format!("deckify-cast-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -166,16 +167,17 @@ pub fn start(core: &Arc<Core>, origin: &str, key: &str) -> anyhow::Result<Video>
     let thread = std::thread::Builder::new()
         .name("cast-video".into())
         .spawn(move || {
-            let _ = draw_loop(&core2, stdin, &stop2);
+            let _ = draw_loop(&core2, stdin, &stop2, join.as_deref());
         })?;
     Ok(Video { child, dir, stop, thread: Some(thread) })
 }
 
 /// Draw frames and feed them to ffmpeg in real time (repeating a frame to keep the picture's
 /// clock with the sound's if drawing ever falls behind).
-fn draw_loop(core: &Arc<Core>, mut out: ChildStdin, stop: &AtomicBool) -> anyhow::Result<()> {
+fn draw_loop(core: &Arc<Core>, mut out: ChildStdin, stop: &AtomicBool, join: Option<&str>) -> anyhow::Result<()> {
     let fonts = Fonts::get();
-    let mut scene = Scene::build(String::new(), None, &[], None, &fonts);
+    let qr = join.and_then(qr_modules);
+    let mut scene = Scene::build(String::new(), None, &[], None, &fonts, qr.as_ref());
     let mut frame = Pixmap::new(W, H).ok_or_else(|| anyhow!("no frame"))?;
     let mut viz_buf = Box::new([0f32; crate::audio::engine::VIZ_N]);
     let mut spectrum: Option<(u32, crate::audio::spectrum::Spectrum)> = None;
@@ -244,7 +246,7 @@ fn draw_loop(core: &Arc<Core>, mut out: ChildStdin, stop: &AtomicBool) -> anyhow
         let cover = cover_id.as_ref().and_then(|id| covers.lock().get(id).cloned().flatten());
         let key = format!("{:?}|{:?}|{}", song.as_ref().map(|s| &s.id), next.iter().map(|s| &s.id).collect::<Vec<_>>(), cover.is_some());
         if key != scene.key {
-            scene = Scene::build(key, song.as_ref(), &next, cover.as_deref(), &fonts);
+            scene = Scene::build(key, song.as_ref(), &next, cover.as_deref(), &fonts, qr.as_ref());
         }
 
         frame.data_mut().copy_from_slice(scene.base.data());
@@ -283,7 +285,7 @@ struct Scene {
 
 impl Scene {
     /// Everything that only changes with the song: backdrop, cover, words, up next.
-    fn build(key: String, song: Option<&Song>, next: &[Song], cover: Option<&image::RgbaImage>, f: &Fonts) -> Scene {
+    fn build(key: String, song: Option<&Song>, next: &[Song], cover: Option<&image::RgbaImage>, f: &Fonts, qr: Option<&Qr>) -> Scene {
         let mut px = Pixmap::new(W, H).unwrap();
         let (accent, accent2) = cover.map(palette).unwrap_or(([139, 124, 255], [79, 209, 197]));
         // Backdrop: the cover shrunk to a few pixels and stretched back (a cheap, deep blur),
@@ -326,27 +328,41 @@ impl Scene {
             }
         }
 
+        // "Scan to join the mix", top right; the words beside it make room.
+        let text_w = match qr {
+            Some(q) => {
+                let qx = W as f32 - PAD - QR_BOX;
+                draw_qr(&mut px, q, qx, cy);
+                let cap = "Scan to join the mix";
+                let cw = f.measure(&f.bold, cap, 15.0);
+                f.draw(&mut px, &f.bold, cap, 15.0, qx + (QR_BOX - cw) / 2.0, cy + QR_BOX + 24.0, [255, 255, 255, 200], QR_BOX + 40.0);
+                COL_W - QR_BOX - 36.0
+            }
+            None => COL_W,
+        };
+        let short = |y: f32| if y < cy + QR_BOX + 40.0 { text_w } else { COL_W };
+
         // Words.
         let white = [255, 255, 255, 255];
         let dim = [255, 255, 255, 170];
         let mut y = cy + 34.0;
-        f.draw(&mut px, &f.bold, "DECKIFY", 20.0, COL_X, y, [accent[0], accent[1], accent[2], 255], COL_W);
+        f.draw(&mut px, &f.bold, "DECKIFY", 20.0, COL_X, y, [accent[0], accent[1], accent[2], 255], short(y));
         y += 72.0;
         let title = song.map(|s| s.title.as_str()).unwrap_or("Nothing playing");
-        let lines = f.wrap(&f.bold, title, 52.0, COL_W, 2);
+        let lines = f.wrap(&f.bold, title, 52.0, short(y + 62.0), 2);
         for l in &lines {
-            f.draw(&mut px, &f.bold, l, 52.0, COL_X, y, white, COL_W);
+            f.draw(&mut px, &f.bold, l, 52.0, COL_X, y, white, short(y));
             y += 62.0;
         }
         if let Some(s) = song {
             if let Some(a) = &s.artist {
                 y += 2.0;
-                f.draw(&mut px, &f.regular, a, 32.0, COL_X, y, white, COL_W);
+                f.draw(&mut px, &f.regular, a, 32.0, COL_X, y, white, short(y));
                 y += 42.0;
             }
             if let Some(al) = &s.album {
                 let year = s.extra.get("year").and_then(Value::as_u64).map(|y| format!(" · {y}")).unwrap_or_default();
-                f.draw(&mut px, &f.regular, &format!("{al}{year}"), 24.0, COL_X, y, dim, COL_W);
+                f.draw(&mut px, &f.regular, &format!("{al}{year}"), 24.0, COL_X, y, dim, short(y));
             }
         }
 
@@ -398,6 +414,44 @@ fn draw_live(px: &mut Pixmap, s: &Scene, f: &Fonts, pos: f64, len: f64, mixing: 
         let c = [0, 1, 2].map(|j| (s.accent[j] as f32 + (s.accent2[j] as f32 - s.accent[j] as f32) * k) as u8);
         let x = PAD + i as f32 * (bw + gap);
         fill(px, &rounded(x, bottom - h, bw, h, (bw / 2.0).min(3.0)), c, 230);
+    }
+}
+
+const QR_BOX: f32 = 132.0;
+
+/// A QR code's modules (dark = true), row by row, and its width.
+struct Qr {
+    width: usize,
+    dark: Vec<bool>,
+}
+
+fn qr_modules(text: &str) -> Option<Qr> {
+    let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::M).ok()?;
+    let width = code.width();
+    let dark = code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect();
+    Some(Qr { width, dark })
+}
+
+/// Black modules on a white rounded card (with the quiet zone phones need), whole pixels
+/// per module so it stays sharp after encoding.
+fn draw_qr(px: &mut Pixmap, q: &Qr, x: f32, y: f32) {
+    fill(px, &rounded(x, y, QR_BOX, QR_BOX, 12.0), [255, 255, 255], 255);
+    let m = ((QR_BOX - 16.0) / q.width as f32).floor().max(1.0);
+    let size = m * q.width as f32;
+    let (ox, oy) = ((x + (QR_BOX - size) / 2.0).round(), (y + (QR_BOX - size) / 2.0).round());
+    let mut p = PathBuilder::new();
+    for r in 0..q.width {
+        for c in 0..q.width {
+            if q.dark[r * q.width + c] {
+                if let Some(rect) = Rect::from_xywh(ox + c as f32 * m, oy + r as f32 * m, m, m) {
+                    p.push_rect(rect);
+                }
+            }
+        }
+    }
+    if let Some(path) = p.finish() {
+        let paint = Paint { shader: Shader::SolidColor(Color::from_rgba8(10, 10, 14, 255)), anti_alias: false, ..Default::default() };
+        px.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
     }
 }
 
@@ -627,7 +681,8 @@ mod tests {
         extra.insert("year".into(), 2003.into());
         let song = Song { id: "1".into(), title: "Breakfast With Blockhead".into(), artist: Some("Aesop Rock".into()), album: Some("Float".into()), duration: Some(200.0), suffix: None, extra };
         let next = vec![song.clone(), song.clone()];
-        let scene = Scene::build("k".into(), Some(&song), &next, None, &fonts);
+        let qr = qr_modules("http://192.168.0.100:7312/?k=abcdefghjk");
+        let scene = Scene::build("k".into(), Some(&song), &next, None, &fonts, qr.as_ref());
         let mut frame = Pixmap::new(W, H).unwrap();
         frame.data_mut().copy_from_slice(scene.base.data());
         let mut level = [0f32; BANDS];
