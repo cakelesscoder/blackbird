@@ -333,6 +333,7 @@ export const cmd = {
   setMixPlay: (play: "full" | "medium" | "short" | "varied") => invoke("set_mix_play", { play }),
   setMixStems: (on: boolean) => invoke("set_mix_stems", { on }),
   setMixLive: (on: boolean) => invoke("set_mix_live", { on }),
+  radioStation: () => invoke("radio_station"),
   setRadio: (on: boolean) => invoke("set_radio", { on }),
   setCastReload: (on: boolean) => invoke("set_cast_reload", { on }),
   setCastSmooth: (on: boolean) => invoke("set_cast_smooth", { on }),
@@ -454,19 +455,15 @@ export interface MidiStatus {
 
 /** Shuffle and play: a random order that, where the songs are analysed, is arranged so each
  *  transition is close in tempo and key (unanalysed songs are shuffled in after them). */
-/** Start a radio station: a few of `seeds` (shuffled, in a mixable order) play first and set
- *  the station's sound, then Auto DJ's radio carries on with similar songs. `radioOn` is the
- *  current radio setting (it's switched on if it was off). */
-export async function startRadio(seeds: Song[], radioOn: boolean, n = 3) {
-  const a = [...seeds];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  const pick = a.slice(0, Math.max(1, n));
-  await cmd.playQueue(pick.length > 1 ? await cmd.flowOrder(pick).catch(() => pick) : pick, 0);
+/** Start a station: one song from `seeds` (a song, or one picked from an album or artist)
+ *  plays now, and radio builds a full queue of similar music after it straight away.
+ *  `_radioOn` is unused: starting a station always switches radio on. */
+export async function startRadio(seeds: Song[], _radioOn?: boolean) {
+  const seed = seeds[Math.floor(Math.random() * seeds.length)];
+  if (!seed) return;
+  await cmd.playQueue([seed], 0);
   await cmd.setAuto(true);
-  if (!radioOn) await cmd.setRadio(true);
+  await cmd.radioStation();
 }
 
 export async function playShuffled(songs: Song[], limit?: number) {

@@ -251,7 +251,7 @@ export function ArtistView({ id }: { id: string }) {
     const seeds = top.data?.length ? top.data.slice(0, 8) : (fullAlbums ?? (await Promise.all(albums.slice(0, 6).map((a) => getAlbum(a.id))))).flatMap((al) => (al.song ?? []) as Song[]);
     if (!seeds.length) return;
     await startRadio(seeds, useApp.getState().player?.radio ?? false);
-    useApp.getState().toast(`${data.name} radio: a few of their songs, then similar artists`);
+    useApp.getState().toast(`${data.name} radio: building a station of them and similar artists`);
   };
   const years = albums.map((a) => a.year).filter(Boolean) as number[];
   const span = years.length ? (Math.min(...years) === Math.max(...years) ? `${years[0]}` : `${Math.min(...years)}–${Math.max(...years)}`) : "";
@@ -373,7 +373,7 @@ export function AlbumView({ id }: { id: string }) {
             <button className="btn accent" onClick={() => cmd.playQueue(songs, 0)}><IPlay size={14} /> Play</button>
             <button className="btn" onClick={() => playShuffled(songs)}><IShuffle size={14} /> Shuffle</button>
             <button className="btn" disabled={!songs.length} title="A few songs from this album, then Auto DJ carries on with similar music"
-              onClick={async () => { await startRadio(songs, useApp.getState().player?.radio ?? false); useApp.getState().toast(`${data.name} radio: a few of its songs, then similar music`); }}>
+              onClick={async () => { await startRadio(songs, useApp.getState().player?.radio ?? false); useApp.getState().toast(`${data.name} radio: building a station of similar music`); }}>
               <IMix size={14} /> Radio
             </button>
             <button className="btn" onClick={() => cmd.queueAdd(songs)}>Add to queue</button>

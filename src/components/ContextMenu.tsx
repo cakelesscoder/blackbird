@@ -124,10 +124,10 @@ export function ContextMenu() {
     toast(`Created "${name}" with ${s.length} track${s.length === 1 ? "" : "s"}`);
   });
   const startRadio = withSongs(async (s) => {
-    // A song seeds the station by itself; an album or artist with a few of its songs.
+    // A song seeds the station; an album or artist starts it from one of its songs.
     await startRadioFrom(one && !m.album && !m.artist ? [s[0]] : s, radioOn);
     const name = m.album ? m.album.name : m.artist ? m.artist.name : `"${s[0].title}"`;
-    toast(`${name} radio: a few of its songs, then similar ones follow`);
+    toast(`${name} radio: building a station of similar music`);
   });
 
   return (

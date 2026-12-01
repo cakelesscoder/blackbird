@@ -795,6 +795,11 @@ pub fn cast_mute_local(core: S<'_>, on: bool) {
 }
 
 #[tauri::command]
+pub fn radio_station(core: S<'_>) {
+    core.radio_station()
+}
+
+#[tauri::command]
 pub fn set_radio(core: S<'_>, on: bool) {
     core.set_radio(on)
 }
