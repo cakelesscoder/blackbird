@@ -207,8 +207,14 @@ impl Deck {
     /// How far (in source frames) the audible output lags the read position while key-locked.
     fn ks_lag_frames(&self) -> f64 {
         if self.keylock_active() {
-            // latency is in output frames; it covers rate x as much source material
-            self.ks_latency as f64 * self.rate() * self.src_rate() / self.out_rate_hint
+            // Latency, plus what's left of the current block (the source is read a block at a
+            // time, so without it the position would stand still and then jump every block,
+            // and loop pads locked to it would play stair-stepped and crushed). In output
+            // frames; each covers rate x as much source material.
+            // `ks_frac` is input owed to the next block (whole frames are read), so it counts
+            // as already played.
+            let unplayed = self.ks_len.saturating_sub(self.ks_pos);
+            ((self.ks_latency + unplayed) as f64 * self.rate() - self.ks_frac) * self.src_rate() / self.out_rate_hint
         } else {
             0.0
         }
@@ -2762,9 +2768,33 @@ mod tests {
         let read = e.decks[0].pos / sr as f64;
         assert!((read - 3.3).abs() < 0.03, "tempo: read {read}s after 3 s");
         // ...and the reported (audible) position allows for the stretcher's latency.
-        let lag = e.decks[0].ks_latency as f64 * 1.1 / sr as f64;
+        let d = &e.decks[0];
+        let lag = ((d.ks_latency + d.ks_len - d.ks_pos) as f64 * 1.1 - d.ks_frac) / sr as f64;
         let p = e.decks[0].pos_secs();
         assert!((p - (read - lag)).abs() < 1e-9 && lag > 0.0 && lag < 0.25, "audible {p}, lag {lag}");
+    }
+
+    #[test]
+    fn keylocked_position_moves_every_frame() {
+        // Loop pads lock to this position sample by sample: it mustn't stand still for a
+        // stretcher block and then jump.
+        let sr = 48000u32;
+        let mut e = Engine::new(sr);
+        e.load(0, tone_track(10.0, sr), 1);
+        e.set_tempo(0, 1.1);
+        e.set_keylock(0, Some(Box::new(signalsmith_stretch::Stretch::preset_default(2, sr))));
+        e.play(0);
+        run(&mut e, 0.5);
+        let want = 1.1 / sr as f64;
+        let mut last = e.decks[0].pos_secs();
+        let mut frame = [0f32; 2];
+        for _ in 0..4 * KS_BLOCK {
+            e.render(&mut frame, 2);
+            let p = e.decks[0].pos_secs();
+            let step = p - last;
+            assert!((step - want).abs() < want * 0.01, "step {step}, want {want}");
+            last = p;
+        }
     }
 
     #[test]
