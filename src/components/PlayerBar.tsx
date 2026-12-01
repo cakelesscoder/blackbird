@@ -173,13 +173,13 @@ function Volume() {
   );
 }
 
-function CrossfadePop({ onClose }: { onClose: () => void }) {
+function CrossfadePop({ onClose, down = false }: { onClose: () => void; down?: boolean }) {
   const p = useApp((s) => s.player);
   const [secs, setSecs] = useState(p?.crossfade ?? 0);
   useEffect(() => setSecs(p?.crossfade ?? 0), [p?.crossfade]);
   if (!p) return null;
   return (
-    <div className="popover xf-pop" onPointerLeave={onClose}>
+    <div className={`popover xf-pop ${down ? "down" : ""}`} onPointerLeave={onClose}>
       <div className="pop-title">Transitions</div>
       {!p.dj_mode ? (
         <p className="hint">Listen mode is gapless: every song plays to its end and the next one starts straight after, exactly as the album intends. Crossfades and Auto DJ mixing are in DJ mode.</p>
@@ -234,12 +234,48 @@ function DjBar() {
       </div>
       <MiniDeck deck={1} />
       <div className="pb-right djb-right">
+        <PlayModes />
         <button className={`icon-btn ${queueOpen ? "on" : ""}`} title="Queue" onClick={() => toggle("queue")}>
           <IQueue size={16} />
         </button>
         <CastButton />
         <ShareButton />
         <Volume />
+      </div>
+    </div>
+  );
+}
+
+/** Shuffle, repeat, radio and the transitions popover, for DJ mode (Listen mode has its own
+ *  in the transport). Radio says when repeat or shuffle is stopping it from adding songs. */
+export function PlayModes({ up = true }: { up?: boolean }) {
+  const m = useApp(useShallow((s) => (s.player ? { shuffle: s.player.shuffle, repeat: s.player.repeat, radio: s.player.radio, mix: s.player.mix_secs } : null)));
+  const [xfOpen, setXfOpen] = useState(false);
+  if (!m) return null;
+  const order: Repeat[] = ["off", "all", "one"];
+  const blocked = m.radio && (m.repeat !== "off" || m.shuffle);
+  const radioTitle = !m.radio
+    ? "Radio is off: the queue stops when it runs out. Click to keep it going with similar songs."
+    : blocked
+      ? `Radio is on but isn't adding songs while ${m.repeat !== "off" ? `repeat (${m.repeat})` : "shuffle"} is on. Turn that off, or click to switch radio off.`
+      : "Radio: keeps about 50 songs queued with similar music. Click to switch off.";
+  return (
+    <div className={`play-modes ${up ? "" : "down"}`}>
+      <button className={`icon-btn ${m.shuffle ? "on" : ""}`} title={`Shuffle ${m.shuffle ? "on" : "off"}`} onClick={() => cmd.setShuffle(!m.shuffle)}>
+        <IShuffle size={15} />
+      </button>
+      <button className={`icon-btn ${m.repeat !== "off" ? "on" : ""}`} title={`Repeat: ${m.repeat} (click to change)`} onClick={() => cmd.setRepeat(order[(order.indexOf(m.repeat) + 1) % 3])}>
+        <IRepeat size={15} />
+        {m.repeat === "one" && <span className="badge-1">1</span>}
+      </button>
+      <button className={`text-btn radio-btn ${m.radio ? "on" : ""} ${blocked ? "blocked" : ""}`} title={radioTitle} onClick={() => cmd.setRadio(!m.radio)}>
+        Radio{blocked ? " ⚠" : ""}
+      </button>
+      <div className="pop-anchor">
+        <button className={`icon-btn ${xfOpen ? "on" : ""}`} title="Transitions: crossfade length, beat-matching, radio" onClick={() => setXfOpen(!xfOpen)}>
+          <IMix size={16} />
+        </button>
+        {xfOpen && <CrossfadePop onClose={() => setXfOpen(false)} down={!up} />}
       </div>
     </div>
   );

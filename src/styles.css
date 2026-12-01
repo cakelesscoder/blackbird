@@ -1352,3 +1352,9 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .q-artist:hover { background: var(--panel-2); }
 .q-artist-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-artist .icon-btn:hover { color: #e56; }
+
+.play-modes { display: flex; align-items: center; gap: 2px; position: relative; }
+.play-modes .radio-btn { font-size: .85em; padding: 2px 6px; border-radius: 6px; opacity: .65; }
+.play-modes .radio-btn.on { opacity: 1; color: var(--accent); }
+.play-modes .radio-btn.blocked { color: #e5a43b; }
+.autodj .play-modes { margin-left: 4px; }

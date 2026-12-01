@@ -1343,11 +1343,19 @@ impl Core {
     /// Re-apply normalisation to whatever is loaded (after a settings change).
     /// The queue now holds a station's seed: radio builds it out to a full station right away
     /// (and keeps it that long) instead of waiting until it's nearly played out.
-    pub fn radio_station(&self) {
+    pub fn radio_station(self: &Arc<Self>) {
+        // A station never runs out, and radio only adds to a queue that plays through once:
+        // with repeat or shuffle left on it would never fill, and the seed would play on a loop.
+        self.set_shuffle(false);
         let mut p = self.player.lock();
+        p.repeat = Repeat::Off;
+        p.settings.repeat = "off".into();
         p.radio_target = RADIO_FILL;
         p.radio_hold = false;
+        // The seed may have seeded radio before; it must be free to seed this station.
+        p.radio_seed = None;
         p.settings.radio = true;
+        self.revalidate_next(&mut p);
         drop(p);
         self.save_settings();
         self.emit_player();

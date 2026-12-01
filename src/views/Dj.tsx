@@ -8,6 +8,7 @@ import { Fader } from "../components/Fader";
 import { JogWheel, grabBoth, pointerSteps, setScrubLink, useScratch, useScrubLink } from "../components/JogWheel";
 import { TrackTable } from "../components/TrackTable";
 import { QueueList } from "../components/QueueList";
+import { PlayModes } from "../components/PlayerBar";
 import { INext, IPause, IPlay, ISearch } from "../components/Icons";
 import { confirmBox } from "../lib/playlists";
 import { SimpleMix } from "./SimpleMix";
@@ -1068,6 +1069,7 @@ function Mixer({ auto }: { auto: boolean }) {
           Auto DJ {auto ? "on" : "off"}
         </button>
         <GenreFocusChip />
+        <PlayModes up={false} />
         {auto && <AutoStatus transitioning={transitioning} />}
       </div>
     </div>
