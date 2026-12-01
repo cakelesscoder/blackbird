@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { cmd, Lyrics, Song } from "../lib/api";
 import { livePos, useApp, useEngine } from "../lib/store";
 import { coverUrl } from "../lib/util";
-import { extractArtColors, useViz, VIZ_STYLES, VizCfg } from "../lib/viz";
+import { ALL_STYLES, CLASSIC, CLASSIC_STYLES, extractArtColors, useViz, VIZ_STYLES, VizCfg, VizStyle } from "../lib/viz";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { bassLevel, Visualizer } from "./Visualizer";
 import { SeekBar } from "./PlayerBar";
 import { QueueList } from "./QueueList";
@@ -78,13 +79,65 @@ function NowPlaying() {
     return () => clearTimeout(t);
   }, [closing]);
 
+  const full = viz.full || CLASSIC.has(viz.style);
+  // Step through every style (staying full screen when it is).
+  const stepStyle = (d: number) => {
+    const v = useViz.getState();
+    const i = ALL_STYLES.indexOf(v.style);
+    const style = ALL_STYLES[(i + d + ALL_STYLES.length) % ALL_STYLES.length];
+    v.set({ style, full: v.full || CLASSIC.has(v.style) });
+  };
+  const toggleFull = () => {
+    const v = useViz.getState();
+    if (full) v.set({ full: false, ...(CLASSIC.has(v.style) ? { style: "radial" as VizStyle } : {}) });
+    else v.set({ full: true });
+  };
+
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.stopPropagation(); vizOpen ? setVizOpen(false) : useApp.getState().closeNowPlaying(); }
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        if (vizOpen) setVizOpen(false);
+        else if (full) toggleFull();
+        else useApp.getState().closeNowPlaying();
+      } else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey) toggleFull();
+      else if (e.key === "]") stepStyle(1);
+      else if (e.key === "[") stepStyle(-1);
     };
     window.addEventListener("keydown", f);
     return () => window.removeEventListener("keydown", f);
-  }, [vizOpen]);
+  }, [vizOpen, full]);
+
+  // Full screen: the window goes full screen too (and back to how it was after).
+  useEffect(() => {
+    if (!full) return;
+    const win = getCurrentWindow();
+    let was: boolean | null = null;
+    win.isFullscreen().then((w) => { was = w; if (!w) win.setFullscreen(true).catch(() => {}); }).catch(() => {});
+    return () => { if (was === false) win.setFullscreen(false).catch(() => {}); };
+  }, [full]);
+
+  // Full screen: controls and the cursor get out of the way when the mouse rests.
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    if (!full) { setIdle(false); return; }
+    let t = 0;
+    const wake = () => { setIdle(false); clearTimeout(t); t = window.setTimeout(() => setIdle(true), 2800); };
+    wake();
+    window.addEventListener("pointermove", wake);
+    window.addEventListener("pointerdown", wake);
+    window.addEventListener("keydown", wake);
+    return () => { clearTimeout(t); window.removeEventListener("pointermove", wake); window.removeEventListener("pointerdown", wake); window.removeEventListener("keydown", wake); };
+  }, [full]);
+
+  // Classic auto-cycle between styles.
+  useEffect(() => {
+    if (!full || !viz.cycle) return;
+    const t = setTimeout(() => stepStyle(1), viz.cycle * 1000);
+    return () => clearTimeout(t);
+  }, [full, viz.cycle, viz.style]);
 
   // The cover breathes with the kick.
   useEffect(() => {
@@ -101,16 +154,18 @@ function NowPlaying() {
   }, [viz.pulse]);
 
   const next = p && p.index != null ? p.queue[p.index + 1] : undefined;
-  const centred = CENTRED.has(viz.style);
+  const centred = !full && CENTRED.has(viz.style);
   const opts = { palette: viz.palette, c1: viz.c1, c2: viz.c2, sensitivity: viz.sensitivity, smoothing: viz.smoothing, peaks: viz.peaks, glow: viz.glow };
   const close = () => useApp.getState().closeNowPlaying();
 
   return (
-    <div className={`npv-view ${side ? "has-side" : ""}`} ref={root}>
+    <div className={`npv-view ${side ? "has-side" : ""} ${full ? "full" : ""} ${idle && !vizOpen ? "idle" : ""}`} ref={root}>
       <div className="npv-backdrop npv-base" />
       {art && <div className="npv-backdrop npv-bg" style={{ backgroundImage: `url(${art})` }} />}
       <div className="npv-backdrop npv-shade" />
-      {!centred && <div className="npv-backdrop npv-bottom-viz"><Visualizer style={viz.style} bands={Math.round(viz.bands * 1.3)} opts={opts} /></div>}
+      {full ? (
+        <div className="npv-backdrop npv-full-viz"><Visualizer style={viz.style} bands={CLASSIC.has(viz.style) ? viz.bands : Math.round(viz.bands * 1.5)} innerRadius={0.16} opts={opts} /></div>
+      ) : !centred && <div className="npv-backdrop npv-bottom-viz"><Visualizer style={viz.style} bands={Math.round(viz.bands * 1.3)} opts={opts} /></div>}
 
       <div className="npv-top">
         <button className="icon-btn" title="Close (Esc)" onClick={close}><IChevronDown size={20} /></button>
@@ -120,7 +175,7 @@ function NowPlaying() {
           <button className={`icon-btn ${side === "queue" ? "on" : ""}`} title="Up next" onClick={() => setSide(side === "queue" ? null : "queue")}><IQueue size={18} /></button>
           <div className="pop-anchor">
             <button className={`icon-btn ${vizOpen ? "on" : ""}`} title="Visualiser" onClick={() => setVizOpen(!vizOpen)}><ISparkle size={18} /></button>
-            {vizOpen && <VizSettings onClose={() => setVizOpen(false)} />}
+            {vizOpen && <VizSettings onClose={() => setVizOpen(false)} full={full} toggleFull={toggleFull} />}
           </div>
           <CastButton size={18} up={false} />
           <ShareButton size={18} />
@@ -171,7 +226,6 @@ function LyricsPane({ song, deck }: { song: Song | null; deck: number }) {
   const [loading, setLoading] = useState(false);
   const [cur, setCur] = useState(-1);
   const box = useRef<HTMLDivElement>(null);
-  const userScroll = useRef(0);
   // Per-song timing nudge (seconds; positive = lines arrive earlier).
   const [off, setOff] = useState(0);
   useEffect(() => setOff(song ? lyricOffsets()[song.id] ?? 0 : 0), [song?.id]);
@@ -193,25 +247,75 @@ function LyricsPane({ song, deck }: { song: Song | null; deck: number }) {
   }, [song?.id, online]);
   useEffect(() => { setLy(null); setCur(-1); load(); }, [load]);
 
-  // Follow the playhead.
+  // Follow the playhead: which line is on, and how far through it we are (written straight to
+  // the line's style every frame, so the sweep is smooth without re-rendering the list).
+  const INTRO = -2; // the dots before the first line, when it starts late
+  const hasIntro = !!ly?.synced && (ly.lines[0]?.t ?? 0) > 4;
   useEffect(() => {
     if (!ly?.synced) return;
-    let raf = 0, last = -2;
+    let raf = 0, last = -3;
     const loop = () => {
       const t = livePos(deck) + 0.1 + offRef.current;
       let i = -1;
       for (let k = 0; k < ly.lines.length; k++) { if ((ly.lines[k].t ?? 0) <= t) i = k; else break; }
+      if (i < 0 && hasIntro) i = INTRO;
       if (i !== last) { last = i; setCur(i); }
+      const el = box.current?.querySelector<HTMLElement>(".ly-line.cur");
+      if (el) {
+        const from = i === INTRO ? 0 : ly.lines[i]?.t ?? 0;
+        const to = i === INTRO ? ly.lines[0].t ?? 1 : ly.lines[i + 1]?.t ?? from + 4;
+        // Sung lines sweep over most of the time to the next one; a pause after it stays lit.
+        const gap = el.classList.contains("gap") || i === INTRO;
+        const span = gap ? to - from : Math.min(to - from, Math.max(1.2, (to - from) * 0.85), 9);
+        const pr = Math.max(0, Math.min(1, (t - from) / Math.max(0.1, span)));
+        el.style.setProperty("--pn", pr.toFixed(4));
+        el.style.setProperty("--p", `${(pr * 112 - 6).toFixed(2)}%`);
+      }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [ly, deck]);
+  }, [ly, deck, hasIntro]);
+
+  // Synced lyrics glide (a GPU transform) to keep the current line about 40 % down. A wheel or
+  // drag scrolls freely for a few seconds, then it glides back.
+  const list = useRef<HTMLDivElement>(null);
+  const shift = useRef(0);
+  const [free, setFree] = useState(false);
+  const freeTimer = useRef(0);
+  const place = useCallback((y: number, animate: boolean) => {
+    const l = list.current, b = box.current;
+    if (!l || !b) return;
+    const max = Math.max(0, l.scrollHeight - b.clientHeight * 0.5);
+    shift.current = Math.max(-b.clientHeight * 0.45, Math.min(max, y));
+    l.style.transition = animate ? "transform .7s cubic-bezier(.22,1,.36,1)" : "none";
+    l.style.transform = `translate3d(0, ${-shift.current}px, 0)`;
+  }, []);
+  const follow = useCallback((animate = true) => {
+    const b = box.current, l = list.current;
+    if (!b || !l || !ly?.synced) return;
+    const el = l.querySelector<HTMLElement>(".ly-line.cur") ?? l.querySelector<HTMLElement>(".ly-line");
+    if (el) place(el.offsetTop + el.offsetHeight / 2 - b.clientHeight * 0.4, animate);
+  }, [ly, place]);
+  useEffect(() => { if (!free) follow(); }, [cur, free, follow]);
+  useEffect(() => { follow(false); }, [ly, follow]);
   useEffect(() => {
-    if (cur < 0 || Date.now() - userScroll.current < 3500) return;
-    const el = box.current?.querySelector<HTMLElement>(`[data-i="${cur}"]`);
-    if (el && box.current) box.current.scrollTo({ top: el.offsetTop - box.current.clientHeight * 0.4, behavior: "smooth" });
-  }, [cur]);
+    const b = box.current;
+    if (!b) return;
+    const ro = new ResizeObserver(() => !free && follow(false));
+    ro.observe(b);
+    return () => ro.disconnect();
+  }, [free, follow]);
+  const scrollBy = (dy: number) => {
+    if (!ly?.synced) return;
+    setFree(true);
+    place(shift.current + dy, false);
+    clearTimeout(freeTimer.current);
+    freeTimer.current = window.setTimeout(() => setFree(false), 3500);
+  };
+  useEffect(() => () => clearTimeout(freeTimer.current), []);
+  const drag = useRef<number | null>(null);
+  const dragged = useRef(false);
 
   const toggleOnline = () => {
     const v = !online;
@@ -230,22 +334,44 @@ function LyricsPane({ song, deck }: { song: Song | null; deck: number }) {
         {!online && <button className="btn small" onClick={toggleOnline}>Search online (LRCLIB)</button>}
       </div>
     );
-  else
-    body = ly.lines.map((l, i) => (
-      <div key={i} data-i={i}
-        className={`ly-line ${ly.synced ? (i === cur ? "cur" : i < cur ? "past" : "") : "plain"} ${l.text.trim() ? "" : "gap"}`}
-        onClick={() => ly.synced && l.t != null && cmd.seek(Math.max(0, l.t - off))}>
-        {l.text.trim() || "♪"}
-      </div>
-    ));
+  else {
+    const dots = <span className="ly-dots"><i /><i /><i /></span>;
+    const at = cur === INTRO ? -1 : cur;
+    body = (
+      <>
+        {hasIntro && <div className={`ly-line gap ${cur === INTRO ? "cur" : "past"}`} style={{ ["--d" as string]: cur === INTRO ? 0 : 1 + Math.max(0, at) }}>{dots}</div>}
+        {ly.lines.map((l, i) => {
+          const d = Math.abs(i - at);
+          const gap = !l.text.trim();
+          return (
+            <div key={i} data-i={i} style={ly.synced ? { ["--d" as string]: Math.min(d, 6) } : undefined}
+              className={`ly-line ${ly.synced ? (i === cur ? "cur" : i < cur ? "past" : "") : "plain"} ${gap ? "gap" : ""}`}
+              onClick={() => !dragged.current && ly.synced && l.t != null && cmd.seek(Math.max(0, l.t - off))}>
+              {gap ? (ly.synced ? dots : "♪") : l.text}
+            </div>
+          );
+        })}
+      </>
+    );
+  }
 
   return (
     <div className="lyrics">
-      <div className="ly-scroll" ref={box} onWheel={() => (userScroll.current = Date.now())} onTouchMove={() => (userScroll.current = Date.now())}>
-        <div className="ly-pad" />
-        {body}
-        <div className="ly-pad" />
-      </div>
+      {ly?.synced && ly.lines.length ? (
+        <div className={`ly-scroll synced ${free ? "free" : ""}`} ref={box}
+          onWheel={(e) => scrollBy(e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY)}
+          onPointerDown={(e) => { drag.current = e.clientY; dragged.current = false; }}
+          onPointerMove={(e) => { if (drag.current != null && e.buttons) { const dy = drag.current - e.clientY; if (Math.abs(dy) > 2) { scrollBy(dy); drag.current = e.clientY; dragged.current = true; } } }}
+          onPointerUp={() => { drag.current = null; }}>
+          <div className="ly-list" ref={list}>{body}</div>
+        </div>
+      ) : (
+        <div className="ly-scroll" ref={box}>
+          <div className="ly-pad" />
+          {body}
+          <div className="ly-pad" />
+        </div>
+      )}
       <div className="ly-foot dim">
         {ly?.lines.length ? <span>{ly.synced ? "Synced" : "Unsynced"} lyrics · {ly.source}</span> : <span />}
         <span className="ly-acts">
@@ -266,7 +392,7 @@ function LyricsPane({ song, deck }: { song: Song | null; deck: number }) {
 
 // ---------------- visualiser settings ----------------
 
-function VizSettings({ onClose }: { onClose: () => void }) {
+function VizSettings({ onClose, full, toggleFull }: { onClose: () => void; full: boolean; toggleFull: () => void }) {
   const v = useViz();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -295,6 +421,22 @@ function VizSettings({ onClose }: { onClose: () => void }) {
           <button key={s} className={`chip-btn ${v.style === s ? "on" : ""}`} onClick={() => v.set({ style: s })}>{name}</button>
         ))}
       </div>
+      <div className="pop-title sub">Classic (full screen)</div>
+      <div className="viz-styles">
+        {CLASSIC_STYLES.map(([s, name]) => (
+          <button key={s} className={`chip-btn ${v.style === s ? "on" : ""}`} onClick={() => v.set({ style: s })}>{name}</button>
+        ))}
+      </div>
+      <div className="row viz-full-row">
+        <button className={`btn small ${full ? "accent" : ""}`} onClick={toggleFull} title="F">{full ? "Exit full screen" : "Full screen"}</button>
+        <span className="dim small">Cycle</span>
+        <div className="seg">
+          {([[0, "Off"], [20, "20 s"], [45, "45 s"], [90, "90 s"]] as const).map(([k, n]) => (
+            <button key={k} className={v.cycle === k ? "on" : ""} onClick={() => v.set({ cycle: k })}>{n}</button>
+          ))}
+        </div>
+      </div>
+      <div className="dim small">F: full screen · [ and ]: change style · Esc: back</div>
       <div className="pop-title sub">Colours</div>
       <div className="seg viz-pal">
         {([["art", "Album art"], ["theme", "Theme"], ["rainbow", "Rainbow"], ["custom", "Custom"]] as const).map(([k, n]) => (

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type VizStyle = "radial" | "bars" | "mirror" | "line" | "wave" | "rings" | "particles";
+export type VizStyle = "radial" | "bars" | "mirror" | "line" | "wave" | "rings" | "particles" | "trails" | "tunnel" | "stars" | "spectrogram";
 export type VizPalette = "art" | "theme" | "rainbow" | "custom";
 
 export interface VizCfg {
@@ -20,6 +20,10 @@ export interface VizCfg {
   pulse: boolean;
   /** Radial: spin the record. */
   spin: boolean;
+  /** The visualiser fills the screen (the classic styles always do). */
+  full: boolean;
+  /** Seconds between style changes while full screen; 0 = stay put. */
+  cycle: number;
 }
 
 export const VIZ_STYLES: [VizStyle, string][] = [
@@ -31,6 +35,16 @@ export const VIZ_STYLES: [VizStyle, string][] = [
   ["rings", "Rings"],
   ["particles", "Particles"],
 ];
+
+/** Classic full-screen visualisers: they fill the whole view, with the cover tucked away. */
+export const CLASSIC_STYLES: [VizStyle, string][] = [
+  ["trails", "Trails"],
+  ["tunnel", "Tunnel"],
+  ["stars", "Starfield"],
+  ["spectrogram", "Spectrogram"],
+];
+export const CLASSIC = new Set<VizStyle>(CLASSIC_STYLES.map(([s]) => s));
+export const ALL_STYLES: VizStyle[] = [...VIZ_STYLES, ...CLASSIC_STYLES].map(([s]) => s);
 
 const DEFAULT: VizCfg = {
   style: "radial",
@@ -44,6 +58,8 @@ const DEFAULT: VizCfg = {
   glow: true,
   pulse: true,
   spin: true,
+  full: false,
+  cycle: 0,
 };
 
 function load(): VizCfg {
