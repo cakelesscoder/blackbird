@@ -168,6 +168,8 @@ static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 
 pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()> {
     let dev = core.cast.devices.lock().iter().find(|d| d.id == id).cloned().ok_or_else(|| anyhow!("device not found; search again"))?;
+    // Counted before the old session is stopped, so it knows it's been replaced.
+    let gen = GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
     stop(core);
     let base = crate::share::ensure_server(core)?;
     let (tx, rx) = channel();
@@ -180,11 +182,20 @@ pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()>
         .name("cast".into())
         .spawn(move || {
             // Guests can join the mix while it's cast (the TV shows the QR code).
-            let gen = GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
             let join = crate::share::open_for_cast(&core).ok();
             let r = session(&core, &dev, &base, mute_local, rx, join.as_deref());
-            if GENERATION.load(std::sync::atomic::Ordering::Acquire) == gen {
+            // Replaced by a newer cast: that one owns the status, the mute and the share page now.
+            if GENERATION.load(std::sync::atomic::Ordering::Acquire) != gen {
+                return;
+            }
+            {
                 crate::share::end_cast(&core);
+                // The music was on the TV or speaker: don't carry on out of this computer's
+                // speakers (often muted until now, and sometimes in another room); pause.
+                // A newer cast taking over isn't an end.
+                if core.cast.status.lock().state == "playing" {
+                    core.pause_all();
+                }
             }
             core.engine.lock().local_mute = false;
             set_status(&core, |s| match r {
@@ -202,10 +213,13 @@ pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()>
 }
 
 pub fn stop(core: &Core) {
-    if let Some(tx) = core.cast.ctl.lock().take() {
-        let _ = tx.send(Ctl::Stop);
+    match core.cast.ctl.lock().take() {
+        // The session pauses the music before it unmutes this computer (no blip of sound).
+        Some(tx) => {
+            let _ = tx.send(Ctl::Stop);
+        }
+        None => core.engine.lock().local_mute = false,
     }
-    core.engine.lock().local_mute = false;
 }
 
 /// Switch the running cast between video and sound only (a TV only; a short gap).
@@ -247,6 +261,9 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
     // Start buffering the mix now, so the speaker gets a few seconds' cushion when it connects
     // (and again whenever it reconnects for new song details).
     let _hold = crate::livestream::Hub::hold(core);
+    // Nobody touches the computer during a long cast: keep it from idling into sleep (the
+    // screens may still turn off), for as long as this session runs.
+    let _awake = crate::awake::keep_awake("Casting to a TV or speaker");
     // TVs get a now-playing video (started first: it needs a few seconds to have segments).
     let mut video = None;
     if dev.video && core.player.lock().settings.cast_video {

@@ -3,6 +3,7 @@ mod commands;
 mod config;
 mod downloads;
 mod library;
+mod awake;
 mod cast;
 mod castvideo;
 mod livestream;
