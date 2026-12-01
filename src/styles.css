@@ -1390,3 +1390,11 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .npv-view.idle { cursor: none; }
 .npv-view.idle .npv-top, .npv-view.idle .npv-left, .npv-view.idle .npv-side { opacity: 0; pointer-events: none; }
 .viz-full-row { justify-content: flex-start !important; gap: 8px; flex-wrap: wrap; }
+
+/* album audio quality */
+.album-eyebrow { display: flex; align-items: center; gap: 10px; }
+.quality-badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px 2px 3px; border-radius: 999px; font-size: 1em; letter-spacing: .04em; text-transform: none; color: var(--text); background: color-mix(in srgb, var(--panel-solid) 55%, transparent); border: 1px solid var(--border); cursor: default; }
+.quality-badge b { padding: 1px 7px; border-radius: 999px; font-size: .92em; letter-spacing: .06em; text-transform: uppercase; }
+.quality-badge.hires b { background: linear-gradient(135deg, #f5c84c, #e0a526); color: #2a1f00; }
+.quality-badge.lossless b { background: var(--accent); color: var(--accent-text); }
+.quality-badge.lossy b { background: color-mix(in srgb, var(--text) 22%, transparent); color: var(--text); }

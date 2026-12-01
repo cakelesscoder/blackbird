@@ -769,6 +769,26 @@ pub async fn cast_discover(core: S<'_>) -> R<Vec<crate::cast::Device>> {
         .map_err(|e| format!("{e:#}"))
 }
 
+/// Test runs only (DECKIFY_DEBUG_DIR set): run the cast video without a TV. Returns the
+/// playlist URL.
+#[tauri::command]
+pub fn debug_cast_video(core: S<'_>, on: bool) -> R<Option<String>> {
+    if std::env::var_os("DECKIFY_DEBUG_DIR").is_none() {
+        return Err("only in test runs".into());
+    }
+    static V: parking_lot::Mutex<Option<crate::castvideo::Video>> = parking_lot::Mutex::new(None);
+    let mut v = V.lock();
+    *v = None;
+    if !on {
+        return Ok(None);
+    }
+    let base = crate::share::ensure_server(core.inner()).map_err(|e| format!("{e:#}"))?;
+    let _hold = crate::livestream::Hub::hold(core.inner());
+    std::mem::forget(_hold);
+    *v = Some(crate::castvideo::start(core.inner(), &base.origin, &base.token).map_err(|e| format!("{e:#}"))?);
+    Ok(Some(format!("{}/hls/{}/live.m3u8", base.origin, base.token)))
+}
+
 #[tauri::command]
 pub fn cast_start(core: S<'_>, id: String, mute_local: bool) -> R<()> {
     crate::cast::start(core.inner(), &id, mute_local).map_err(|e| format!("{e:#}"))
@@ -805,8 +825,8 @@ pub fn set_radio(core: S<'_>, on: bool) {
 }
 
 #[tauri::command]
-pub fn set_cast_reload(core: S<'_>, on: bool) {
-    core.set_cast_reload(on)
+pub fn set_cast_video(core: S<'_>, on: bool) {
+    core.set_cast_video(on)
 }
 
 #[tauri::command]

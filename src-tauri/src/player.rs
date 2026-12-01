@@ -223,7 +223,7 @@ pub struct PlayerView {
     pub normalize: String,
     pub restore_tempo: bool,
     pub radio: bool,
-    pub cast_reload: bool,
+    pub cast_video: bool,
     pub cast_smooth: bool,
     pub stems_auto: bool,
     pub stems_parallel: u32,
@@ -437,7 +437,7 @@ impl Player {
             normalize: self.settings.normalize.clone(),
             restore_tempo: self.settings.restore_tempo,
             radio: self.settings.radio,
-            cast_reload: self.settings.cast_reload,
+            cast_video: self.settings.cast_video,
             cast_smooth: self.settings.cast_smooth,
             stems_auto: self.settings.stems_auto,
             stems_parallel: self.settings.stems_parallel,
@@ -1417,8 +1417,9 @@ impl Core {
         }
     }
 
-    pub fn set_cast_reload(&self, on: bool) {
-        self.player.lock().settings.cast_reload = on;
+    pub fn set_cast_video(&self, on: bool) {
+        self.player.lock().settings.cast_video = on;
+        crate::cast::set_video(self, on);
         self.save_settings();
         self.emit_player();
     }

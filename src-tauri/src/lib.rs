@@ -4,6 +4,7 @@ mod config;
 mod downloads;
 mod library;
 mod cast;
+mod castvideo;
 mod livestream;
 mod genres;
 mod infosync;
@@ -227,7 +228,8 @@ pub fn run() {
             commands::cast_mute_local,
             commands::set_radio,
             commands::radio_station,
-            commands::set_cast_reload,
+            commands::set_cast_video,
+            commands::debug_cast_video,
             commands::set_cast_smooth,
             commands::open_url,
             commands::cast_resync,

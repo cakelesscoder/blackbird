@@ -1,6 +1,6 @@
 [package]
 name = "deckify"
-version = "0.3.18"
+version = "0.3.19"
 edition = "2021"
 
 [lib]
@@ -44,6 +44,11 @@ lofty = "0.25.5"
 imagesize = "0.15.0"
 walkdir = "2.5.1"
 sha2 = "0.10"
+# Cast video: the TV picture is drawn here and encoded by ffmpeg.
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+fontdue = "0.9"
+fontdb = "0.23"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 # Decoding/DSP is painfully slow unoptimised; keep deps fast in dev builds.
 [profile.dev.package."*"]

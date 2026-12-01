@@ -8,6 +8,7 @@ import { getAlbum, getArtist, isLocal, local } from "../lib/source";
 import { playlists, promptText } from "../lib/playlists";
 import { ArtistLink } from "../components/Links";
 import { MetaFixDialog } from "../components/MetaFix";
+import { QualityBadge } from "../components/QualityBadge";
 
 function useAsync<T>(f: () => Promise<T>, deps: unknown[]): { data: T | null; error: string | null; loading: boolean } {
   const [st, set] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: true });
@@ -363,7 +364,7 @@ export function AlbumView({ id }: { id: string }) {
         {data.coverArt && <div className="hero-bg" style={{ backgroundImage: `url(${coverUrl(data.coverArt, 300)})` }} />}
         {data.coverArt ? <img className="hero-art" src={coverUrl(data.coverArt, 500)} alt="" /> : <div className="hero-art ph" />}
         <div className="hero-meta">
-          <div className="eyebrow">Album</div>
+          <div className="eyebrow album-eyebrow">Album <QualityBadge songs={songs} /></div>
           <h1>{data.name}</h1>
           <div>
             {data.artistId ? <a onClick={() => go({ name: "artist", id: data.artistId! })}>{data.artist}</a> : data.artist}

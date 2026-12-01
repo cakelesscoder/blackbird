@@ -34,6 +34,8 @@ pub struct Device {
     pub model: String,
     pub host: String,
     pub port: u16,
+    /// Has a screen (a TV or Chromecast, not a speaker): it gets video.
+    pub video: bool,
     /// IPv6 link-local addresses need the interface they were seen on.
     #[serde(skip)]
     pub scope: u32,
@@ -52,6 +54,10 @@ pub struct CastStatus {
     /// How much of that it has fallen behind since the stream started on it (seconds):
     /// the delay it began with is its own buffering, what's added since is stalls.
     pub drift: Option<f32>,
+    /// Sending video (to a TV) rather than sound only.
+    pub video: bool,
+    /// Why it's sound only when video was wanted (e.g. no ffmpeg).
+    pub note: Option<String>,
 }
 
 /// How the mix is sent to the speaker.
@@ -83,6 +89,8 @@ const RESYNC_CLEAR_OF_MIX: Duration = Duration::from_secs(20);
 
 enum Ctl {
     Volume(f32),
+    /// Switch between video and sound only while casting.
+    Video(bool),
     Resync,
     Stop,
 }
@@ -135,7 +143,9 @@ pub fn discover(core: &Core, wait: Duration) -> anyhow::Result<Vec<Device>> {
                 };
                 let id = txt("id").unwrap_or_else(|| info.get_fullname().to_string());
                 let name = txt("fn").unwrap_or_else(|| info.get_fullname().split('.').next().unwrap_or("Cast device").to_string());
-                let d = Device { id, name, model: txt("md").unwrap_or_default(), host, port: info.get_port(), scope };
+                // "ca" is a capability bitmask; bit 0 is video out.
+                let video = txt("ca").and_then(|c| c.parse::<u32>().ok()).is_some_and(|c| c & 1 != 0);
+                let d = Device { id, name, model: txt("md").unwrap_or_default(), host, port: info.get_port(), video, scope };
                 match found.iter_mut().find(|f| f.id == d.id) {
                     // Upgrade an IPv6-only entry once its IPv4 address turns up.
                     Some(f) if f.host.contains(':') && !d.host.contains(':') => *f = d,
@@ -160,7 +170,7 @@ pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()>
     let (tx, rx) = channel();
     *core.cast.ctl.lock() = Some(tx);
     set_status(core, |s| {
-        *s = CastStatus { state: "connecting".into(), device: Some(dev.clone()), error: None, volume: s.volume, mute_local, lag: None, drift: None };
+        *s = CastStatus { state: "connecting".into(), device: Some(dev.clone()), error: None, volume: s.volume, mute_local, ..Default::default() };
     });
     let core = core.clone();
     std::thread::Builder::new()
@@ -189,6 +199,13 @@ pub fn stop(core: &Core) {
     core.engine.lock().local_mute = false;
 }
 
+/// Switch the running cast between video and sound only (a TV only; a short gap).
+pub fn set_video(core: &Core, on: bool) {
+    if let Some(tx) = core.cast.ctl.lock().as_ref() {
+        let _ = tx.send(Ctl::Video(on));
+    }
+}
+
 /// Restart the stream on the speaker so it jumps back to live.
 pub fn resync(core: &Core) {
     if let Some(tx) = core.cast.ctl.lock().as_ref() {
@@ -210,47 +227,25 @@ pub fn set_mute_local(core: &Core, on: bool) {
 
 // ---------------- the session ----------------
 
-/// The LOAD request's media: the live stream, described as the song that's playing.
-fn media(core: &Core, url: &str, mime: &str, base: &crate::share::Running) -> (Value, Option<String>) {
-    let (_, song) = core.now_playing();
-    let host = hostname();
-    let icon = format!("{}/icon.png", base.origin);
-    let meta = match &song {
-        Some(s) => {
-            let extra = |k: &str| s.extra.get(k).and_then(Value::as_str).map(str::to_string);
-            let cover = extra("coverArt").map(|c| format!("{}/cover/{}?s=600&k={}", base.origin, c, base.token));
-            let mut m = json!({
-                "metadataType": 3,
-                "title": s.title,
-                "artist": s.artist.clone().unwrap_or_default(),
-                "images": [{ "url": cover.unwrap_or(icon) }],
-            });
-            if let Some(a) = &s.album {
-                m["albumName"] = json!(a);
-            }
-            if let Some(a) = extra("albumArtist").or_else(|| extra("displayAlbumArtist")) {
-                m["albumArtist"] = json!(a);
-            }
-            if let Some(y) = s.extra.get("year").and_then(Value::as_u64) {
-                m["releaseDate"] = json!(y.to_string());
-            }
-            if let Some(n) = s.extra.get("track").and_then(Value::as_u64) {
-                m["trackNumber"] = json!(n);
-            }
-            m
-        }
-        None => json!({ "metadataType": 3, "title": "Deckify", "artist": format!("Live from {host}"), "images": [{ "url": icon }] }),
-    };
-    (
-        json!({ "contentId": url, "contentType": mime, "streamType": "BUFFERED", "metadata": meta }),
-        song.map(|s| s.id),
-    )
+/// The LOAD request's media: the live stream, called "Deckify" (the speaker only takes the
+/// details once, when a stream starts, so a song name would soon be wrong).
+fn media(url: &str, mime: &str, base: &crate::share::Running) -> Value {
+    let meta = json!({ "metadataType": 3, "title": "Deckify", "artist": format!("Live from {}", hostname()), "images": [{ "url": format!("{}/icon.png", base.origin) }] });
+    json!({ "contentId": url, "contentType": mime, "streamType": "BUFFERED", "metadata": meta })
 }
 
 fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_local: bool, ctl: Receiver<Ctl>) -> anyhow::Result<()> {
     // Start buffering the mix now, so the speaker gets a few seconds' cushion when it connects
     // (and again whenever it reconnects for new song details).
     let _hold = crate::livestream::Hub::hold(core);
+    // TVs get a now-playing video (started first: it needs a few seconds to have segments).
+    let mut video = None;
+    if dev.video && core.player.lock().settings.cast_video {
+        match crate::castvideo::start(core, &base.origin, &base.token) {
+            Ok(v) => video = Some(v),
+            Err(e) => set_status(core, |s| s.note = Some(format!("{e:#}"))),
+        }
+    }
     let mut ch = Channel::connect(dev)?;
     ch.send(NS_CONN, "receiver-0", json!({"type": "CONNECT"}))?;
     ch.send(NS_RECEIVER, "receiver-0", json!({"type": "LAUNCH", "appId": DEFAULT_MEDIA_RECEIVER, "requestId": ch.next_id()}))?;
@@ -279,8 +274,41 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
     };
 
     ch.send(NS_CONN, &transport, json!({"type": "CONNECT"}))?;
+    // Video: wait (keeping the connection alive) until there's enough of it to start on.
+    if let Some(v) = video.as_mut() {
+        let until = Instant::now() + Duration::from_secs(15);
+        let mut ping = Instant::now();
+        while !v.ready() {
+            if let Some(why) = v.failed() {
+                set_status(core, |s| s.note = Some(why));
+                break;
+            }
+            if Instant::now() > until {
+                set_status(core, |s| s.note = Some("the video took too long to start, so it's sound only".into()));
+                break;
+            }
+            if ping.elapsed() > Duration::from_secs(4) {
+                ch.send(NS_HEARTBEAT, "receiver-0", json!({"type": "PING"}))?;
+                ping = Instant::now();
+            }
+            if let Some((ns, src, msg)) = ch.recv()? {
+                if ns == NS_HEARTBEAT && msg["type"] == "PING" {
+                    ch.send(NS_HEARTBEAT, &src, json!({"type": "PONG"}))?;
+                }
+            }
+        }
+        if !v.ready() {
+            video = None;
+        }
+    }
+    set_status(core, |s| s.video = video.is_some());
     // Each load is a fresh connection, tagged so we can tell how much we've sent it.
-    let load = |ch: &mut Channel| -> anyhow::Result<Loaded> {
+    let load = |ch: &mut Channel, video: bool| -> anyhow::Result<Loaded> {
+        if video {
+            let m = crate::castvideo::media(&base.origin, &base.token, &hostname());
+            ch.send(NS_MEDIA, &transport, json!({ "type": "LOAD", "requestId": ch.next_id(), "sessionId": session_id, "autoplay": true, "media": m }))?;
+            return Ok(Loaded { cid: String::new(), per_sec: 1.0, header: 0.0, at: Instant::now(), wav: false });
+        }
         let smooth = core.player.lock().settings.cast_smooth;
         let mode = if smooth { SMOOTH } else { LOW_LATENCY };
         let cid: String = {
@@ -289,14 +317,14 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
             (0..8).map(|_| char::from(b'a' + r.gen_range(0..26))).collect()
         };
         let url = format!("{}{}?k={}&b={}&l={}&cid={cid}", base.origin, mode.path, base.token, mode.backlog, mode.max_lag);
-        let (m, song) = media(core, &url, mode.mime, base);
+        let m = media(&url, mode.mime, base);
         let rid = ch.next_id();
         ch.send(NS_MEDIA, &transport, json!({ "type": "LOAD", "requestId": rid, "sessionId": session_id, "autoplay": true, "media": m }))?;
         let wav = mode.path.ends_with(".wav");
         let (per_sec, header) = if wav { (core.engine.lock().out_rate as f64 * 4.0, 44.0) } else { (crate::livestream::MP3_BYTES_PER_SEC, 0.0) };
-        Ok(Loaded { song, cid, per_sec, header, at: Instant::now(), wav })
+        Ok(Loaded { cid, per_sec, header, at: Instant::now(), wav })
     };
-    let mut cur = load(&mut ch)?;
+    let mut cur = load(&mut ch, video.is_some())?;
 
     let mut playing = false;
     let mut last_ping = Instant::now();
@@ -320,17 +348,17 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
             }
             ch.send(NS_MEDIA, &transport, req)?;
         }
-        // Opt-in: re-send the details when the song changes so the speaker shows it. The
-        // speaker throws away what it has buffered (several seconds on TVs), which cuts
-        // off transitions it hasn't played yet, so this is off by default.
-        if playing && cur.at.elapsed() > Duration::from_secs(6) && core.player.lock().settings.cast_reload {
-            let now = core.now_playing().1.map(|s| s.id);
-            if now.is_some() && now != cur.song && core.engine.lock().transition.is_none() {
-                cur = load(&mut ch)?;
-                media_session = None;
-                base_lag = None;
-                high = 0;
-            }
+        // The video encoder stopped: carry on with sound only.
+        if let Some(why) = video.as_mut().and_then(|v| v.failed()) {
+            video = None;
+            set_status(core, |s| {
+                s.video = false;
+                s.note = Some(why);
+            });
+            cur = load(&mut ch, false)?;
+            media_session = None;
+            base_lag = None;
+            high = 0;
         }
         match ctl.try_recv() {
             Ok(Ctl::Stop) | Err(TryRecvError::Disconnected) => {
@@ -338,7 +366,7 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
                 return Ok(());
             }
             Ok(Ctl::Resync) => {
-                cur = load(&mut ch)?;
+                cur = load(&mut ch, video.is_some())?;
                 media_session = None;
                 base_lag = None;
                 high = 0;
@@ -347,6 +375,43 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
                     s.drift = None;
                 });
             }
+            Ok(Ctl::Video(on)) if dev.video && on != video.is_some() => {
+                if on {
+                    match crate::castvideo::start(core, &base.origin, &base.token) {
+                        Ok(mut v) => {
+                            // Give it a moment to have segments (the sound carries on meanwhile).
+                            let until = Instant::now() + Duration::from_secs(15);
+                            while !v.ready() && v.failed().is_none() && Instant::now() < until {
+                                if let Some((ns, src, msg)) = ch.recv()? {
+                                    if ns == NS_HEARTBEAT && msg["type"] == "PING" {
+                                        ch.send(NS_HEARTBEAT, &src, json!({"type": "PONG"}))?;
+                                    }
+                                }
+                            }
+                            if v.ready() {
+                                video = Some(v);
+                                set_status(core, |s| s.note = None);
+                            } else {
+                                let why = v.failed().unwrap_or_else(|| "the video took too long to start".into());
+                                set_status(core, |s| s.note = Some(why));
+                            }
+                        }
+                        Err(e) => set_status(core, |s| s.note = Some(format!("{e:#}"))),
+                    }
+                } else {
+                    video = None;
+                }
+                set_status(core, |s| {
+                    s.video = video.is_some();
+                    s.lag = None;
+                    s.drift = None;
+                });
+                cur = load(&mut ch, video.is_some())?;
+                media_session = None;
+                base_lag = None;
+                high = 0;
+            }
+            Ok(Ctl::Video(_)) => {}
             Ok(Ctl::Volume(v)) => {
                 ch.send(NS_RECEIVER, "receiver-0", json!({"type": "SET_VOLUME", "volume": {"level": v}, "requestId": ch.next_id()}))?;
                 set_status(core, |s| s.volume = v);
@@ -397,7 +462,7 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
                         if !smooth && high >= 3 && cur.at.elapsed() > RESYNC_EVERY && last_mix.elapsed() >= RESYNC_CLEAR_OF_MIX && !mix_coming(core) {
                             high = 0;
                             base_lag = None;
-                            cur = load(&mut ch)?;
+                            cur = load(&mut ch, video.is_some())?;
                             media_session = None;
                             continue;
                         }
@@ -421,7 +486,7 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
                     // A WAV file can only claim 4 GB, about six hours: when the speaker reaches
                     // the end of that, start it again.
                     if reason == "FINISHED" && cur.wav && cur.at.elapsed() > Duration::from_secs(3600) {
-                        cur = load(&mut ch)?;
+                        cur = load(&mut ch, video.is_some())?;
                         media_session = None;
                         base_lag = None;
                         high = 0;
@@ -436,8 +501,6 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
 
 /// One LOAD of the stream on the speaker.
 struct Loaded {
-    /// The song its details describe.
-    song: Option<String>,
     /// Tag of its stream connection (see `Hub::sent_bytes`).
     cid: String,
     /// Stream bytes per second of audio, and bytes sent before the audio starts.

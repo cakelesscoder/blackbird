@@ -16,6 +16,10 @@ export interface Song {
   year?: number;
   suffix?: string;
   bitRate?: number;
+  /** OpenSubsonic (Navidrome): Hz, bits and channels of the file. */
+  samplingRate?: number;
+  bitDepth?: number;
+  channelCount?: number;
   starred?: string;
   genre?: string;
   [k: string]: unknown;
@@ -100,7 +104,7 @@ export interface PlayerView {
   /** Auto DJ continues past the queue with similar songs. */
   radio: boolean;
   /** Re-send song details to a Cast speaker on each new track. */
-  cast_reload: boolean;
+  cast_video: boolean;
   cast_smooth: boolean;
   /** DJ mode: separate stems for every track loaded onto a deck. */
   stems_auto: boolean;
@@ -147,8 +151,8 @@ export interface Lyrics { source: string; synced: boolean; instrumental: boolean
 
 export interface SharePerms { queue: boolean; playback: boolean; mix: boolean }
 export interface ShareStatus { on: boolean; url: string | null; qr_svg: string | null; perms: SharePerms; clients: string[]; listeners: number; firewall: string | null; subnet: string | null }
-export interface CastDevice { id: string; name: string; model: string; host: string; port: number }
-export interface CastStatus { state: "idle" | "connecting" | "playing" | "error"; device: CastDevice | null; error: string | null; volume: number; mute_local: boolean; lag: number | null; drift: number | null }
+export interface CastDevice { id: string; name: string; model: string; host: string; port: number; video: boolean }
+export interface CastStatus { state: "idle" | "connecting" | "playing" | "error"; device: CastDevice | null; error: string | null; volume: number; mute_local: boolean; lag: number | null; drift: number | null; video: boolean; note: string | null }
 
 export interface StemJob {
   song_id: string;
@@ -335,7 +339,8 @@ export const cmd = {
   setMixLive: (on: boolean) => invoke("set_mix_live", { on }),
   radioStation: () => invoke("radio_station"),
   setRadio: (on: boolean) => invoke("set_radio", { on }),
-  setCastReload: (on: boolean) => invoke("set_cast_reload", { on }),
+  setCastVideo: (on: boolean) => invoke("set_cast_video", { on }),
+  debugCastVideo: (on: boolean) => invoke<string | null>("debug_cast_video", { on }),
   setCastSmooth: (on: boolean) => invoke("set_cast_smooth", { on }),
   openUrl: (url: string) => invoke("open_url", { url }),
   castResync: () => invoke("cast_resync"),

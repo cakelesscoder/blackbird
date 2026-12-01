@@ -234,6 +234,30 @@ fn handle(core: &Arc<Core>, key: &str, mut req: Request) {
             let _ = req.respond(resp);
             return;
         }
+        // Cast video (see castvideo.rs): the key is in the path, since the TV asks for each
+        // segment by a name relative to the playlist.
+        (Method::Get, p) if p.starts_with("/hls/") => {
+            let mut parts = p.trim_start_matches("/hls/").splitn(2, '/');
+            let (k, name) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+            let resp = match (k == key).then(|| crate::castvideo::hls_file(name)).flatten() {
+                Some((bytes, mime)) => Response::from_data(bytes)
+                    .with_header(header("Content-Type", mime))
+                    .with_header(header("Cache-Control", if mime.contains("mpegurl") { "no-store" } else { "max-age=60" }))
+                    .with_header(header("Access-Control-Allow-Origin", "*")),
+                None => err(404, "not found").with_header(header("Access-Control-Allow-Origin", "*")),
+            };
+            let _ = req.respond(resp);
+            return;
+        }
+        (Method::Options, p) if p.starts_with("/hls/") => {
+            let _ = req.respond(
+                Response::empty(204)
+                    .with_header(header("Access-Control-Allow-Origin", "*"))
+                    .with_header(header("Access-Control-Allow-Methods", "GET, OPTIONS"))
+                    .with_header(header("Access-Control-Allow-Headers", "*")),
+            );
+            return;
+        }
         _ => {}
     }
     if !guests {
@@ -813,6 +837,11 @@ fn command(core: &Arc<Core>, v: &Value) -> anyhow::Result<Value> {
 fn http() -> &'static reqwest::blocking::Client {
     static C: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
     C.get_or_init(|| reqwest::blocking::Client::builder().timeout(Duration::from_secs(15)).build().expect("http client"))
+}
+
+/// A cover image's bytes and type (also used to draw the cast video).
+pub fn cover_bytes(core: &Core, id: &str, size: u32) -> Option<(Vec<u8>, String)> {
+    cover(core, id, size)
 }
 
 fn cover(core: &Core, id: &str, size: u32) -> Option<(Vec<u8>, String)> {
