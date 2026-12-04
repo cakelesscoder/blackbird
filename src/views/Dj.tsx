@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AutoMix, cmd, DeckSnapshot, MixStyleName, Song, sub, WAVE_BINS_PER_SEC } from "../lib/api";
 import { livePos, useApp, useEngine, useWaves } from "../lib/store";
@@ -39,6 +39,36 @@ export function setDjLayout(l: "full" | "simple") {
   useApp.setState({ djLayout: l });
 }
 
+/** Console sizes, smallest first (1 is the base size; see --mxh in styles.css). */
+const MX_STEPS = [0.8, 0.9, 1, 1.15, 1.3, 1.45, 1.6];
+
+/** Size the console to the room the DJ view really has (the window minus the sidebar, top
+ *  bar, player bar and any docked panels): the largest step at which the decks plus the
+ *  track browser's minimum height fit without the page scrolling. Measured on every resize. */
+function useFitConsole(on: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const box = el?.parentElement;
+    if (!on || !el || !box) return;
+    let last = "";
+    const fit = () => {
+      const size = `${box.clientWidth}x${box.clientHeight}`;
+      if (size === last) return;
+      last = size;
+      for (let i = MX_STEPS.length - 1; i >= 0; i--) {
+        el.style.setProperty("--mxh", String(MX_STEPS[i]));
+        if (box.scrollHeight <= box.clientHeight + 1) return;
+      }
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(box);
+    return () => { ro.disconnect(); el.style.removeProperty("--mxh"); };
+  }, [on]);
+  return ref;
+}
+
 export function DjView() {
   const auto = useApp((s) => s.player?.auto ?? false);
   const layout = useApp((s) => s.djLayout);
@@ -47,6 +77,7 @@ export function DjView() {
     localStorage.setItem("deckify-coach", coach ? "off" : "on");
     setCoach(!coach);
   };
+  const fitRef = useFitConsole(layout === "full");
   if (layout === "simple")
     return (
       <div className="dj simple">
@@ -56,7 +87,7 @@ export function DjView() {
       </div>
     );
   return (
-    <div className="dj">
+    <div className="dj" ref={fitRef}>
       <LayoutSwitch />
       <div className="dj-waves">
         <ScrollingWave deck={0} />

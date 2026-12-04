@@ -875,7 +875,7 @@ body.dnd-active .padgrid [data-drop^="pad-"] { outline: 2px dashed color-mix(in 
 .rail .nav-item { position: relative; }
 .rail .panel-ctl { display: none; }
 
-/* ---------------- DJ view scrolls when the window is short ---------------- */
+/* ---------------- DJ view scrolls only when even the smallest console (see useFitConsole) cannot fit ---------------- */
 .main-scroll.no-pad { overflow-y: auto; overflow-x: hidden; }
 .main-scroll.no-pad .dj { min-height: 100%; }
 .browser { min-height: 190px; }
@@ -1174,7 +1174,7 @@ body.dbg-noambient .pb-ambient { display: none; }
   .beatmatch { min-width: calc(180px * var(--mx)); }
   .xfader-fader .fader-track { height: calc(6px * var(--mx)); top: calc(50% - 3px * var(--mx)); }
   .xfader-fader .fader-thumb { width: calc(20px * var(--mx)); }
-  .mixbtn select { height: calc(24px * var(--mx)); }
+  .mixbtn select { height: max(24px, calc(24px * var(--mx))); }
 }
 .deck-buttons .deck-btn.sync { font-size: .85em; letter-spacing: 0; }
 
