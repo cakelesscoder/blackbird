@@ -10,7 +10,7 @@
   font-family: Inter, "Noto Sans", system-ui, -apple-system, sans-serif;
   font-size: calc(13px * var(--font-scale));
   color: var(--text);
-  background: var(--bg);
+  background: var(--page-bg, var(--bg));
   -webkit-font-smoothing: antialiased;
 }
 * { box-sizing: border-box; }
@@ -35,7 +35,7 @@ h3 { font-size: 1em; margin: 0 0 6px; color: var(--text-dim); }
 .scroll::-webkit-scrollbar-thumb { background: var(--panel-3); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
 
 /* ---------------- shell ---------------- */
-.shell { position: fixed; inset: 0; }
+.shell { position: fixed; inset: 0; background: var(--shell-bg, transparent); }
 .wall { position: absolute; inset: calc(var(--wall-blur) * -2); background: center / cover no-repeat; filter: blur(var(--wall-blur)); }
 .wall-dim { position: absolute; inset: 0; background: var(--bg); opacity: var(--wall-dim); }
 .frame { position: absolute; inset: 0; padding: var(--gap); display: flex; flex-direction: column; gap: var(--gap); }

@@ -1,10 +1,12 @@
+import type React from "react";
 import { useEffect, useState } from "react";
 import { cmd, MetaUndo, StemsMachine, UpdateStatus } from "../lib/api";
 import { confirmBox } from "../lib/playlists";
 import { PANEL_TITLES, PanelId, useLayout } from "../lib/layout";
 import { useApp } from "../lib/store";
 import { setDjLayout } from "./Dj";
-import { palette, PRESETS, useTheme } from "../lib/theme";
+import { isMac, palette, PRESETS, useTheme } from "../lib/theme";
+import { invoke } from "@tauri-apps/api/core";
 import { LocalFolders } from "./Local";
 import { MidiSettings } from "./Midi";
 
@@ -78,7 +80,7 @@ export function Settings() {
                   <input type="checkbox" checked={t.wallpaper} onChange={(e) => t.set({ wallpaper: e.target.checked })} />
                   <span>Show wallpaper behind panels</span>
                 </label>
-                {t.wallpaper && (
+                {t.wallpaper && !t.seeThrough && (
                   <>
                     {slider("Wallpaper blur", t.wallBlur, 0, 60, 1, (v) => t.set({ wallBlur: v }), (v) => `${v}px`)}
                     {slider("Wallpaper dim", t.wallDim, 0, 0.9, 0.05, (v) => t.set({ wallDim: v }), (v) => `${Math.round(v * 100)}%`)}
@@ -96,6 +98,7 @@ export function Settings() {
           <input type="color" value={p.accent2} onChange={(e) => t.set({ accent2: e.target.value })} title="Second accent / deck B" />
           {(t.accent || t.accent2) && <button className="text-btn" onClick={() => t.set({ accent: null, accent2: null })}>Use theme accents</button>}
         </div>
+        {!isMac && <Transparency slider={slider} />}
         <label className="set-row check">
           <input type="checkbox" checked={ambientViz} onChange={(e) => { localStorage.setItem("deckify-ambient", e.target.checked ? "on" : "off"); useApp.setState({ ambientViz: e.target.checked }); }} />
           <span>Ambient visualiser behind the player bar</span>
@@ -435,4 +438,61 @@ function notesToLines(md: string) {
       if (/^[-*]\s/.test(t)) return <div key={i} className="update-li">• {t.replace(/^[-*]\s*/, "")}</div>;
       return <div key={i} className={l.trim().startsWith("**") ? "update-h" : ""}>{t}</div>;
     });
+}
+
+type BlurMode = "off" | "windows" | "wallpaper";
+let blurTimer: ReturnType<typeof setTimeout> | undefined;
+type SliderFn = (label: string, value: number, min: number, max: number, step: number, on: (v: number) => void, fmt?: (v: number) => string) => React.ReactNode;
+
+/** See-through window, panel opacity and (on niri) the blur behind the window. */
+function Transparency({ slider }: { slider: SliderFn }) {
+  const t = useTheme();
+  const [niri, setNiri] = useState<{ available: boolean; mode?: BlurMode } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    invoke<{ available: boolean; mode?: BlurMode }>("niri_blur_state").then(setNiri).catch(() => setNiri({ available: false }));
+  }, []);
+  const applyBlur = async (mode: BlurMode, strength: number | null) => {
+    try {
+      setNote((await invoke<string>("set_niri_blur", { mode, strength })) || null);
+      setNiri({ available: true, mode });
+    } catch (e) {
+      setNote(String(e));
+    }
+  };
+  return (
+    <>
+      <label className="set-row check">
+        <input type="checkbox" checked={t.seeThrough} onChange={(e) => t.set({ seeThrough: e.target.checked })} />
+        <span>See-through window: show the real desktop behind Deckify</span>
+      </label>
+      {t.seeThrough && (
+        <>
+          {slider("Background tint", t.tint, 0, 0.95, 0.05, (v) => t.set({ tint: v }), (v) => `${Math.round(v * 100)}%`)}
+          {slider("Panel opacity", t.panelAlpha, 0.2, 1, 0.02, (v) => t.set({ panelAlpha: v }), (v) => `${Math.round(v * 100)}%`)}
+          {niri?.available && (
+            <>
+              <div className="set-row">
+                <span>Blur behind</span>
+                <div className="seg">
+                  {([["off", "Off"], ["windows", "Windows behind"], ["wallpaper", "Wallpaper only"]] as [BlurMode, string][]).map(([m, l]) => (
+                    <button key={m} className={(niri.mode ?? "off") === m ? "on" : ""} onClick={() => applyBlur(m, t.blurStrength)}>{l}</button>
+                  ))}
+                </div>
+              </div>
+              {slider("Blur strength", t.blurStrength ?? 3, 1, 5, 1, (v) => {
+                t.set({ blurStrength: v });
+                // Writing niri's config on every step of a drag is wasteful: wait until it settles.
+                clearTimeout(blurTimer);
+                blurTimer = setTimeout(() => void applyBlur(niri.mode ?? "windows", v), 350);
+              }, (v) => (t.blurStrength === null ? "niri's" : ["", "Light", "Soft", "Medium", "Strong", "Heavy"][v]))}
+              <div className="dim small">Blur is done by niri, in <code>~/.config/niri/deckify.kdl</code>. niri has one blur strength for every window, so the strength also changes other apps' blur.</div>
+            </>
+          )}
+          {niri && !niri.available && <div className="dim small">To blur what's behind the window, use your desktop's blur setting for the app <code>deckify</code>.</div>}
+          {note && <div className="dim small">{note}</div>}
+        </>
+      )}
+    </>
+  );
 }

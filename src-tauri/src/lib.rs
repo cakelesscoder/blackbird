@@ -1,3 +1,4 @@
+mod appearance;
 pub mod audio;
 mod commands;
 mod config;
@@ -121,6 +122,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            appearance::set_window_color,
+            appearance::set_niri_blur,
+            appearance::niri_blur_state,
             commands::get_session,
             commands::login,
             commands::logout,

@@ -21,7 +21,7 @@ export function Shell({ main, render }: ShellProps) {
   const regions = useLayout((s) => s.regions);
   const z = useLayout((s) => s.z);
   const drag = useDrag((s) => s.drag);
-  const wallpaper = useTheme((s) => (s.wallpaper ? s.wallpaperUrl : null));
+  const wallpaper = useTheme((s) => (s.wallpaper && !s.seeThrough ? s.wallpaperUrl : null));
 
   const ids = Object.keys(panels) as PanelId[];
   const inDock = (d: Dock) =>

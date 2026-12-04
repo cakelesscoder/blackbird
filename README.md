@@ -28,7 +28,8 @@ interface is React in a Tauri webview.
   on Windows). On Linux it can pause or duck other players, pause them when it starts, keep
   the screen awake while music plays, and pause before the system suspends.
 - Themes, accent colours, Pywal colours (with the wallpaper), and panels you can float, dock
-  and rearrange.
+  and rearrange. A see-through window shows the real desktop behind it with a tint (Linux and
+  Windows); on niri, Settings also sets the blur behind it (windows behind or wallpaper only).
 - Listening mode skips BPM and waveform analysis, so plain playback stays light.
 
 ### DJ mode

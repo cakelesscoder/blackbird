@@ -32,6 +32,11 @@ export interface ThemeSettings {
   wallBlur: number;
   wallDim: number;
   panelAlpha: number;
+  /** See-through window: the real desktop behind Deckify, under a tint of the background colour. */
+  seeThrough: boolean;
+  tint: number;
+  /** niri's blur strength 1–5 (global in niri), or null to leave it to the niri config. */
+  blurStrength: number | null;
   gap: number;
   radius: number;
   fontScale: number;
@@ -48,6 +53,9 @@ const DEFAULTS: ThemeSettings = {
   wallBlur: 24,
   wallDim: 0.45,
   panelAlpha: 0.92,
+  seeThrough: false,
+  tint: 0.5,
+  blurStrength: null,
   gap: 8,
   radius: 12,
   fontScale: 1,
@@ -221,11 +229,21 @@ export function themeVar(n: string): string {
 /** Bumped on every theme change, so cached drawings know to redo themselves. */
 export const themeGeneration = () => generation;
 
+/** macOS needs a private API for see-through windows, so it isn't offered there. */
+export const isMac = navigator.userAgent.includes("Mac OS X") && !navigator.userAgent.includes("iPhone");
+let lastWindowColor = "";
+const hex6 = (c: string) => {
+  const [r, g, b] = parse(c);
+  return "#" + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+};
+
 export function applyTheme(s: ThemeState) {
   const p = palette(s);
   const light = lum(p.bg) > 0.4;
   const r = document.documentElement.style;
-  const alpha = s.wallpaper && s.wallpaperUrl ? s.panelAlpha : 1;
+  const see = s.seeThrough && !isMac;
+  const wall = !see && s.wallpaper && !!s.wallpaperUrl;
+  const alpha = wall || see ? s.panelAlpha : 1;
   r.setProperty("--bg", p.bg);
   r.setProperty("--panel", rgba(p.panel, alpha));
   r.setProperty("--panel-solid", p.panel);
@@ -250,9 +268,18 @@ export function applyTheme(s: ThemeState) {
   r.setProperty("--font-scale", String(s.fontScale));
   r.setProperty("--wall-blur", `${s.wallBlur}px`);
   r.setProperty("--wall-dim", String(s.wallDim));
-  r.setProperty("--panel-blur", s.wallpaper && s.wallpaperUrl ? "18px" : "0px");
+  r.setProperty("--panel-blur", wall ? "18px" : "0px");
   // No wallpaper: no backdrop filter at all (even blur(0) makes every panel a compositing layer).
-  r.setProperty("--panel-backdrop", s.wallpaper && s.wallpaperUrl ? "blur(18px)" : "none");
+  // See-through: the desktop is blurred by the window manager, not inside the page.
+  r.setProperty("--panel-backdrop", wall ? "blur(18px)" : "none");
+  // See-through: the page has no background of its own; the shell carries the tint.
+  r.setProperty("--page-bg", see ? "transparent" : p.bg);
+  r.setProperty("--shell-bg", see ? rgba(p.bg, s.tint) : "transparent");
+  const windowColor = see ? "#00000000" : hex6(p.bg);
+  if (windowColor !== lastWindowColor) {
+    lastWindowColor = windowColor;
+    void invoke("set_window_color", { color: windowColor }).catch(() => {});
+  }
   r.setProperty("color-scheme", light ? "light" : "dark");
   varCache.clear();
   generation++;
