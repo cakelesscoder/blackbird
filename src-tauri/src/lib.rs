@@ -19,6 +19,7 @@ mod share;
 mod media;
 mod midi;
 mod peq;
+pub mod gpu;
 #[cfg(target_os = "linux")]
 mod mediabus;
 mod player;
@@ -264,6 +265,7 @@ pub fn run() {
             commands::set_stems_auto,
             commands::set_stems_parallel,
             commands::stems_machine,
+            commands::set_use_gpu,
             metafix::metafix_settings,
             metafix::metafix_set_folder,
             metafix::metafix_propose,

@@ -20,7 +20,7 @@ export function Settings() {
   const [machine, setMachine] = useState<StemsMachine | null>(null);
   useEffect(() => {
     cmd.stemsMachine().then(setMachine).catch(() => {});
-  }, [player?.stems_parallel]);
+  }, [player?.stems_parallel, player?.use_gpu]);
   const p = palette(t);
 
   const slider = (label: string, value: number, min: number, max: number, step: number, on: (v: number) => void, fmt = (v: number) => String(v)) => (
@@ -197,6 +197,20 @@ export function Settings() {
                 ? `Auto runs ${machine.background} at once in the background and ${machine.asked} for songs you ask for.`
                 : `Running up to ${player.stems_parallel} at once, if there's free memory for them (about 1.1 GB each).`}
             </p>
+          )}
+          {machine?.gpu_api && (
+            <>
+              <label className="set-row check">
+                <input type="checkbox" checked={player.use_gpu ?? true} onChange={(e) => cmd.setUseGpu(e.target.checked)} />
+                <span>Use the GPU <span className="dim small">(stem separation and beat detection run on the graphics chip through {machine.gpu_api}, integrated laptop ones included: much faster, and it leaves the CPU to the audio. Off, or with no suitable GPU, they use the CPU)</span></span>
+              </label>
+              {(machine.stems_on || machine.beats_on) && (
+                <p className="dim small set-note">
+                  {[machine.stems_on && `Stems last ran on: ${machine.stems_on}.`, machine.beats_on && `Beat detection runs on: ${machine.beats_on}.`].filter(Boolean).join(" ")}
+                  {player.use_gpu === false && machine.beats_on?.startsWith("GPU") ? " Beat detection moves to the CPU when Deckify next starts." : ""}
+                </p>
+              )}
+            </>
           )}
           <div className="set-row">
             <span title="Full decks, or a simple mixer for transitions and mashups">DJ view</span>

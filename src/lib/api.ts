@@ -116,6 +116,7 @@ export interface PlayerView {
   mix_live: boolean;
   /** Separations run side by side: 0 = automatic, otherwise exactly this many. */
   stems_parallel: number;
+  use_gpu: boolean;
   pause_others: boolean;
   inhibit_idle: boolean;
   eq: EqSettings;
@@ -179,7 +180,7 @@ export interface UpdateStatus {
   current: string; latest: UpdateRelease | null; available: boolean; checked_at: number | null; error: string | null;
   cant_install: string | null; settings: { auto_check: boolean; skip: string | null };
 }
-export interface StemsMachine { threads: number; memory_gb: number | null; free_gb: number | null; background: number; asked: number }
+export interface StemsMachine { threads: number; memory_gb: number | null; free_gb: number | null; background: number; asked: number; gpu_api: string; stems_on: string | null; beats_on: string | null }
 export interface StemsInfo { model_ready: boolean; model_bytes: number; cache_bytes: number; jobs: StemJob[] }
 
 export interface DeckSnapshot {
@@ -366,6 +367,7 @@ export const cmd = {
   deckStem: (deck: number, stem: number, gain: number) => invoke("deck_stem", { deck, stem, gain }),
   stemsClearCache: () => invoke("stems_clear_cache"),
   setStemsAuto: (on: boolean) => invoke("set_stems_auto", { on }),
+  setUseGpu: (on: boolean) => invoke("set_use_gpu", { on }),
   setStemsParallel: (n: number) => invoke("set_stems_parallel", { n }),
   /** Genre name -> [tree sort key, family]. */
   genreInfo: (genres: string[]) => invoke<Record<string, [string, string | null, string | null]>>("genre_info", { genres }),

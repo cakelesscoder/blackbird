@@ -241,38 +241,41 @@ impl Stems {
 /// A loaded separation model, kept between songs (loading it takes ~15 s).
 pub struct Separator {
     session: ort::session::Session,
+    /// Where it runs (GPU when there is a usable one, see `gpu`).
+    pub backend: crate::gpu::Backend,
 }
 
 impl Separator {
     /// Load the model. Runs at low priority with `threads` threads: separation uses whatever
-    /// CPU is spare, and playback and the UI always come first.
+    /// CPU is spare, and playback and the UI always come first. On a GPU the CPU threads only
+    /// feed it.
     pub fn load(threads: usize) -> anyhow::Result<Self> {
         if !model_ready() {
             bail!("the stem model isn't downloaded");
         }
         lower_priority();
-        use ort::session::{builder::GraphOptimizationLevel, Session};
+        use ort::session::builder::GraphOptimizationLevel;
         // Graph optimisation off: with it on, ONNX Runtime needs 3–5 GB to prepare this model,
         // and it's barely faster.
-        fn open(threads: usize) -> ort::Result<Session> {
-            Ok(Session::builder(&environment()?)?
-                .with_optimization_level(GraphOptimizationLevel::Disable)?
+        let threads = threads.max(1);
+        let (session, backend) = crate::gpu::open(&model_path(), true, |b| {
+            Ok(b.with_optimization_level(GraphOptimizationLevel::Disable)?
                 .with_intra_threads(threads)?
                 .with_memory_pattern(false)?
                 // Idle worker threads sleep instead of spinning: spinning burns CPU, and with two
                 // separations side by side they fight. Measured ~20% faster with it off.
                 .with_intra_op_spinning(false)?
-                .with_inter_op_spinning(false)?
-                .commit_from_file(model_path())?)
-        }
-        let session = open(threads.max(1)).map_err(|e| anyhow!("couldn't load the stem model: {e}"))?;
-        Ok(Self { session })
+                .with_inter_op_spinning(false)?)
+        })
+        .map_err(|e| anyhow!("couldn't load the stem model: {e}"))?;
+        crate::gpu::record_stems(backend);
+        Ok(Self { session, backend })
     }
 }
 
 /// ONNX Runtime allows one environment per process, ever (ort refuses a second `build()` even
 /// after the first is dropped), so every worker shares this one. Built on first use.
-fn environment() -> ort::Result<ort::environment::Environment> {
+pub(crate) fn environment() -> ort::Result<ort::environment::Environment> {
     static ENV: parking_lot::Mutex<Option<ort::environment::Environment>> = parking_lot::Mutex::new(None);
     let mut env = ENV.lock();
     if let Some(e) = env.as_ref() {

@@ -30,7 +30,13 @@ print('songs where >=3 of 5 detectors agree:',sum(consensus(list(r.values())) is
 print()
 for k in ['sq','dt','mm','ess','lib']:
     print(acc({'sq':'TempoCNN (deepsquare)','dt':'TempoCNN (deeptemp)','mm':'madmom','ess':'Essentia RhythmExtractor','lib':'librosa'}[k], {i:r[k] for i,r in rows.items()}, ids, exclude=k))
+for m in ('small0','final0'):
+    bt=load(f'bt_{m}.tsv')
+    if bt: print(acc(f'Beat This! {m}', bt, ids))
 print(acc('Deckify 0.3.26 (old)', old, ids))
 print(acc('Deckify 0.3.27 (now)', new, ids))
 print(acc('Deckify 0.3.27, test set only', new, [i for i in ids if i in test]))
 print(acc('Deckify 0.3.27, tuning set', new, [i for i in ids if i not in test]))
+for m in ('small0','final0'):
+    bt=load(f'bt_{m}.tsv')
+    if bt: print(acc(f'Beat This! {m}, test set only', bt, [i for i in ids if i in test]))

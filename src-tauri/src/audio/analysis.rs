@@ -162,11 +162,24 @@ impl Analyzer {
 
         // --- tempo ---
         let onset = self.onset.envelope();
-        let (bpm, beat_offset) = match known {
-            Some(k) => (k.bpm, k.offset),
-            None => match tempo::estimate(&onset).map(|(b, p)| tempo::octave(&onset, b, p, genre)) {
-            Some((bpm, phase_frames)) => (Some(bpm), phase_frames / ONSET_FPS as f64),
-            None => (None, 0.0),
+        // The neural beat tracker needs the whole track: while it's still loading (and if the
+        // tracker can't run) the onset detector alone gives a provisional tempo.
+        let tracked = match known {
+            None if with_key && !partial => match super::beats::track(track) {
+                Ok(b) => tempo::from_beats(&onset, &b, genre),
+                Err(e) => {
+                    eprintln!("deckify: beat tracking failed: {e}");
+                    None
+                }
+            },
+            _ => None,
+        };
+        let (bpm, beat_offset) = match (known, tracked) {
+            (Some(k), _) => (k.bpm, k.offset),
+            (None, Some((bpm, offset))) => (Some(bpm), offset),
+            (None, None) => match tempo::estimate(&onset).map(|(b, p)| tempo::octave(&onset, b, p, genre)) {
+                Some((bpm, phase_frames)) => (Some(bpm), phase_frames / ONSET_FPS as f64),
+                None => (None, 0.0),
             },
         };
 
@@ -240,11 +253,12 @@ mod tests {
             assert!(!a.partial);
             let got = a.bpm.expect("no bpm");
             assert!((got - bpm).abs() < 0.2, "{played} BPM ({genre:?}): expected {bpm}, got {got}");
-            // beat offset should land on a kick (mod period)
+            // beat offset should land on a kick: any kick, when the kicks come twice a counted beat
             let period = 60.0 / bpm;
-            let d = ((a.beat_offset - 0.3) / period).rem_euclid(1.0);
-            let d = d.min(1.0 - d) * period;
-            assert!(d < 0.02, "beat phase off by {d}s at {bpm}");
+            let kick = 60.0 / played;
+            let d = ((a.beat_offset - 0.3) / kick).rem_euclid(1.0);
+            let d = d.min(1.0 - d) * kick;
+            assert!(d < 0.02, "beat phase off by {d}s at {bpm} (period {period})");
         }
     }
 

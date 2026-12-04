@@ -158,17 +158,21 @@ pub fn estimate(onset: &[f32]) -> Option<(f64, f64)> {
         return None;
     }
     let coarse = fold(coarse_tempo(onset, fps)?);
+    Some(fine(onset, coarse))
+}
 
-    // Fine search over the whole track around the coarse estimate.
-    let mut best = (coarse, 0f64, 0f64);
+/// Fine search over the whole track within ±1.5% of `around`. Returns (bpm, phase in frames).
+fn fine(onset: &[f32], around: f64) -> (f64, f64) {
+    let fps = ONSET_FPS as f64;
+    let mut best = (around, 0f64, 0f64);
     let try_bpm = |bpm: f64, best: &mut (f64, f64, f64)| {
         let (score, phase) = phase_score(onset, 60.0 * fps / bpm);
         if score > best.1 {
             *best = (bpm, score, phase);
         }
     };
-    let mut b = coarse * 0.985;
-    while b <= coarse * 1.015 {
+    let mut b = around * 0.985;
+    while b <= around * 1.015 {
         try_bpm(b, &mut best);
         b += 0.02;
     }
@@ -184,7 +188,7 @@ pub fn estimate(onset: &[f32]) -> Option<(f64, f64)> {
     if rs >= best.1 * 0.97 {
         best = (rounded, rs, rp);
     }
-    Some((best.0, best.2))
+    (best.0, best.2)
 }
 
 fn fold(mut bpm: f64) -> f64 {
@@ -406,4 +410,60 @@ pub fn octave(onset: &[f32], bpm: f64, phase: f64, genre: Option<&str>) -> (f64,
         return (bpm / 2.0, p);
     }
     (bpm, phase)
+}
+
+/// With the neural tracker's beats the octave is clearer, so halving starts higher: picked on the
+/// tuning half of the scripts/bpm-tuning sample (flat from 166 to 172).
+pub const BEATS_HALF_TIME_ABOVE: f64 = 168.0;
+
+/// Tempo and grid from neural beat tracking (`beats`). The tempo comes from the beats, counted
+/// the usual way (as [`octave_factor`], halving from [`BEATS_HALF_TIME_ABOVE`]); the onset
+/// envelope then fine-tunes it to a hundredth of a BPM. The grid sits on the tracked beats, and
+/// its first beat is moved onto a downbeat so bar and phrase counts line up with the music.
+/// Returns (bpm, offset of a bar-1 beat in seconds).
+pub fn from_beats(onset: &[f32], beats: &super::beats::Beats, genre: Option<&str>) -> Option<(f64, f64)> {
+    let raw = super::beats::tempo(&beats.beats)?;
+    let mut t = fold(raw);
+    if t >= BEATS_HALF_TIME_ABOVE && !fast_genre(genre) {
+        t /= 2.0;
+    } else if t < 100.0 && double_genre(genre) {
+        t *= 2.0;
+    }
+    let bpm = if onset.len() >= ONSET_FPS * 6 { fine(onset, t).0 } else { t };
+    let period = 60.0 / bpm;
+    // The tracker's own beat period at the precise tempo (a power of two away).
+    let ratio = (raw / bpm).log2().round().exp2();
+    let own = period / ratio;
+    // Where its beats fall within that period (circular mean).
+    let (mut sx, mut sy) = (0.0, 0.0);
+    for &b in &beats.beats {
+        let a = std::f64::consts::TAU * (b / own).fract();
+        sx += a.cos();
+        sy += a.sin();
+    }
+    let phase = (sy.atan2(sx) / std::f64::consts::TAU).rem_euclid(1.0) * own;
+    let near = |grid0: f64, step: f64, t: f64| ((t - grid0) / step - ((t - grid0) / step).round()).abs() * step < 0.07;
+    let count = |grid0: f64, step: f64| beats.downbeats.iter().filter(|&&d| near(grid0, step, d)).count();
+    // Counting slower than the tracker: which of its beats are ours. The one more downbeats fall
+    // on, or failing that the one with more onsets (the kick and snare, not the off-beats).
+    let mut start = phase;
+    if ratio > 1.0 {
+        let strength = |p: f64| -> f64 {
+            let mut s = 0.0;
+            let mut x = p;
+            while ((x * ONSET_FPS as f64) as usize) < onset.len() {
+                s += onset[(x * ONSET_FPS as f64) as usize] as f64;
+                x += period;
+            }
+            s
+        };
+        start = (0..ratio as usize)
+            .map(|j| phase + j as f64 * own)
+            .max_by(|&a, &b| (count(a, period), strength(a)).partial_cmp(&(count(b, period), strength(b))).unwrap())
+            .unwrap_or(phase);
+    }
+    // Bar 1: the beat of the four the downbeats land on most.
+    let bar = 4.0 * period;
+    let k = (0..4).max_by_key(|&k| (count(start + k as f64 * period, bar), std::cmp::Reverse(k))).unwrap_or(0);
+    Some((bpm, (start + k as f64 * period).rem_euclid(bar)))
 }

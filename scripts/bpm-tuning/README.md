@@ -37,23 +37,33 @@ separately: tune on `meta.tsv` songs, quote the test-set number.
 `snare.py` has the drum-band features tried in round 2 (where kick, snare and hats fall on a 4-count
 cycle); they didn't help.
 
-## Where it stands (2026-12-05)
+## Where it stands (2026-12-05, round 2 done)
 
 Round 1 (0.3.27): the octave rule in `tempo::octave` (halve 155+ BPM unless the genre is fast),
 picked against TempoCNN on the 504-song tuning set.
 
-Round 2 was stopped early: `refs.tsv` covers 342 of the 904 songs, and Beat This! only 11 (`small0`).
-Against the consensus on those, Deckify 0.3.27 is right on 85.6% (83.5% on the test set); Essentia's
-RhythmExtractor 92.6% and TempoCNN deeptemp 92.2%. Deckify's misses: 20 half, 6 double, 10 at 3:2,
-9 slightly off.
+Round 2: `refs.tsv` covers 902 of 904 songs; at least 3 of the 5 detectors agree on 823. Right
+tempo against that consensus:
 
-To resume: rerun `refs.py` (it skips finished songs), then `bt.py small0` and `bt.py final0`, then
-add a Beat This! line to `score.py` (BPM from the median beat interval, as `bt.py` writes it).
-If Beat This! comes out on top, it can run inside Deckify on the ONNX Runtime the stem separator
-uses: MIT code and weights, ONNX export at `huggingface.co/musetric/beat-this-onnx` with the exact
-preprocessing on its card (22050 Hz mono, n_fft 1024, hop 441 = 50 fps, periodic Hann, centred
-reflect padding, magnitude / sqrt(1024), 128-band mel filterbank, `log1p(1000 x)`, 1500-frame
-windows). It also finds downbeats, which would help the bar grid.
+| Detector | All | Held-out test |
+|---|---|---|
+| TempoCNN deeptemp / deepsquare | 93.3% / 91.3% | |
+| Essentia RhythmExtractor2013 | 90.8% | |
+| Deckify 0.3.27 (onset detector + octave rule) | 83.5% | 82.1% |
+| Beat This! small0, tempo from the median beat interval | 77.4% | 73.7% |
+| Beat This! small0, most common interval + octave rule (halve from 168) | 88.5% | 86.8% |
+| Deckify 0.3.28 (`examples/beats`: tracker + 8-beat spans + fine-tune) | 90.0% | 88.7% (0.3.27 on the same songs: 81.6%) |
+
+Beat This! gets the tempo right up to octave more often (95.8% of test songs ignoring double/half,
+against 92.4%), so it makes far fewer 3:2 and "slightly off" mistakes. Reading the tempo as the most common interval (`bt_rescore.py`) rather than the median
+matters, as does picking the halving point on the tuning half (`bt_sweep.py`: flat 166–172).
+That is what 0.3.28 ships (`src/audio/beats.rs`, `tempo::from_beats`), with the onset detector
+fine-tuning the BPM around the tracker's tempo and the downbeats setting bar 1.
+
+Check the Rust implementation end to end: `cargo build --release --example beats`, run
+`target/release/examples/beats audio <out> meta_all.tsv > rust.tsv` here, then
+`uvenv/bin/python rust_score.py rust.tsv` (and `rust_sweep.py rust.tsv` for the halving point,
+flat from 166 to 176 on the tuning songs). The ONNX model comes from `export_beat_this.py`.
 
 ## What didn't work
 

@@ -25,6 +25,6 @@ def work(p):
 if __name__=='__main__':
     done={l.split('\t')[0] for l in open('refs.tsv')} if os.path.exists('refs.tsv') else set()
     files=[p for p in sorted(glob.glob('audio/*')) if not p.endswith('.tmp') and os.path.basename(p).rsplit('.',1)[0] not in done]
-    with open('refs.tsv','a') as out, Pool(8) as pool:
+    with open('refs.tsv','a') as out, Pool(int(os.environ.get("WORKERS","8"))) as pool:
         for line in pool.imap_unordered(work,files):
             out.write(line); out.flush()

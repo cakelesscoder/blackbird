@@ -878,6 +878,11 @@ pub struct StemsMachine {
     free_gb: Option<f64>,
     background: usize,
     asked: usize,
+    /// The GPU interface this build uses ("" if none), and where stems and beat tracking last
+    /// ran ("GPU (WebGPU)", "CPU"; None until first used).
+    gpu_api: &'static str,
+    stems_on: Option<String>,
+    beats_on: Option<String>,
 }
 
 #[tauri::command]
@@ -890,6 +895,9 @@ pub fn stems_machine() -> StemsMachine {
         free_gb: mem.map(|(_, a)| a as f64 / 1024.0),
         background,
         asked,
+        gpu_api: crate::gpu::api_name(),
+        stems_on: crate::gpu::last().0.map(|b| b.label()),
+        beats_on: crate::gpu::last().1.map(|b| b.label()),
     }
 }
 
@@ -953,6 +961,11 @@ pub fn analyse_cancel(core: S<'_>) {
 #[tauri::command]
 pub fn automix_override(core: S<'_>, o: Option<crate::player::MixOverride>) {
     core.set_mix_override(o)
+}
+
+#[tauri::command]
+pub fn set_use_gpu(core: S<'_>, on: bool) {
+    core.set_use_gpu(on)
 }
 
 #[tauri::command]

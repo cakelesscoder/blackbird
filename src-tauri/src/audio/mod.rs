@@ -1,4 +1,5 @@
 pub mod analysis;
+pub mod beats;
 pub mod decode;
 pub mod dsp;
 pub mod engine;

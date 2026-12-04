@@ -14,5 +14,7 @@ trackinfo.json
 loudness.json
 pads.json
 *.onnx
+# ...except the beat tracker, which is built into the program.
+!src-tauri/models/*.onnx
 .env
 .env.*

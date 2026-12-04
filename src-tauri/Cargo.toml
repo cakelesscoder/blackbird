@@ -1,6 +1,6 @@
 [package]
 name = "deckify"
-version = "0.3.27"
+version = "0.3.28"
 edition = "2021"
 
 [lib]
@@ -9,6 +9,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+flate2 = "1.1.11"
 
 [dependencies]
 tauri = { version = "2", features = [] }
@@ -62,11 +63,21 @@ opt-level = 1
 lto = true
 codegen-units = 1
 
+[target.'cfg(target_os = "windows")'.dependencies]
+ort = { version = "=2.0.0-rc.15", features = ["directml"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "=2.0.0-rc.15", features = ["coreml"] }
+
 # USB DAC equalisers (WalkPlay HID). Linux talks to /dev/hidraw directly.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 hidapi = { version = "2.6", default-features = false, features = ["windows-native", "macos-shared-device"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# GPU inference: WebGPU (Vulkan through Dawn) on Linux, DirectML on Windows, Core ML on macOS.
+# ort-sys is named directly only so its build script (which fetches Dawn) runs before ours.
+ort = { version = "=2.0.0-rc.15", features = ["webgpu"] }
+ort-sys = "=2.0.0-rc.15"
 flate2 = "1.1.11"
 tar = "0.4.46"
 dbus = "0.9"

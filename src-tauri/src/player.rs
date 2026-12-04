@@ -233,6 +233,7 @@ pub struct PlayerView {
     pub mix_play: String,
     pub mix_stems: bool,
     pub mix_live: bool,
+    pub use_gpu: bool,
     pub pause_others: bool,
     pub inhibit_idle: bool,
     pub eq: crate::config::EqSettings,
@@ -448,6 +449,7 @@ impl Player {
             mix_play: self.settings.mix_play.clone(),
             mix_stems: self.settings.mix_stems,
             mix_live: self.settings.mix_live,
+            use_gpu: self.settings.use_gpu,
             pause_others: self.settings.pause_others,
             inhibit_idle: self.settings.inhibit_idle,
             eq: self.settings.eq.clone(),
@@ -715,8 +717,9 @@ pub struct DeckResume {
 }
 
 /// Bump when the detectors change so cached results are recomputed.
-/// 2: tempo octave rule (half-time feel over 155 BPM, by genre); see `TrackInfo::upgrade`.
-pub(crate) const TRACK_INFO_VERSION: u32 = 2;
+/// 2: tempo octave rule (half-time feel over 155 BPM, by genre).
+/// 3: neural beat tracking (`audio::beats`): tempo, grid and bar 1 from tracked beats.
+pub(crate) const TRACK_INFO_VERSION: u32 = 3;
 
 /// What we remember about a song after analysing it once.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -733,29 +736,10 @@ impl TrackInfo {
         Self { v: TRACK_INFO_VERSION, bpm: a.detected_bpm, offset: a.detected_offset, key: a.key.map(|k| (k.tonic, k.minor)) }
     }
 
-    /// Bring an entry from an older detector up to date without decoding the song again, when
-    /// that's possible. Version 1 differed only in which octave it counted the tempo in, so: same
-    /// octave now, or twice the tempo (the old beats are all still on the grid), is upgraded in
-    /// place; half the tempo needs the audio to pick which alternate beat is the beat, so it
-    /// returns None and the song is analysed again.
-    pub fn upgrade(&self, genre: Option<&str>) -> Option<TrackInfo> {
-        if self.v == TRACK_INFO_VERSION {
-            return Some(self.clone());
-        }
-        if self.v != 1 {
-            return None;
-        }
-        let Some(old) = self.bpm else { return Some(TrackInfo { v: TRACK_INFO_VERSION, ..self.clone() }) };
-        let raw = crate::audio::tempo::fold_tempo(old);
-        let new = raw * crate::audio::tempo::octave_factor(raw, genre);
-        let r = new / old;
-        if (r - 1.0).abs() < 0.01 {
-            Some(TrackInfo { v: TRACK_INFO_VERSION, ..self.clone() })
-        } else if (r - 2.0).abs() < 0.02 {
-            Some(TrackInfo { v: TRACK_INFO_VERSION, bpm: Some(new), ..self.clone() })
-        } else {
-            None
-        }
+    /// An entry still current, or None when the song needs analysing again: every older
+    /// version came from a different beat detector, and fixing that needs the audio.
+    pub fn upgrade(&self, _genre: Option<&str>) -> Option<TrackInfo> {
+        (self.v == TRACK_INFO_VERSION).then(|| self.clone())
     }
 
     fn known(&self) -> Known {
@@ -772,6 +756,7 @@ const PRELOAD_AHEAD_SECS: f64 = 90.0;
 impl Core {
     pub fn new(app: AppHandle, engine: Arc<Mutex<Engine>>) -> Arc<Self> {
         let settings: Settings = config::load(&config::settings_path()).unwrap_or_default();
+        crate::gpu::set_enabled(settings.use_gpu);
         {
             let mut e = engine.lock();
             e.master = settings.volume;
@@ -1494,6 +1479,15 @@ impl Core {
         self.spawn_stem_workers();
     }
 
+    /// GPU on or off: the beat tracker and any stem model loaded now keep running where they
+    /// are; separations started from now on, and the next app start, follow the setting.
+    pub fn set_use_gpu(&self, on: bool) {
+        self.player.lock().settings.use_gpu = on;
+        crate::gpu::set_enabled(on);
+        self.save_settings();
+        self.emit_player();
+    }
+
     pub fn set_stems_auto(self: &Arc<Self>, on: bool) {
         self.player.lock().settings.stems_auto = on;
         self.save_settings();
@@ -1878,6 +1872,11 @@ impl Core {
             // would run automatic separations flat out. Reload it light.
             let manual = self.stems_parallel();
             if manual == 0 && sep.is_some() && !urgent && sep_threads > crate::audio::stems::BACKGROUND_THREADS {
+                sep = None;
+                self.stems.lock().loaded -= 1;
+            }
+            // The GPU setting changed since the model was loaded: load it again where it now belongs.
+            if sep.as_ref().is_some_and(|s| matches!(s.backend, crate::gpu::Backend::Gpu(_)) != crate::gpu::enabled()) {
                 sep = None;
                 self.stems.lock().loaded -= 1;
             }
@@ -3993,22 +3992,12 @@ pub fn prepare_incoming(e: &mut Engine, a: usize, b: usize, plan: &MixPlan) {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn old_tempo_cache_upgrades_or_reanalyses() {
-        let v1 = |bpm: f64| TrackInfo { v: 1, bpm: Some(bpm), offset: 0.25, key: Some((9, true)) };
-        // A half-time groove counted double: needs the audio again to pick the beat.
-        assert!(v1(171.0).upgrade(Some("Electronic")).is_none());
-        // ...unless the genre really is that fast.
-        assert_eq!(v1(171.0).upgrade(Some("Punk Rock")).unwrap().bpm, Some(171.0));
-        // Below the line nothing changes, and the grid stays as it was.
-        let u = v1(128.0).upgrade(None).unwrap();
-        assert_eq!((u.v, u.bpm, u.offset, u.key), (TRACK_INFO_VERSION, Some(128.0), 0.25, Some((9, true))));
-        // The old hip-hop rule halved 135..155 (148 -> 74); now it stays 148, which keeps every old beat.
-        assert_eq!(v1(74.0).upgrade(Some("Hip Hop")).unwrap().bpm, Some(148.0));
-        // ...and 160+ hip-hop was already halved, which is what the new rule does too.
-        assert_eq!(v1(84.0).upgrade(Some("Hip Hop")).unwrap().bpm, Some(84.0));
-        // Drum & bass is still counted at 170.
-        assert_eq!(v1(172.0).upgrade(Some("Drum And Bass")).unwrap().bpm, Some(172.0));
-        assert!(TrackInfo { v: 1, bpm: None, offset: 0.0, key: None }.upgrade(None).is_some());
+    fn old_tempo_cache_is_reanalysed() {
+        let old = |v: u32| TrackInfo { v, bpm: Some(128.0), offset: 0.25, key: Some((9, true)) };
+        assert!(old(1).upgrade(None).is_none());
+        assert!(old(2).upgrade(Some("Electronic")).is_none());
+        let cur = old(TRACK_INFO_VERSION).upgrade(None).unwrap();
+        assert_eq!((cur.bpm, cur.offset), (Some(128.0), 0.25));
     }
 
     use super::*;
