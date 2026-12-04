@@ -182,6 +182,11 @@ impl Deck {
         }
     }
 
+    /// Where the active loop starts, in seconds of the track.
+    pub fn loop_start_secs(&self) -> Option<f64> {
+        self.loop_.map(|(s, _)| s / self.src_rate())
+    }
+
     fn src_rate(&self) -> f64 {
         self.track.as_ref().map_or(44100.0, |t| t.sample_rate as f64)
     }

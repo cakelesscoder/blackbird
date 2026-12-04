@@ -180,6 +180,9 @@ pub struct Player {
     mix_override: Option<MixOverride>,
     /// Restored decks: position and mixer settings to apply once enough has loaded.
     restore: [Option<DeckResume>; 2],
+    /// Separations that hadn't finished when Deckify last closed: (song id, asked for by you).
+    /// They pick up again when those songs are back on a deck.
+    resume_stems: Vec<(String, bool)>,
 }
 
 /// A genre mix in progress: radio keeps to these genres while what's playing is one of them.
@@ -409,6 +412,7 @@ impl Player {
             blend_since: None,
             mix_override: None,
             restore: [None, None],
+            resume_stems: vec![],
         }
     }
 
@@ -628,6 +632,8 @@ pub struct StemJobs {
     pub jobs: Vec<StemJobView>,
     /// The songs being separated right now, with their cancel flags.
     cancel: Vec<(String, Arc<AtomicBool>)>,
+    /// Songs whose separation you asked for (so they resume as yours after a restart).
+    asked: Vec<String>,
 }
 
 /// How many separations may run at once. Automatic (background) work gets one worker; a second
@@ -687,6 +693,8 @@ struct Resume {
     shuffle: bool,
     crossfader: f32,
     decks: [Option<DeckResume>; 2],
+    /// Separations still to finish: (song id, asked for by you rather than Auto).
+    stems: Vec<(String, bool)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1069,9 +1077,20 @@ impl Core {
                 let mode = p.settings.normalize.clone();
                 let known = me.norm_gain(&song_for_ready, &mode);
                 p.deck_song[deck] = Some(song_for_ready);
-                // Not for decks being restored at startup: only tracks you actually load.
-                let auto_stems = p.settings.dj_mode && p.settings.stems_auto && p.restore[deck].is_none();
-                let stem_job = auto_stems.then(|| (p.deck_song[deck].clone().unwrap(), buf.clone()));
+                // Not for decks being restored at startup (only tracks you actually load), unless
+                // that song's separation was still going when Deckify last closed: it carries on,
+                // as yours if you'd asked for it.
+                let id = p.deck_song[deck].as_ref().unwrap().id.clone();
+                let resumed = p.resume_stems.iter().position(|x| x.0 == id).map(|i| p.resume_stems.remove(i).1);
+                let stem_job = if !p.settings.dj_mode {
+                    None
+                } else if let Some(asked) = resumed {
+                    Some((p.deck_song[deck].clone().unwrap(), buf.clone(), asked))
+                } else if p.settings.stems_auto && p.restore[deck].is_none() {
+                    Some((p.deck_song[deck].clone().unwrap(), buf.clone(), false))
+                } else {
+                    None
+                };
                 let mut e = me.engine.lock();
                 let old = e.load(deck, buf, load_id);
                 if let Some(g) = known {
@@ -1086,8 +1105,8 @@ impl Core {
                 drop(old); // free the previous track's memory outside the locks
                 // The song that was on this deck may have been waiting for (or getting) stems.
                 me.prune_stem_jobs();
-                if let Some((song, track)) = stem_job {
-                    me.queue_stems(song, track, false);
+                if let Some((song, track, asked)) = stem_job {
+                    me.queue_stems(song, track, asked);
                 }
                 me.emit_player();
             })?;
@@ -1538,9 +1557,26 @@ impl Core {
                     keylock: d.keylock,
                 })
             });
-            let r = Resume { index: p.index, active: p.active, auto: p.auto, shuffle: p.shuffle, crossfader: e.crossfader, decks };
+            let r = Resume { index: p.index, active: p.active, auto: p.auto, shuffle: p.shuffle, crossfader: e.crossfader, decks, stems: p.resume_stems.clone() };
             (qh, queue, r)
         };
+        let mut resume = resume;
+        // Unfinished separations: queued, running, and ones from last time not resumed yet.
+        {
+            let s = self.stems.lock();
+            let mut v: Vec<(String, bool)> = s.queue.iter().map(|(q, _, urgent)| (q.id.clone(), *urgent)).collect();
+            for (id, c) in &s.cancel {
+                if !c.load(Ordering::Relaxed) && !v.iter().any(|x| x.0 == *id) {
+                    v.push((id.clone(), s.asked.contains(id)));
+                }
+            }
+            for x in resume.stems.drain(..) {
+                if !v.iter().any(|y| y.0 == x.0) {
+                    v.push(x);
+                }
+            }
+            resume.stems = v;
+        }
         if let Some(q) = queue {
             if config::save(&config::queue_path(), &q).is_ok() {
                 last.0 = queue_hash;
@@ -1565,6 +1601,7 @@ impl Core {
         p.active = r.active.min(1);
         p.auto = r.auto;
         p.shuffle = r.shuffle;
+        p.resume_stems = r.stems;
         self.engine.lock().set_crossfader(r.crossfader);
         for (i, d) in r.decks.into_iter().enumerate() {
             if let Some(d) = d {
@@ -1622,6 +1659,10 @@ impl Core {
                 return; // already on it
             }
             s.jobs.retain(|j| j.song_id != song.id);
+            s.asked.retain(|id| *id != song.id);
+            if urgent {
+                s.asked.push(song.id.clone());
+            }
             s.jobs.push(StemJobView { song_id: song.id.clone(), title: song.title.clone(), state: "queued".into(), progress: 0.0, eta: None, error: None });
             if s.jobs.len() > 12 {
                 s.jobs.remove(0);
@@ -1804,6 +1845,10 @@ impl Core {
                 let patient = waiting_since.elapsed() < Duration::from_secs(25);
                 // (The same song on both decks: the one that's playing counts.)
                 let (secs, moving) = match on.iter().find(|&&d| e.decks[d].playing).or(on.first()) {
+                    // Looping: the playhead never gets past the loop end, so don't aim ahead of
+                    // it (that worked on from the loop end while the loop itself stayed
+                    // unseparated). Do the loop first, then carry on from there.
+                    Some(&d) if e.decks[d].loop_.is_some() => (e.decks[d].loop_start_secs().unwrap_or(0.0), false),
                     Some(&d) if e.decks[d].playing => (e.decks[d].pos_secs(), true),
                     Some(&d) if p.auto && d != p.active && p.mix_secs() >= 0.5 => {
                         let dk = &e.decks[d];
