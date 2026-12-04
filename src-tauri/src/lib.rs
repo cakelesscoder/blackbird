@@ -18,6 +18,7 @@ mod radio;
 mod share;
 mod media;
 mod midi;
+mod peq;
 #[cfg(target_os = "linux")]
 mod mediabus;
 mod player;
@@ -119,6 +120,9 @@ pub fn run() {
             }
             dev_ctl(app.handle().clone());
             app.manage(core);
+            let dac = peq::Peq::new();
+            peq::spawn_watcher(dac.clone(), app.handle().clone());
+            app.manage(dac);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -195,6 +199,13 @@ pub fn run() {
             commands::pads_stop,
             commands::pads_reset,
             commands::midi_status,
+            peq::peq_status,
+            peq::peq_read,
+            peq::peq_write,
+            peq::peq_extras,
+            peq::peq_set_dac_filter,
+            peq::peq_set_high_gain,
+            peq::peq_grant_access,
             commands::midi_learn,
             commands::midi_clear,
             commands::midi_invert,

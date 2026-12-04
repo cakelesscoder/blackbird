@@ -5,6 +5,7 @@ import { useApp, useEngine } from "./lib/store";
 import { Shell, useWindowSize } from "./components/Shell";
 import { PlayerBar } from "./components/PlayerBar";
 import { Sidebar } from "./components/Sidebar";
+import { DacEq } from "./views/DacEq";
 import { EqPanel, NowPlayingPanel, QueuePanel } from "./components/Panels";
 import { ContextMenu, PromptDialog, Toasts } from "./components/ContextMenu";
 import { DragGhost } from "./components/DragGhost";
@@ -90,6 +91,7 @@ function RouteView() {
     case "downloads": return <Downloads />;
     case "dj": return <DjView />;
     case "metadata": return <Metadata />;
+    case "dac": return <DacEq />;
     default: return <Settings />;
   }
 }

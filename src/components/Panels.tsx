@@ -6,6 +6,7 @@ import { useApp } from "../lib/store";
 import { coverUrl } from "../lib/util";
 import { QueueList } from "./QueueList";
 import { AlbumLink, ArtistLink } from "./Links";
+import { usePeq } from "../lib/peqStore";
 
 // ---------------- queue ----------------
 
@@ -43,6 +44,7 @@ export function EqPanel() {
   const [local, setLocal] = useState<EqSettings | null>(null);
   useEffect(() => { if (eq) setLocal(eq); }, [eq]);
   const timer = useRef<number>(0);
+  const dac = usePeq((s) => s.status?.devices[0]);
   if (!local) return null;
 
   const push = (next: EqSettings, now = false) => {
@@ -78,6 +80,7 @@ export function EqPanel() {
           Auto headroom
         </label>
         <button className="text-btn" onClick={() => push({ ...local, gains: [...EQ_PRESETS.Flat], preamp: 0, preset: "Flat" }, true)}>Reset</button>
+        {dac && <button className="text-btn" title={`Tune the EQ built into your ${dac.name}`} onClick={() => useApp.getState().go({ name: "dac" })}>DAC EQ ▸</button>}
       </div>
       <div className="eq-bands">
         <EqSlider label="Pre" value={local.preamp} onChange={(v) => push({ ...local, preamp: v })} pre />

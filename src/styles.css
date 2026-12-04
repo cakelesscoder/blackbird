@@ -1398,3 +1398,36 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .quality-badge.hires b { background: linear-gradient(135deg, #f5c84c, #e0a526); color: #2a1f00; }
 .quality-badge.lossless b { background: var(--accent); color: var(--accent-text); }
 .quality-badge.lossy b { background: color-mix(in srgb, var(--text) 22%, transparent); color: var(--text); }
+
+/* ---------- USB DAC EQ ---------- */
+.dac-page { max-width: 980px; }
+.dac-card { gap: 14px; }
+.dac-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dac-name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.dac-name .dim { font-weight: 400; }
+.dac-name .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.dac-graph { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; touch-action: none; user-select: none; }
+.dac-graph .grid { stroke: var(--border); stroke-width: 1; }
+.dac-graph .zero { stroke: var(--text-dim); stroke-width: 1; opacity: .5; }
+.dac-graph .lbl { fill: var(--text-dim); font-size: 13px; }
+.dac-graph .total { fill: none; stroke: var(--accent); stroke-width: 3; }
+.dac-graph .withpre { fill: none; stroke: var(--text-dim); stroke-width: 1.5; stroke-dasharray: 5 5; opacity: .7; }
+.dac-graph .one { fill: none; stroke: var(--accent2, var(--accent)); stroke-width: 2; opacity: .55; }
+.dac-graph .dot { cursor: grab; }
+.dac-graph .dot circle { fill: var(--panel-solid, var(--panel-2)); stroke: var(--accent); stroke-width: 2.5; }
+.dac-graph .dot.on circle { fill: var(--accent); }
+.dac-graph .dot text { fill: var(--text); font-size: 12px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.dac-graph .dot.on text { fill: var(--accent-text); }
+.dac-pre { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dac-warn { color: var(--danger); }
+.dac-bands { display: flex; flex-direction: column; gap: 4px; }
+.dac-row { display: grid; grid-template-columns: 26px 130px repeat(3, 150px) 34px; justify-content: start; align-items: center; gap: 8px; }
+.dac-row.head { padding-bottom: 2px; }
+.dac-row.idle > :not(:first-child):not(select) { opacity: .65; }
+.dac-row select { height: 28px; }
+.dac-num { display: flex; align-items: center; gap: 6px; }
+.dac-num .input { width: 100%; max-width: 110px; height: 28px; font-variant-numeric: tabular-nums; }
+.dac-actions { flex-wrap: wrap; }
+.dac-actions select { height: 24px; font-size: .9em; }
+.dac-import { height: 150px; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: .85em; resize: vertical; }
+.dac-cmd { white-space: pre-wrap; word-break: break-all; font-size: .8em; background: var(--panel); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); user-select: text; }

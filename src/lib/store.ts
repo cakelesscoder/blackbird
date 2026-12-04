@@ -30,7 +30,8 @@ export type Route =
   | { name: "dj" }
   | { name: "settings" }
   | { name: "metadata" }
-  | { name: "local" };
+  | { name: "local" }
+  | { name: "dac" };
 
 export interface ToastAction { label: string; run: () => void }
 export interface Toast { id: number; text: string; action?: ToastAction }

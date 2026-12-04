@@ -31,6 +31,12 @@ interface is React in a Tauri webview.
   and rearrange. A see-through window shows the real desktop behind it with a tint (Linux and
   Windows); on niri, Settings also sets the blur behind it (windows behind or wallpaper only).
 - Listening mode skips BPM and waveform analysis, so plain playback stays light.
+- USB DAC EQ: tune the parametric EQ built into dongles with a WalkPlay DSP (tested on the
+  EPZ TP35 Pro): drag bands on a response graph and hear it live, save it to the DAC so it
+  follows the dongle to any computer or phone, import AutoEQ / Equalizer APO presets, copy
+  Deckify's own EQ across, and set the DAC's gain and digital filter. No driver needed on
+  Windows or macOS; on Linux, "Allow access" installs a one-line udev rule (asks once for
+  your password).
 
 ### DJ mode
 
@@ -218,6 +224,7 @@ src-tauri/src/
   infosync.rs     BPM/key sharing through the server
   metafix.rs      tag fixes from MusicBrainz (lofty), with undo
   updater.rs      release check, download, checksum and install
+  peq.rs          USB DAC hardware EQ over HID (hidraw on Linux, hidapi elsewhere)
   midi.rs, media.rs, mediabus.rs, lyrics.rs, downloads.rs, config.rs
 src/              React + TypeScript UI (Vite, zustand); views/ and components/
 ```

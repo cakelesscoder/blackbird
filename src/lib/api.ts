@@ -444,6 +444,24 @@ export const cmd = {
 
 export const WAVE_BINS_PER_SEC = 100;
 
+// ---------- USB DAC hardware EQ (WalkPlay DSP: EPZ TP35 Pro, ...) ----------
+export type PeqKind = "PK" | "LS" | "HS";
+export interface PeqBand { kind: PeqKind; freq: number; gain: number; q: number }
+export interface PeqProfile { preamp: number; bands: PeqBand[] }
+export interface PeqDevice { id: string; name: string; vid: number; pid: number; serial: string; bands: number; tested: boolean; access: boolean }
+export interface PeqStatus { devices: PeqDevice[]; can_grant: boolean; rule_path: string; rule: string }
+export interface PeqExtras { dac_filter: number | null; high_gain: boolean | null; firmware: string | null }
+export const peq = {
+  status: () => invoke<PeqStatus>("peq_status"),
+  read: (id: string) => invoke<PeqProfile>("peq_read", { id }),
+  /** save: also store in the DAC's flash (and read it back); otherwise just play it now. */
+  write: (id: string, profile: PeqProfile, save: boolean) => invoke<PeqProfile>("peq_write", { id, profile, save }),
+  extras: (id: string) => invoke<PeqExtras>("peq_extras", { id }),
+  setDacFilter: (id: string, value: number) => invoke("peq_set_dac_filter", { id, value }),
+  setHighGain: (id: string, on: boolean) => invoke("peq_set_high_gain", { id, on }),
+  grantAccess: () => invoke<PeqStatus>("peq_grant_access"),
+};
+
 export interface MidiBinding {
   action: string;
   deck: number;

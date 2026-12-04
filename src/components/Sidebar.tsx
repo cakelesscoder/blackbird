@@ -3,7 +3,8 @@ import { Route, useApp } from "../lib/store";
 import { playlists as pl } from "../lib/playlists";
 import { playlistMenu } from "../views/Library";
 import { useLayout } from "../lib/layout";
-import { IAlbum, IArtist, ICalendar, IDeck, IDownload, IFolder, IHeart, IHome, IList, IMix, IMusic, ISettings } from "./Icons";
+import { usePeq, watchPeq } from "../lib/peqStore";
+import { IAlbum, IArtist, ICalendar, IDeck, IDownload, IFolder, IHeadphones, IHeart, IHome, IList, IMix, IMusic, ISettings } from "./Icons";
 
 export function Sidebar() {
   const route = useApp((s) => s.route);
@@ -18,6 +19,8 @@ export function Sidebar() {
     if (server) pl.refresh().catch(() => {});
   }, [server]);
 
+  useEffect(watchPeq, []);
+  const dac = usePeq((s) => s.status?.devices[0]);
   const navMode = useLayout((s) => s.navMode);
   const setNavMode = useLayout((s) => s.setNavMode);
   const item = (r: Route, label: string, icon: React.ReactNode, extra?: React.ReactNode) => (
@@ -57,6 +60,7 @@ export function Sidebar() {
       )}
       {item({ name: "local" }, "Local Files", <IFolder size={16} />)}
       {dj && item({ name: "dj" }, "DJ Decks", <IDeck size={16} />)}
+      {dac && item({ name: "dac" }, "DAC EQ", <IHeadphones size={16} />)}
       {playlists.length > 0 && <div className="nav-section">Playlists</div>}
       <div className="nav-playlists">
         {playlists.map((p) => (
