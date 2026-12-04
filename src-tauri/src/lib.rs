@@ -101,6 +101,8 @@ pub fn run() {
             core.load_pads();
             midi::spawn(core.clone(), core.midi.clone());
             core.restore_session();
+            // The tempo detector changed: update every cached BPM (most in place, a few re-analysed).
+            core.upgrade_library_analysis();
             if core.player.lock().settings.share_on {
                 if let Err(e) = share::start(&core) {
                     eprintln!("couldn't restart sharing: {e:#}");

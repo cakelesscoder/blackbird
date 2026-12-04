@@ -611,6 +611,11 @@ struct BulkAnalysis {
     cancel: Arc<AtomicBool>,
 }
 
+/// A song's genre tag, which steers how its tempo is counted.
+fn song_genre(s: &Song) -> Option<String> {
+    s.extra.get("genre").and_then(|g| g.as_str()).map(str::to_string)
+}
+
 /// Why a song couldn't be analysed, in words for the toast.
 fn bulk_failure_reason(e: &anyhow::Error) -> String {
     let msg = format!("{e:#}");
@@ -710,7 +715,8 @@ pub struct DeckResume {
 }
 
 /// Bump when the detectors change so cached results are recomputed.
-pub(crate) const TRACK_INFO_VERSION: u32 = 1;
+/// 2: tempo octave rule (half-time feel over 155 BPM, by genre); see `TrackInfo::upgrade`.
+pub(crate) const TRACK_INFO_VERSION: u32 = 2;
 
 /// What we remember about a song after analysing it once.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -725,6 +731,31 @@ pub struct TrackInfo {
 impl TrackInfo {
     fn from_analysis(a: &crate::audio::analysis::Analysis) -> Self {
         Self { v: TRACK_INFO_VERSION, bpm: a.detected_bpm, offset: a.detected_offset, key: a.key.map(|k| (k.tonic, k.minor)) }
+    }
+
+    /// Bring an entry from an older detector up to date without decoding the song again, when
+    /// that's possible. Version 1 differed only in which octave it counted the tempo in, so: same
+    /// octave now, or twice the tempo (the old beats are all still on the grid), is upgraded in
+    /// place; half the tempo needs the audio to pick which alternate beat is the beat, so it
+    /// returns None and the song is analysed again.
+    pub fn upgrade(&self, genre: Option<&str>) -> Option<TrackInfo> {
+        if self.v == TRACK_INFO_VERSION {
+            return Some(self.clone());
+        }
+        if self.v != 1 {
+            return None;
+        }
+        let Some(old) = self.bpm else { return Some(TrackInfo { v: TRACK_INFO_VERSION, ..self.clone() }) };
+        let raw = crate::audio::tempo::fold_tempo(old);
+        let new = raw * crate::audio::tempo::octave_factor(raw, genre);
+        let r = new / old;
+        if (r - 1.0).abs() < 0.01 {
+            Some(TrackInfo { v: TRACK_INFO_VERSION, ..self.clone() })
+        } else if (r - 2.0).abs() < 0.02 {
+            Some(TrackInfo { v: TRACK_INFO_VERSION, bpm: Some(new), ..self.clone() })
+        } else {
+            None
+        }
     }
 
     fn known(&self) -> Known {
@@ -951,13 +982,29 @@ impl Core {
         })
     }
 
+    /// The cached analysis of a song, brought up to date for the current detector where that
+    /// needs no audio (see `TrackInfo::upgrade`). None: it has to be analysed (again).
+    fn cached_info(&self, id: &str, genre: Option<&str>) -> Option<TrackInfo> {
+        let mut info = self.track_info.lock();
+        let old = info.get(id)?;
+        if old.v == TRACK_INFO_VERSION {
+            return Some(old.clone());
+        }
+        let new = old.upgrade(genre)?;
+        info.insert(id.to_string(), new.clone());
+        self.info_sync.dirty.store(true, Ordering::Relaxed);
+        Some(new)
+    }
+
     /// Detect BPM and key for songs in the background (one at a time), filling the cache
     /// that the track lists and the Auto DJ read.
     pub fn analyse_songs(self: &Arc<Self>, songs: Vec<Song>) {
-        let todo: Vec<Song> = {
-            let info = self.track_info.lock();
-            songs.into_iter().filter(|s| !info.contains_key(&s.id)).collect()
-        };
+        let before = self.track_info.lock().values().filter(|t| t.v != TRACK_INFO_VERSION).count();
+        let todo: Vec<Song> = songs.into_iter().filter(|s| self.cached_info(&s.id, song_genre(s).as_deref()).is_none()).collect();
+        if self.track_info.lock().values().filter(|t| t.v != TRACK_INFO_VERSION).count() != before {
+            self.save_track_info();
+            self.sync_track_info();
+        }
         let start = {
             let mut a = self.bulk.lock();
             let known: HashSet<String> = a.queue.iter().map(|s| s.id.clone()).collect();
@@ -976,6 +1023,45 @@ impl Core {
             let me = self.clone();
             let _ = std::thread::Builder::new().name("analyse".into()).spawn(move || me.bulk_worker());
         }
+    }
+
+    /// After the detector changes: bring every cached analysis up to date. Most entries are
+    /// upgraded in place straight away (see `TrackInfo::upgrade`); the rest are analysed again
+    /// in the background, like "Analyse BPM & key" (progress in the top bar).
+    pub fn upgrade_library_analysis(self: &Arc<Self>) {
+        let stale: HashSet<String> = self.track_info.lock().iter().filter(|(_, t)| t.v != TRACK_INFO_VERSION).map(|(k, _)| k.clone()).collect();
+        if stale.is_empty() {
+            return;
+        }
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let parse = |v: &Value| -> Vec<Song> { v.as_array().into_iter().flatten().filter_map(|s| serde_json::from_value::<Song>(s.clone()).ok()).collect() };
+            let mut songs = parse(&me.local.tracks());
+            let api = me.api.read().clone();
+            if let Some(api) = api {
+                let mut offset = 0usize;
+                loop {
+                    let q = [("query", String::new()), ("songCount", "500".into()), ("songOffset", offset.to_string()), ("artistCount", "0".into()), ("albumCount", "0".into())];
+                    let params: Vec<(String, String)> = q.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+                    let page = match api.get("search3", &params).await {
+                        Ok(r) => parse(r.pointer("/searchResult3/song").unwrap_or(&Value::Null)),
+                        Err(e) => {
+                            eprintln!("couldn't list the library to update its BPMs: {e:#}");
+                            break;
+                        }
+                    };
+                    let n = page.len();
+                    songs.extend(page);
+                    offset += n;
+                    if n < 500 {
+                        break;
+                    }
+                }
+            }
+            songs.retain(|s| stale.contains(&s.id));
+            eprintln!("updating cached BPM / key analysis for {} songs", songs.len());
+            me.analyse_songs(songs);
+        });
     }
 
     pub fn analyse_cancel(&self) {
@@ -1026,8 +1112,7 @@ impl Core {
                 if cancel.load(Ordering::Relaxed) {
                     anyhow::bail!("cancelled");
                 }
-                let genre = song.extra.get("genre").and_then(|g| g.as_str()).map(str::to_string);
-                let a = crate::audio::analysis::analyze(&buf, genre.as_deref());
+                let a = crate::audio::analysis::analyze(&buf, song_genre(&song).as_deref());
                 self.track_info.lock().insert(song.id.clone(), TrackInfo::from_analysis(&a));
                 Ok(())
             })();
@@ -3498,8 +3583,8 @@ impl Core {
     /// (waveform so far, BPM/grid once there are ~8 s of audio) and a final one.
     fn analysis_thread(self: Arc<Self>, d: usize, load_id: u64, t: Arc<TrackBuffer>, song: Option<Song>) {
         let id = song.as_ref().map(|s| s.id.clone());
-        let genre = song.as_ref().and_then(|s| s.extra.get("genre").and_then(|g| g.as_str()).map(str::to_string));
-        let known = id.as_ref().and_then(|id| self.track_info.lock().get(id).filter(|i| i.v == TRACK_INFO_VERSION).map(|i| i.known()));
+        let genre = song.as_ref().and_then(song_genre);
+        let known = id.as_ref().and_then(|id| self.cached_info(id, genre.as_deref())).map(|i| i.known());
         let sr = t.sample_rate as usize;
         let mut az = Analyzer::new(t.sample_rate);
         let mut published_secs = -1.0f64;
@@ -3907,6 +3992,25 @@ pub fn prepare_incoming(e: &mut Engine, a: usize, b: usize, plan: &MixPlan) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn old_tempo_cache_upgrades_or_reanalyses() {
+        let v1 = |bpm: f64| TrackInfo { v: 1, bpm: Some(bpm), offset: 0.25, key: Some((9, true)) };
+        // A half-time groove counted double: needs the audio again to pick the beat.
+        assert!(v1(171.0).upgrade(Some("Electronic")).is_none());
+        // ...unless the genre really is that fast.
+        assert_eq!(v1(171.0).upgrade(Some("Punk Rock")).unwrap().bpm, Some(171.0));
+        // Below the line nothing changes, and the grid stays as it was.
+        let u = v1(128.0).upgrade(None).unwrap();
+        assert_eq!((u.v, u.bpm, u.offset, u.key), (TRACK_INFO_VERSION, Some(128.0), 0.25, Some((9, true))));
+        // The old hip-hop rule halved 135..155 (148 -> 74); now it stays 148, which keeps every old beat.
+        assert_eq!(v1(74.0).upgrade(Some("Hip Hop")).unwrap().bpm, Some(148.0));
+        // ...and 160+ hip-hop was already halved, which is what the new rule does too.
+        assert_eq!(v1(84.0).upgrade(Some("Hip Hop")).unwrap().bpm, Some(84.0));
+        // Drum & bass is still counted at 170.
+        assert_eq!(v1(172.0).upgrade(Some("Drum And Bass")).unwrap().bpm, Some(172.0));
+        assert!(TrackInfo { v: 1, bpm: None, offset: 0.0, key: None }.upgrade(None).is_some());
+    }
+
     use super::*;
     use crate::audio::analysis::Analysis;
 

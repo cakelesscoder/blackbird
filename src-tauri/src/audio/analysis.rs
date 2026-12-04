@@ -164,7 +164,7 @@ impl Analyzer {
         let onset = self.onset.envelope();
         let (bpm, beat_offset) = match known {
             Some(k) => (k.bpm, k.offset),
-            None => match tempo::estimate(&onset).map(|(b, p)| tempo::genre_octave(&onset, b, p, genre)) {
+            None => match tempo::estimate(&onset).map(|(b, p)| tempo::octave(&onset, b, p, genre)) {
             Some((bpm, phase_frames)) => (Some(bpm), phase_frames / ONSET_FPS as f64),
             None => (None, 0.0),
             },
@@ -232,12 +232,14 @@ mod tests {
 
     #[test]
     fn detects_common_tempos() {
-        for &bpm in &[90.0, 120.0, 128.0, 140.0, 174.0] {
-            let tb = synth_track(bpm, 60.0, 0.3);
-            let a = analyze(&tb, None);
+        // (played, genre tag, counted): past 155 a tempo is read as half-time unless the genre
+        // really runs that fast.
+        for &(played, genre, bpm) in &[(90.0, None, 90.0), (120.0, None, 120.0), (128.0, None, 128.0), (140.0, None, 140.0), (174.0, Some("Drum And Bass"), 174.0), (174.0, None, 87.0), (174.0, Some("Electronic"), 87.0)] {
+            let tb = synth_track(played, 60.0, 0.3);
+            let a = analyze(&tb, genre);
             assert!(!a.partial);
             let got = a.bpm.expect("no bpm");
-            assert!((got - bpm).abs() < 0.2, "expected {bpm}, got {got}");
+            assert!((got - bpm).abs() < 0.2, "{played} BPM ({genre:?}): expected {bpm}, got {got}");
             // beat offset should land on a kick (mod period)
             let period = 60.0 / bpm;
             let d = ((a.beat_offset - 0.3) / period).rem_euclid(1.0);
