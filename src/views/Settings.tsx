@@ -8,6 +8,7 @@ import { setDjLayout } from "./Dj";
 import { isMac, palette, PRESETS, useTheme } from "../lib/theme";
 import { invoke } from "@tauri-apps/api/core";
 import { LocalFolders } from "./Local";
+import { TempoCheckDialog } from "../components/TempoCheck";
 import { MidiSettings } from "./Midi";
 
 export function Settings() {
@@ -18,6 +19,7 @@ export function Settings() {
   const session = useApp((s) => s.session);
   const ambientViz = useApp((s) => s.ambientViz);
   const [machine, setMachine] = useState<StemsMachine | null>(null);
+  const [tempoCheck, setTempoCheck] = useState(false);
   useEffect(() => {
     cmd.stemsMachine().then(setMachine).catch(() => {});
   }, [player?.stems_parallel, player?.use_gpu]);
@@ -212,6 +214,12 @@ export function Settings() {
               )}
             </>
           )}
+          <div className="set-row">
+            <span>Tempo check</span>
+            <span className="dim small">Rate borderline songs by ear: hear a click at each likely tempo and pick the right one. About 5 minutes for 40 songs. Your answers fix those songs and tune the detector.</span>
+            <button className="btn" onClick={() => setTempoCheck(true)}>Check tempos by ear…</button>
+          </div>
+          {tempoCheck && <TempoCheckDialog onClose={() => setTempoCheck(false)} />}
           <div className="set-row">
             <span title="Full decks, or a simple mixer for transitions and mashups">DJ view</span>
             <div className="seg">

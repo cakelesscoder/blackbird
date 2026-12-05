@@ -583,6 +583,27 @@ pub fn get_waveform(core: S<'_>, deck: usize) -> R<tauri::ipc::Response> {
 }
 
 #[tauri::command]
+pub async fn tempo_check_songs(core: S<'_>, count: usize) -> R<Vec<crate::player::TempoCheckSong>> {
+    let core = core.inner().clone();
+    Ok(core.tempo_check_songs(count.clamp(1, 100)).await)
+}
+
+#[tauri::command]
+pub async fn tempo_clip(core: S<'_>, song: Song, at: f64, secs: f64) -> R<tauri::ipc::Response> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.tempo_clip(&song, at, secs.clamp(5.0, 60.0)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(tauri::ipc::Response::new)
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn tempo_vote(core: S<'_>, song: Song, detected: f64, chosen: Option<f64>) {
+    core.tempo_vote(&song, detected, chosen)
+}
+
+#[tauri::command]
 pub fn waveform_rate() -> usize {
     WAVE_BINS_PER_SEC
 }

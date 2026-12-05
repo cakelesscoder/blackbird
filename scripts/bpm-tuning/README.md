@@ -73,3 +73,23 @@ flat from 166 to 176 on the tuning songs). The ONNX model comes from `export_bea
   nothing over tempo + genre in leave-one-out cross-validation.
 - Online sources: AcousticBrainz is closed (its BPM came from the same Essentia extractor run here);
   GetSongBPM needs an API key; Spotify's audio features aren't available to new apps.
+
+## Round 3 (0.3.29): the reference can't settle the octave
+
+After 0.3.28 the library had 453 songs at 155–167 BPM, many of them half-time grooves read
+double (Gorillaz' *Hallelujah Money* at 162). Scripts, run on `rust_v3.tsv` (0.3.28's
+`examples/beats` output; `rust_v3_beats/` holds its beats):
+
+- `oct.py`: errors by tempo band. At 155–168, 43 songs agree with the reference, 11 are double.
+- `sweep3.py`: fold floor and halving point. Nothing beats the current 78 / 168 on test songs;
+  lowering the halving point to 155 breaks about 3 songs (by the reference) for each one it fixes.
+- `tb.py`: taking the octave from TempoCNN / Essentia / madmom instead is worse on every split.
+- `half.py`, `lr.py`, `lr2.py`: snare-band alternation on the tracked beats (`bands/`) does
+  separate half-time grooves (median 1.32 vs 1.09), but a logistic rule on it gains only
+  0.5 points in 5×5-fold cross-validation.
+
+The reference is the limit: the five detectors split on the octave of exactly these songs
+(*Leave Out All the Rest* comes out at 161, Pendulum's *Sounds of Life* at 87). So 0.3.29 adds
+Settings → DJ → *Check tempos by ear*: the user rates borderline songs against a click at
+either reading, and the answers land in `<data dir>/tempo-votes.json` (detected, chosen, genre).
+Fit the halving rule to those next, with the snare feature from `half.py` as a candidate.

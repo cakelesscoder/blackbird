@@ -175,6 +175,7 @@ export interface MetaApplied { files: number; cover: boolean; rescan: { Ok: null
 export interface MetaUndo { id: string; when: number; album: string; artist: string; files: { path: string }[] }
 export interface MetaAuto { status: "fixed" | "ok" | "skipped"; files: number; cover: boolean; changes: number; reason: string | null }
 export interface AlbumIssue { id: string; name: string; artist: string; year: number | null; cover_art: string | null; issues: string[] }
+export interface TempoCheckSong { song: Song; bpm: number; offset: number }
 export interface UpdateRelease { version: string; name: string; notes: string; url: string; published: string; asset: { name: string; url: string; size: number; sha256: string | null } | null }
 export interface UpdateStatus {
   current: string; latest: UpdateRelease | null; available: boolean; checked_at: number | null; error: string | null;
@@ -423,6 +424,11 @@ export const cmd = {
   deckHotcue: (deck: number, n: number, action?: "press" | "clear") => invoke("deck_hotcue", { deck, n, action }),
   setCueMode: (split: boolean, volume: number) => invoke("set_cue_mode", { split, volume }),
   setCrossfader: (x: number) => invoke("set_crossfader", { x }),
+  /** Songs for the by-ear tempo check (see TempoCheck). */
+  tempoCheckSongs: (count: number) => invoke<TempoCheckSong[]>("tempo_check_songs", { count }),
+  /** A WAV clip of a song, prefixed with its start in seconds (little-endian f64). */
+  tempoClip: (song: Song, at: number, secs: number) => invoke<ArrayBuffer>("tempo_clip", { song, at, secs }),
+  tempoVote: (song: Song, detected: number, chosen: number | null) => invoke("tempo_vote", { song, detected, chosen }),
   getWaveform: (deck: number) => invoke<ArrayBuffer>("get_waveform", { deck }),
 
   downloadSongs: (songs: Song[]) => invoke("download_songs", { songs }),

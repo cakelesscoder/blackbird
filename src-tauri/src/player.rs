@@ -614,6 +614,23 @@ struct BulkAnalysis {
 }
 
 /// A song's genre tag, which steers how its tempo is counted.
+/// A song offered in the tempo check, with its detected tempo and grid.
+#[derive(Clone, Debug, Serialize)]
+pub struct TempoCheckSong {
+    pub song: Song,
+    pub bpm: f64,
+    pub offset: f64,
+}
+
+fn tempo_votes_path() -> std::path::PathBuf {
+    config::data_dir().join("tempo-votes.json")
+}
+
+/// The answers given in the tempo check so far, by song id.
+fn tempo_votes() -> Map<String, Value> {
+    config::load(&tempo_votes_path()).unwrap_or_default()
+}
+
 fn song_genre(s: &Song) -> Option<String> {
     s.extra.get("genre").and_then(|g| g.as_str()).map(str::to_string)
 }
@@ -1020,33 +1037,136 @@ impl Core {
         }
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
-            let parse = |v: &Value| -> Vec<Song> { v.as_array().into_iter().flatten().filter_map(|s| serde_json::from_value::<Song>(s.clone()).ok()).collect() };
-            let mut songs = parse(&me.local.tracks());
-            let api = me.api.read().clone();
-            if let Some(api) = api {
-                let mut offset = 0usize;
-                loop {
-                    let q = [("query", String::new()), ("songCount", "500".into()), ("songOffset", offset.to_string()), ("artistCount", "0".into()), ("albumCount", "0".into())];
-                    let params: Vec<(String, String)> = q.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
-                    let page = match api.get("search3", &params).await {
-                        Ok(r) => parse(r.pointer("/searchResult3/song").unwrap_or(&Value::Null)),
-                        Err(e) => {
-                            eprintln!("couldn't list the library to update its BPMs: {e:#}");
-                            break;
-                        }
-                    };
-                    let n = page.len();
-                    songs.extend(page);
-                    offset += n;
-                    if n < 500 {
-                        break;
-                    }
-                }
-            }
+            let mut songs = me.library_songs().await;
             songs.retain(|s| stale.contains(&s.id));
             eprintln!("updating cached BPM / key analysis for {} songs", songs.len());
             me.analyse_songs(songs);
         });
+    }
+
+    /// Every song in the library: local folders plus the whole server (paged search).
+    async fn library_songs(&self) -> Vec<Song> {
+        let parse = |v: &Value| -> Vec<Song> { v.as_array().into_iter().flatten().filter_map(|s| serde_json::from_value::<Song>(s.clone()).ok()).collect() };
+        let mut songs = parse(&self.local.tracks());
+        let api = self.api.read().clone();
+        if let Some(api) = api {
+            let mut offset = 0usize;
+            loop {
+                let q = [("query", String::new()), ("songCount", "500".into()), ("songOffset", offset.to_string()), ("artistCount", "0".into()), ("albumCount", "0".into())];
+                let params: Vec<(String, String)> = q.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+                let page = match api.get("search3", &params).await {
+                    Ok(r) => parse(r.pointer("/searchResult3/song").unwrap_or(&Value::Null)),
+                    Err(e) => {
+                        eprintln!("couldn't list the library: {e:#}");
+                        break;
+                    }
+                };
+                let n = page.len();
+                songs.extend(page);
+                offset += n;
+                if n < 500 {
+                    break;
+                }
+            }
+        }
+        songs
+    }
+
+    /// Songs for "Check tempos by ear": analysed ones whose tempo could be read at half or
+    /// double, mostly from the band where that's least clear (140–168), a few from either side,
+    /// leaving out songs already corrected or rated.
+    pub async fn tempo_check_songs(&self, n: usize) -> Vec<TempoCheckSong> {
+        use rand::seq::SliceRandom;
+        let songs = self.library_songs().await;
+        let rated = tempo_votes();
+        let info = self.track_info.lock().clone();
+        let over = self.bpm_overrides.lock().clone();
+        let mut bands: [Vec<TempoCheckSong>; 3] = Default::default();
+        let mut seen = HashSet::new();
+        for s in songs {
+            if over.contains_key(&s.id) || rated.contains_key(&s.id) || !seen.insert(s.id.clone()) {
+                continue;
+            }
+            let Some(t) = info.get(&s.id) else { continue };
+            let Some(bpm) = t.bpm else { continue };
+            if t.v != TRACK_INFO_VERSION || s.duration.unwrap_or(0.0) < 60.0 {
+                continue;
+            }
+            let band = if (140.0..168.0).contains(&bpm) {
+                0
+            } else if (120.0..140.0).contains(&bpm) {
+                1
+            } else if (78.0..92.0).contains(&bpm) {
+                2
+            } else {
+                continue;
+            };
+            bands[band].push(TempoCheckSong { song: s, bpm, offset: t.offset });
+        }
+        let mut rng = rand::thread_rng();
+        let want = [n * 6 / 10, n * 2 / 10, n - n * 6 / 10 - n * 2 / 10];
+        let mut out = Vec::new();
+        for (b, k) in bands.iter_mut().zip(want) {
+            b.shuffle(&mut rng);
+            // One song per artist where possible, so a few big artists don't fill the list.
+            let mut artists = HashSet::new();
+            let (first, rest): (Vec<_>, Vec<_>) = b.drain(..).partition(|x| artists.insert(x.song.artist.clone().unwrap_or_default().to_lowercase()));
+            out.extend(first.into_iter().chain(rest).take(k));
+        }
+        out.shuffle(&mut rng);
+        out
+    }
+
+    /// A WAV clip of a song for the tempo check: `secs` long from `at` (clamped into the song),
+    /// prefixed with the clip's real start in seconds (8 bytes, little-endian f64).
+    pub fn tempo_clip(&self, song: &Song, at: f64, secs: f64) -> anyhow::Result<Vec<u8>> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (source, ext) = self.open_song(song, &cancel)?;
+        let buf = decode_progressive(source, ext.as_deref(), song.duration, cancel, |_| {})?;
+        let sr = buf.sample_rate as usize;
+        let n = buf.decoded_frames();
+        let len = ((secs * sr as f64) as usize).min(n);
+        let start = ((at.max(0.0) * sr as f64) as usize).min(n - len);
+        let mut wav = Vec::with_capacity(52 + len * 4);
+        wav.extend_from_slice(&(start as f64 / sr as f64).to_le_bytes());
+        let data = (len * 4) as u32;
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&(sr as u32).to_le_bytes());
+        wav.extend_from_slice(&(sr as u32 * 4).to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data.to_le_bytes());
+        for i in start..start + len {
+            let (l, r) = buf.frame(i);
+            for x in [l, r] {
+                wav.extend_from_slice(&((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+            }
+        }
+        Ok(wav)
+    }
+
+    /// The user's answer for one song in the tempo check: kept (for tuning the detector), and
+    /// when it differs from the detected tempo, applied as their BPM for the song.
+    pub fn tempo_vote(&self, song: &Song, detected: f64, chosen: Option<f64>) {
+        let mut votes = tempo_votes();
+        votes.insert(
+            song.id.clone(),
+            serde_json::json!({ "detected": detected, "chosen": chosen, "title": song.title, "artist": song.artist, "genre": song_genre(song) }),
+        );
+        let _ = config::save(&tempo_votes_path(), &votes);
+        if let Some(c) = chosen {
+            if (c / detected - 1.0).abs() > 0.1 {
+                let mut o = self.bpm_overrides.lock();
+                o.insert(song.id.clone(), c);
+                let _ = config::save(&config::bpm_overrides_path(), &*o);
+            }
+        }
     }
 
     pub fn analyse_cancel(&self) {
