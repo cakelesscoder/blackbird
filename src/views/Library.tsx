@@ -203,7 +203,7 @@ export function Albums() {
 }
 
 /** An artist as a card: round photo (or their initials), name, album count. */
-export function ArtistCard({ a }: { a: Artist }) {
+export function ArtistCard({ a, letter }: { a: Artist; letter?: string }) {
   const go = useApp((s) => s.go);
   const play = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -212,13 +212,11 @@ export function ArtistCard({ a }: { a: Artist }) {
     const songs = albums.flatMap((al) => (al.song ?? []) as Song[]);
     if (songs.length) await playShuffled(songs);
   };
-  const initials = a.name.replace(/^the\s+/i, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join("").toUpperCase();
-  const hue = [...a.name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
   return (
-    <div className="card artist-card" onClick={() => go({ name: "artist", id: a.id })}
+    <div className="card artist-card" data-letter={letter} onClick={() => go({ name: "artist", id: a.id })}
       onContextMenu={(e) => { e.preventDefault(); artistMenu(e, a); }}>
       <div className="card-art round">
-        {a.coverArt ? <img src={coverUrl(a.coverArt, 300)} alt="" loading="lazy" /> : <div className="artist-initials" style={{ background: `hsl(${hue} 35% 30%)` }}>{initials || "?"}</div>}
+        {a.coverArt ? <img src={coverUrl(a.coverArt, 300)} alt="" loading="lazy" /> : <ArtistInitials name={a.name} />}
         <button className="card-play" title="Shuffle everything by them" onClick={play}><IShuffle size={15} /></button>
       </div>
       <div className="card-title" title={a.name}>{a.name}</div>
@@ -234,7 +232,11 @@ export function Artists() {
   );
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<"az" | "albums">(() => (localStorage.getItem("deckify-artists-sort") as "albums" | null) ?? "az");
+  const [view, setView] = useState<"cards" | "list">(() => (localStorage.getItem("deckify-artists-view") as "list" | null) ?? "cards");
+  const [size, setSize] = useState(() => Number(localStorage.getItem("deckify-artists-size")) || 130);
   useEffect(() => { localStorage.setItem("deckify-artists-sort", sort); }, [sort]);
+  useEffect(() => { localStorage.setItem("deckify-artists-view", view); }, [view]);
+  useEffect(() => { localStorage.setItem("deckify-artists-size", String(size)); }, [size]);
   // Big libraries: typing stays instant, the list catches up. (Hooks stay above the early return.)
   const f = useDeferredValue(filter).toLowerCase();
   if (!data) return <div className="page"><Loading error={error} /></div>;
@@ -242,9 +244,11 @@ export function Artists() {
     .map((idx) => ({ name: idx.name, list: idx.artist.filter((a) => !f || a.name.toLowerCase().includes(f)) }))
     .filter((g) => g.list.length);
   const total = groups.reduce((n, g) => n + g.list.length, 0);
-  const jump = (letter: string) => document.getElementById(`artists-${letter}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const flat = sort === "albums"
+    ? [{ name: "", list: groups.flatMap((g) => g.list).sort((x, y) => (y.albumCount ?? 0) - (x.albumCount ?? 0) || x.name.localeCompare(y.name)) }]
+    : groups;
   return (
-    <div className="page">
+    <div className="page" style={{ "--artist-size": `${size}px` } as React.CSSProperties}>
       <div className="page-head">
         <h1>Artists</h1>
         <span className="dim">{total}</span>
@@ -253,27 +257,148 @@ export function Artists() {
           <button className={sort === "az" ? "on" : ""} onClick={() => setSort("az")}>A–Z</button>
           <button className={sort === "albums" ? "on" : ""} onClick={() => setSort("albums")}>Most albums</button>
         </div>
-      </div>
-      {sort === "az" && groups.length > 1 && (
-        <div className="letter-bar">
-          {groups.map((g) => <button key={g.name} onClick={() => jump(g.name)}>{g.name}</button>)}
+        <div className="seg mini">
+          <button className={view === "cards" ? "on" : ""} onClick={() => setView("cards")}>Cards</button>
+          <button className={view === "list" ? "on" : ""} onClick={() => setView("list")}>List</button>
         </div>
-      )}
+        {view === "cards" && (
+          <input type="range" className="slider artist-size" min={90} max={220} step={5} value={size} onChange={(e) => setSize(Number(e.target.value))} title="Card size" />
+        )}
+      </div>
       {!total && <div className="empty-note">No artists match “{filter}”.</div>}
-      {sort === "az" ? (
-        // One flowing grid; each letter starts with a tile (no half-empty rows per letter).
-        <div className="grid artist-grid">
-          {groups.flatMap((g) => [
-            <div key={`l-${g.name}`} id={`artists-${g.name}`} className="letter-tile"><span>{g.name}</span></div>,
-            ...g.list.map((a) => <ArtistCard key={a.id} a={a} />),
+      <div className={`artists-az ${sort === "az" && groups.length > 1 ? "" : "no-bar"}`}>
+        <div className={view === "cards" ? "grid artist-grid" : "artist-rows"}>
+          {flat.flatMap((g) => [
+            ...(g.name ? [<h3 key={`l-${g.name}`} id={`artists-${g.name}`} data-letter={g.name} className="letter-head">{g.name}</h3>] : []),
+            ...g.list.map((a) => (view === "cards" ? <ArtistCard key={a.id} a={a} letter={g.name} /> : <ArtistRow key={a.id} a={a} letter={g.name} />)),
           ])}
         </div>
-      ) : (
-        <div className="grid artist-grid">
-          {groups.flatMap((g) => g.list).sort((x, y) => (y.albumCount ?? 0) - (x.albumCount ?? 0) || x.name.localeCompare(y.name)).map((a) => <ArtistCard key={a.id} a={a} />)}
-        </div>
-      )}
+        {sort === "az" && groups.length > 1 && <JumpBar letters={groups.map((g) => g.name)} />}
+      </div>
     </div>
+  );
+}
+
+/** An artist as a list row: photo (or initials), name, album count. */
+function ArtistRow({ a, letter }: { a: Artist; letter?: string }) {
+  const go = useApp((s) => s.go);
+  return (
+    <button className="artist-row" data-letter={letter} onClick={() => go({ name: "artist", id: a.id })}
+      onContextMenu={(e) => { e.preventDefault(); artistMenu(e, a); }}>
+      {a.coverArt ? <img src={coverUrl(a.coverArt, 80)} alt="" loading="lazy" /> : <ArtistInitials name={a.name} />}
+      <span className="name">{a.name}</span>
+      {a.albumCount != null && <span className="dim small">{a.albumCount} album{a.albumCount === 1 ? "" : "s"}</span>}
+    </button>
+  );
+}
+
+function ArtistInitials({ name }: { name: string }) {
+  const initials = name.replace(/^the\s+/i, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join("").toUpperCase();
+  const hue = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  return <div className="artist-initials" style={{ background: `hsl(${hue} 35% 30%)` }}><span>{initials || "?"}</span></div>;
+}
+
+/**
+ * The A–Z bar down the side: a highlight follows the letter you're looking at, letters
+ * magnify under the pointer, and pressing and dragging along it scrubs through the
+ * letters (with a big letter bubble). Landing on a letter flashes its header and its
+ * artists arrive with a small staggered animation.
+ */
+function JumpBar({ letters }: { letters: string[] }) {
+  const bar = useRef<HTMLElement | null>(null);
+  const [active, setActive] = useState(letters[0]);
+  const [drag, setDrag] = useState<string | null>(null);
+  const [pill, setPill] = useState<{ top: number; height: number } | null>(null);
+  const lock = useRef(0);
+
+  // Which letter is at the top of the view.
+  useEffect(() => {
+    const scroller = bar.current?.closest(".main-scroll") as HTMLElement | null;
+    if (!scroller) return;
+    const onScroll = () => {
+      if (performance.now() < lock.current) return;
+      const top = scroller.getBoundingClientRect().top + 24;
+      let cur = letters[0];
+      for (const h of scroller.querySelectorAll<HTMLElement>(".letter-head")) {
+        if (h.getBoundingClientRect().top <= top) cur = h.dataset.letter ?? cur;
+        else break;
+      }
+      setActive(cur);
+    };
+    onScroll();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => scroller.removeEventListener("scroll", onScroll);
+  }, [letters.join()]);
+
+  // The highlight slides to the active letter's button.
+  useEffect(() => {
+    const b = bar.current?.querySelector<HTMLElement>(`button[data-l="${CSS.escape(drag ?? active)}"]`);
+    if (b) setPill({ top: b.offsetTop, height: b.offsetHeight });
+  }, [active, drag, letters.join()]);
+
+  const land = (letter: string, smooth: boolean) => {
+    const h = document.getElementById(`artists-${letter}`);
+    if (!h) return;
+    setActive(letter);
+    // Hold the highlight on the chosen letter while the smooth scroll travels.
+    lock.current = performance.now() + (smooth ? 700 : 150);
+    h.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+    h.classList.remove("flash");
+    void h.offsetWidth;
+    h.classList.add("flash");
+    let i = 0;
+    for (const el of document.querySelectorAll<HTMLElement>(`[data-letter="${CSS.escape(letter)}"]:not(.letter-head)`)) {
+      el.classList.remove("arrive");
+      void el.offsetWidth;
+      el.style.animationDelay = `${Math.min(i++, 12) * 28}ms`;
+      el.classList.add("arrive");
+    }
+  };
+
+  const letterAt = (y: number) => {
+    const bs = [...(bar.current?.querySelectorAll<HTMLElement>("button") ?? [])];
+    const hit = bs.find((b) => { const r = b.getBoundingClientRect(); return y >= r.top && y < r.bottom; });
+    if (hit) return hit.dataset.l!;
+    if (!bs.length) return null;
+    return y < bs[0].getBoundingClientRect().top ? bs[0].dataset.l! : bs[bs.length - 1].dataset.l!;
+  };
+
+  const onDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const el = bar.current!;
+    try { el.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+    let last: string | null = null;
+    const at = (y: number, smooth: boolean) => {
+      const l = letterAt(y);
+      if (l && l !== last) {
+        last = l;
+        setDrag(l);
+        land(l, smooth);
+      }
+    };
+    at(e.clientY, true);
+    const mv = (ev: PointerEvent) => at(ev.clientY, false);
+    const up = () => {
+      el.removeEventListener("pointermove", mv);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      setDrag(null);
+    };
+    el.addEventListener("pointermove", mv);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+
+  return (
+    <nav ref={bar} className={`letter-bar ${drag ? "dragging" : ""}`} aria-label="Jump to letter" onPointerDown={onDown}
+      style={{ height: `min(calc(100vh - 230px), ${letters.length * 24 + 8}px)` }}>
+      {pill && <span className="letter-pill" style={{ transform: `translateY(${pill.top}px)`, height: pill.height }} />}
+      {letters.map((l) => (
+        <button key={l} data-l={l} className={(drag ?? active) === l ? "on" : ""}>{l === "[Unknown]" ? "?" : l}</button>
+      ))}
+      {drag && pill && <span className="letter-bubble" style={{ top: pill.top + pill.height / 2 }}>{drag === "[Unknown]" ? "?" : drag}</span>}
+    </nav>
   );
 }
 
