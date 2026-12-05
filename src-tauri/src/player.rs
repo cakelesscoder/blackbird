@@ -171,8 +171,8 @@ pub struct Player {
     /// The queue was just cleared: radio waits (so you can pick what's next) until the playing
     /// song is nearly over or something is added.
     radio_hold: bool,
-    /// Radio adds songs while fewer than this many are to come: RADIO_AHEAD, raised to
-    /// RADIO_FILL while a top-up (or a new station) is being built out.
+    /// Radio adds songs while fewer than this many are to come: RADIO_START for a queue you
+    /// made, RADIO_AHEAD once radio runs it, RADIO_FILL while a station is being built out.
     radio_target: usize,
     /// Next was pressed with Auto on: mix into the next track as soon as it's ready.
     skip_at: Option<Instant>,
@@ -335,7 +335,10 @@ pub struct TrackInfoView {
 }
 
 pub const HOTCUES: usize = 8;
-/// Radio tops the queue up when fewer than this many songs are left to play...
+/// A queue you made (an album, a playlist, a mix) gets radio only once it's this close to the
+/// end (the last song playing, or the one before it), not part-way through...
+const RADIO_START: usize = 2;
+/// ...a queue radio is already running tops up when fewer than this many songs are left...
 const RADIO_AHEAD: usize = 10;
 /// ...and keeps adding batches until this many are queued (a station is built this far at once).
 const RADIO_FILL: usize = 50;
@@ -421,7 +424,7 @@ impl Player {
             radio_busy: false,
             radio_seed: None,
             radio_hold: false,
-            radio_target: RADIO_AHEAD,
+            radio_target: RADIO_START,
             skip_at: None,
             blend_since: None,
             mix_override: None,
@@ -1360,7 +1363,7 @@ impl Core {
         // A new queue ends any genre / era focus (genre_mix and era_mix set it again after this).
         p.genre_focus = None;
         p.era_focus = None;
-        p.radio_target = RADIO_AHEAD;
+        p.radio_target = RADIO_START;
         p.queue = songs;
         if p.queue.is_empty() {
             p.index = None;
@@ -2871,7 +2874,7 @@ impl Core {
         p.unshuffled = None;
         p.shuffle = false;
         p.radio_hold = !p.queue.is_empty();
-        p.radio_target = RADIO_AHEAD;
+        p.radio_target = RADIO_START;
         self.revalidate_next(&mut p);
         drop(p);
         self.emit_player();
@@ -3449,7 +3452,9 @@ impl Core {
             if p.radio_hold && (upcoming > 0 || e.decks[p.active].remaining_secs(false) < RADIO_HOLD_SECS) {
                 p.radio_hold = false;
             }
-            if upcoming >= RADIO_FILL {
+            // A station radio has filled: from now on keep it topped up a few songs ahead. (A long
+            // queue of your own isn't one: radio waits for its end.)
+            if upcoming >= RADIO_FILL && p.radio_target == RADIO_FILL {
                 p.radio_target = RADIO_AHEAD;
             }
             if p.auto && p.settings.radio && p.repeat == Repeat::Off && !p.radio_busy && !p.radio_hold && !p.shuffle && upcoming < p.radio_target {

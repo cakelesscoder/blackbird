@@ -9,6 +9,9 @@ import { KeyChip } from "./KeyChip";
 import { playlists, promptText } from "../lib/playlists";
 import { ArtistLink } from "./Links";
 
+
+/** When a track was last removed from the queue (a double-click right after doesn't play). */
+let lastRemoval = 0;
 /**
  * The play queue as an editable list: click / Ctrl-click / Shift-click to select,
  * drag to reorder (the whole selection moves), Delete to remove, right-click for
@@ -101,6 +104,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
       if (!ref.current?.isConnected || ref.current.offsetParent == null) return;
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
+        lastRemoval = performance.now();
         cmd.queueRemoveMany(removable());
         setSel(new Set());
       } else if (e.key === "Escape") setSel(new Set());
@@ -163,7 +167,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
             <span className="spacer" />
             <button className="text-btn" onClick={() => { cmd.queueMoveMany(selected(), null); setSel(new Set()); }} title="Move the selection to right after the playing track">Play next</button>
             <button className="text-btn" onClick={() => { cmd.queueMoveMany(selected(), queue.length); setSel(new Set()); }}>To end</button>
-            <button className="text-btn danger" onClick={() => { cmd.queueRemoveMany(removable()); setSel(new Set()); }} title="Remove (Delete)">Remove</button>
+            <button className="text-btn danger" onClick={() => { lastRemoval = performance.now(); cmd.queueRemoveMany(removable()); setSel(new Set()); }} title="Remove (Delete)">Remove</button>
             {server && <button className="text-btn" onClick={(e) => useApp.setState({ menu: { x: e.clientX, y: e.clientY, songs: selected().map((i) => queue[i]) } })} title="Add to playlist and more">More…</button>}
             <button className="text-btn" onClick={() => setSel(new Set())} title="Esc">✕</button>
           </>
@@ -222,7 +226,12 @@ const QueueRow = memo(function QueueRow({ s, i, top, h, current, past, sel, drag
       className={`q-row ${current ? "current" : ""} ${past ? "past" : ""} ${sel ? "sel" : ""} ${dragging ? "dragging" : ""} ${dropAbove ? "drop-above" : ""}`}
       onPointerDown={(e) => h.current.drag(e, i)}
       onClick={(e) => h.current.click(e, i)}
-      onDoubleClick={() => cmd.playIndex(i)}
+      onDoubleClick={(e) => {
+        // Not from a button (two quick clicks on Remove), and not right after a removal moved
+        // another track under the pointer.
+        if ((e.target as HTMLElement).closest("button") || performance.now() - lastRemoval < 800) return;
+        cmd.playIndex(i);
+      }}
       onContextMenu={(e) => h.current.menu(e, i)}
     >
       {s.coverArt ? <img src={coverUrl(s.coverArt, 64)} alt="" loading="lazy" draggable={false} /> : <div className="q-art" />}
@@ -240,7 +249,7 @@ const QueueRow = memo(function QueueRow({ s, i, top, h, current, past, sel, drag
       </div>
       <span className="q-dur">{fmtTime(s.duration)}</span>
       {!current ? (
-        <button className="icon-btn q-del" title="Remove" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); cmd.queueRemove(i); }}>
+        <button className="icon-btn q-del" title="Remove" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); lastRemoval = performance.now(); cmd.queueRemove(i); }}>
           <ITrash size={13} />
         </button>
       ) : <span />}
