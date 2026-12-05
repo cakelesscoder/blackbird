@@ -292,8 +292,5 @@ export async function replanQueue() {
 /** Mix songs through the rest of the queue, with a toast offering to replan the lot. */
 export async function mixIntoQueue(songs: Song[]) {
   const n = await cmd.queueScatter(songs);
-  useApp.getState().toast(
-    n ? `Mixed ${n} song${n === 1 ? "" : "s"} into the queue` : "Already in the queue",
-    n ? { label: "Replan", run: replanQueue } : undefined,
-  );
+  if (!n) useApp.getState().toast("Already in the queue");
 }

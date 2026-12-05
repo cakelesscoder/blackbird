@@ -60,7 +60,6 @@ export function Sidebar() {
       )}
       {item({ name: "local" }, "Local Files", <IFolder size={16} />)}
       {dj && item({ name: "dj" }, "DJ Decks", <IDeck size={16} />)}
-      {dac && item({ name: "dac" }, "DAC EQ", <IHeadphones size={16} />)}
       {playlists.length > 0 && <div className="nav-section">Playlists</div>}
       <div className="nav-playlists">
         {playlists.map((p) => (
@@ -75,7 +74,10 @@ export function Sidebar() {
           </button>
         ))}
       </div>
-      <div className="nav-foot">{item({ name: "settings" }, "Settings", <ISettings size={16} />)}</div>
+      <div className="nav-foot">
+        {dac && item({ name: "dac" }, "DAC EQ", <IHeadphones size={16} />)}
+        {item({ name: "settings" }, "Settings", <ISettings size={16} />)}
+      </div>
     </nav>
   );
 }

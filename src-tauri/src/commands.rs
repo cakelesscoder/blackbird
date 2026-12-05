@@ -588,9 +588,9 @@ pub fn get_waveform(core: S<'_>, deck: usize) -> R<tauri::ipc::Response> {
 }
 
 #[tauri::command]
-pub async fn tempo_check_songs(core: S<'_>, count: usize) -> R<Vec<crate::player::TempoCheckSong>> {
+pub async fn tempo_check_songs(core: S<'_>, count: usize, songs: Option<Vec<Song>>) -> R<Vec<crate::player::TempoCheckSong>> {
     let core = core.inner().clone();
-    Ok(core.tempo_check_songs(count.clamp(1, 100)).await)
+    Ok(core.tempo_check_songs(count.clamp(1, 100), songs).await)
 }
 
 #[tauri::command]

@@ -208,7 +208,19 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .artist-chip:hover { background: var(--panel-3); }
 .artist-chip img, .artist-chip .ph { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; background: var(--panel-3); flex: none; }
 .artist-chip .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.artist-index h3 { margin-top: 4px; }
+.artist-index h3 { margin-top: 4px; scroll-margin-top: 56px; }
+.artist-index { scroll-margin-top: 56px; }
+.artist-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); margin-bottom: 10px; }
+.artist-card { text-align: center; }
+.letter-tile { aspect-ratio: 1; display: grid; place-items: center; scroll-margin-top: 44px; }
+.letter-tile span { font-size: 3.2em; font-weight: 800; color: var(--text-dim); opacity: .55; }
+.card-art.round { border-radius: 50%; }
+.artist-card .card-play { right: 50%; bottom: 8px; transform: translate(50%, 6px); }
+.artist-card:hover .card-play, .artist-card:focus-within .card-play { transform: translate(50%, 0); }
+.artist-initials { width: 100%; height: 100%; display: grid; place-items: center; font-size: 2.4em; font-weight: 750; color: rgba(255,255,255,.85); letter-spacing: .02em; }
+.letter-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 0; margin: -10px 0 -6px; background: var(--panel-solid); }
+.letter-bar button { min-width: 26px; height: 24px; border-radius: 6px; font-weight: 650; font-size: .85em; color: var(--text-dim); }
+.letter-bar button:hover { background: var(--panel-2); color: var(--text); }
 
 /* track table */
 .tracks { --cols: 36px 2fr 1fr 1fr 22px 54px; }

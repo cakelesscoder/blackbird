@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { cmd, Song, TempoCheckSong } from "../lib/api";
 import { themeVar } from "../lib/theme";
 import { coverUrl } from "../lib/util";
@@ -38,7 +39,7 @@ function peaksOf(buffer: AudioBuffer, cols: number): Float32Array {
 /** Rate borderline songs by ear: a clip plays with a click at any of the likely tempos, and
  *  the user picks the one that matches the beat. Answers are applied to the songs and kept
  *  for tuning the detector. */
-export function TempoCheckDialog({ onClose }: { onClose: () => void }) {
+export function TempoCheckDialog({ onClose, songs: from }: { onClose: () => void; songs?: Song[] }) {
   const [songs, setSongs] = useState<TempoCheckSong[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [idx, setIdx] = useState(0);
@@ -69,7 +70,12 @@ export function TempoCheckDialog({ onClose }: { onClose: () => void }) {
   };
 
   useEffect(() => {
-    cmd.tempoCheckSongs(40).then((l) => (l.length ? setSongs(l) : setError("No songs to check: none of your analysed songs sit in the range where the tempo is ambiguous, or you've rated them all.")), (e) => setError(String(e)));
+    cmd.tempoCheckSongs(40, from).then(
+      (l) => (l.length ? setSongs(l) : setError(from
+        ? "Nothing to check here: none of these songs has a tempo that could be read more than one way (or they're not analysed yet, or you've rated them)."
+        : "No songs to check: none of your analysed songs sit in the range where the tempo is ambiguous, or you've rated them all.")),
+      (e) => setError(String(e)),
+    );
     return () => {
       stop();
       ctx.current?.close();
@@ -299,7 +305,8 @@ export function TempoCheckDialog({ onClose }: { onClose: () => void }) {
   const art = cur?.song.coverArt ? coverUrl(cur.song.coverArt, 160) : undefined;
   const genre = (cur?.song as (Song & { genre?: string }) | undefined)?.genre;
 
-  return (
+  // On the page's top level: inside a track list it would sit under the list's rows.
+  return createPortal(
     <div className="modal-scrim" onClick={onClose}>
       <div className="modal panel tempo-check" onClick={(e) => e.stopPropagation()}>
         <h2>Check tempos by ear</h2>
@@ -372,6 +379,7 @@ export function TempoCheckDialog({ onClose }: { onClose: () => void }) {
           <button className="btn" onClick={onClose}>{done ? "Close" : "Stop here"}</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

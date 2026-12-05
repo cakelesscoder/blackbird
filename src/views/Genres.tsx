@@ -146,7 +146,6 @@ export function Genres() {
       const songs = await cmd.genreMix(seed, width);
       if (!songs.length) return useApp.getState().toast("No songs found for that mix");
       setBuilt(songs.length);
-      useApp.getState().toast(`${widths[width].label}: ${songs.length} songs from ${matched.length} genre${matched.length === 1 ? "" : "s"}${radio ? ", then Auto DJ's radio keeps to these genres" : ""}`);
     } catch (e) {
       useApp.getState().toast(String(e));
     } finally {

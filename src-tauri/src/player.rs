@@ -1089,9 +1089,12 @@ impl Core {
     /// Songs for "Check tempos by ear": analysed ones whose tempo could be read at half or
     /// double, mostly from the band where that's least clear (140–168), a few from either side,
     /// leaving out songs already corrected or rated.
-    pub async fn tempo_check_songs(&self, n: usize) -> Vec<TempoCheckSong> {
+    pub async fn tempo_check_songs(&self, n: usize, only: Option<Vec<Song>>) -> Vec<TempoCheckSong> {
         use rand::seq::SliceRandom;
-        let songs = self.library_songs().await;
+        let songs = match only {
+            Some(list) => list,
+            None => self.library_songs().await,
+        };
         let rated = tempo_votes();
         let info = self.track_info.lock().clone();
         let over = self.bpm_overrides.lock().clone();
@@ -1262,8 +1265,7 @@ impl Core {
         self.emit_player();
         self.sync_track_info();
         if self.replan_pending.swap(false, Ordering::AcqRel) {
-            let ok = self.queue_replan_with(0.0).planned;
-            self.toast(if ok { "Analysis done: queue replanned for smooth mixing" } else { "Analysis done, but there was nothing to replan" });
+            self.queue_replan_with(0.0);
         }
     }
 
@@ -1729,7 +1731,6 @@ impl Core {
         }
         let n = picks.len();
         if n > 0 {
-            self.toast(format!("Radio: added {n} songs to follow \"{}\"", seed.title));
         } else {
             self.toast("Radio couldn't find any more songs");
         }

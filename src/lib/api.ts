@@ -428,7 +428,8 @@ export const cmd = {
   setCueMode: (split: boolean, volume: number) => invoke("set_cue_mode", { split, volume }),
   setCrossfader: (x: number) => invoke("set_crossfader", { x }),
   /** Songs for the by-ear tempo check (see TempoCheck). */
-  tempoCheckSongs: (count: number) => invoke<TempoCheckSong[]>("tempo_check_songs", { count }),
+  /** From `songs` when given, else the whole library. */
+  tempoCheckSongs: (count: number, songs?: Song[]) => invoke<TempoCheckSong[]>("tempo_check_songs", { count, songs: songs ?? null }),
   /** A WAV clip of a song, prefixed with its start in seconds (little-endian f64). */
   tempoClip: (song: Song, at: number, secs: number) => invoke<ArrayBuffer>("tempo_clip", { song, at, secs }),
   tempoVote: (song: Song, detected: number, chosen: number | null) => invoke("tempo_vote", { song, detected, chosen }),

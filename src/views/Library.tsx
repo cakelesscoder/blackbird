@@ -8,6 +8,7 @@ import { getAlbum, getArtist, isLocal, local } from "../lib/source";
 import { playlists, promptText } from "../lib/playlists";
 import { ArtistLink } from "../components/Links";
 import { MetaFixDialog } from "../components/MetaFix";
+import { TempoCheckDialog } from "../components/TempoCheck";
 import { QualityBadge } from "../components/QualityBadge";
 
 function useAsync<T>(f: () => Promise<T>, deps: unknown[]): { data: T | null; error: string | null; loading: boolean } {
@@ -47,6 +48,7 @@ export function AnalyseButton({ songs }: { songs: Song[] | (() => Promise<Song[]
   const list = Array.isArray(songs) ? songs : null;
   const missing = list ? list.filter((s) => !known?.[s.id]).length : null;
   return (
+    <>
     <button className="btn" title="Detect BPM and key for these tracks in the background (downloads each one once; results are saved)"
       onClick={async () => {
         const all = Array.isArray(songs) ? songs : await songs();
@@ -55,6 +57,22 @@ export function AnalyseButton({ songs }: { songs: Song[] | (() => Promise<Song[]
       }}>
       ♩ Analyse BPM &amp; key{missing != null && list && list.length > 1 ? ` (${list.length})` : ""}
     </button>
+    <TempoCheckButton songs={songs} />
+    </>
+  );
+}
+
+/** Next to "Analyse BPM & key": rate these songs' borderline tempos by ear. */
+function TempoCheckButton({ songs }: { songs: Song[] | (() => Promise<Song[]>) }) {
+  const [open, setOpen] = useState<Song[] | null>(null);
+  return (
+    <>
+      <button className="btn" title="Some tempos can be counted two ways (81 or 162?). Hear a click at each likely tempo for these songs and pick the one that matches the beat: your answer becomes the song's BPM"
+        onClick={async () => setOpen(Array.isArray(songs) ? songs : await songs())}>
+        ♩? Check tempos by ear
+      </button>
+      {open && <TempoCheckDialog songs={open} onClose={() => setOpen(null)} />}
+    </>
   );
 }
 
@@ -184,41 +202,77 @@ export function Albums() {
   );
 }
 
-export function Artists() {
+/** An artist as a card: round photo (or their initials), name, album count. */
+export function ArtistCard({ a }: { a: Artist }) {
   const go = useApp((s) => s.go);
+  const play = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const ar = await getArtist(a.id);
+    const albums = await Promise.all((ar.album ?? []).map((al) => getAlbum(al.id)));
+    const songs = albums.flatMap((al) => (al.song ?? []) as Song[]);
+    if (songs.length) await playShuffled(songs);
+  };
+  const initials = a.name.replace(/^the\s+/i, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join("").toUpperCase();
+  const hue = [...a.name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  return (
+    <div className="card artist-card" onClick={() => go({ name: "artist", id: a.id })}
+      onContextMenu={(e) => { e.preventDefault(); artistMenu(e, a); }}>
+      <div className="card-art round">
+        {a.coverArt ? <img src={coverUrl(a.coverArt, 300)} alt="" loading="lazy" /> : <div className="artist-initials" style={{ background: `hsl(${hue} 35% 30%)` }}>{initials || "?"}</div>}
+        <button className="card-play" title="Shuffle everything by them" onClick={play}><IShuffle size={15} /></button>
+      </div>
+      <div className="card-title" title={a.name}>{a.name}</div>
+      {a.albumCount != null && <div className="card-sub">{a.albumCount} album{a.albumCount === 1 ? "" : "s"}</div>}
+    </div>
+  );
+}
+
+export function Artists() {
   const { data, error } = useAsync(
     () => sub("getArtists").then((r) => (r.artists?.index ?? []) as { name: string; artist: Artist[] }[]),
     [],
   );
   const [filter, setFilter] = useState("");
+  const [sort, setSort] = useState<"az" | "albums">(() => (localStorage.getItem("deckify-artists-sort") as "albums" | null) ?? "az");
+  useEffect(() => { localStorage.setItem("deckify-artists-sort", sort); }, [sort]);
   // Big libraries: typing stays instant, the list catches up. (Hooks stay above the early return.)
   const f = useDeferredValue(filter).toLowerCase();
   if (!data) return <div className="page"><Loading error={error} /></div>;
+  const groups = data
+    .map((idx) => ({ name: idx.name, list: idx.artist.filter((a) => !f || a.name.toLowerCase().includes(f)) }))
+    .filter((g) => g.list.length);
+  const total = groups.reduce((n, g) => n + g.list.length, 0);
+  const jump = (letter: string) => document.getElementById(`artists-${letter}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   return (
     <div className="page">
       <div className="page-head">
         <h1>Artists</h1>
+        <span className="dim">{total}</span>
         <input className="input" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <div className="seg mini">
+          <button className={sort === "az" ? "on" : ""} onClick={() => setSort("az")}>A–Z</button>
+          <button className={sort === "albums" ? "on" : ""} onClick={() => setSort("albums")}>Most albums</button>
+        </div>
       </div>
-      {data.map((idx) => {
-        const list = idx.artist.filter((a) => !f || a.name.toLowerCase().includes(f));
-        if (!list.length) return null;
-        return (
-          <section key={idx.name} className="artist-index">
-            <h3>{idx.name}</h3>
-            <div className="artist-list">
-              {list.map((a) => (
-                <button key={a.id} className="artist-chip" onClick={() => go({ name: "artist", id: a.id })}
-                  onContextMenu={(e) => { e.preventDefault(); artistMenu(e, a); }}>
-                  {a.coverArt ? <img src={coverUrl(a.coverArt, 80)} alt="" loading="lazy" /> : <span className="ph" />}
-                  <span className="name">{a.name}</span>
-                  <span className="dim small">{a.albumCount}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-        );
-      })}
+      {sort === "az" && groups.length > 1 && (
+        <div className="letter-bar">
+          {groups.map((g) => <button key={g.name} onClick={() => jump(g.name)}>{g.name}</button>)}
+        </div>
+      )}
+      {!total && <div className="empty-note">No artists match “{filter}”.</div>}
+      {sort === "az" ? (
+        // One flowing grid; each letter starts with a tile (no half-empty rows per letter).
+        <div className="grid artist-grid">
+          {groups.flatMap((g) => [
+            <div key={`l-${g.name}`} id={`artists-${g.name}`} className="letter-tile"><span>{g.name}</span></div>,
+            ...g.list.map((a) => <ArtistCard key={a.id} a={a} />),
+          ])}
+        </div>
+      ) : (
+        <div className="grid artist-grid">
+          {groups.flatMap((g) => g.list).sort((x, y) => (y.albumCount ?? 0) - (x.albumCount ?? 0) || x.name.localeCompare(y.name)).map((a) => <ArtistCard key={a.id} a={a} />)}
+        </div>
+      )}
     </div>
   );
 }
@@ -617,7 +671,6 @@ export function Search({ q }: { q: string }) {
     const s = srv as { artist?: Artist[]; album?: Album[]; song?: Song[] };
     return { artist: [...(s.artist ?? []), ...loc.artist], album: [...(s.album ?? []), ...loc.album], song: [...(s.song ?? []), ...loc.song] };
   }, [q, hasServer]);
-  const go = useApp((s) => s.go);
   if (!data) return <div className="page"><Loading error={error} /></div>;
   const { artist = [], album = [], song = [] } = data as { artist?: Artist[]; album?: Album[]; song?: Song[] };
   return (
@@ -626,14 +679,7 @@ export function Search({ q }: { q: string }) {
       {artist.length > 0 && (
         <section className="shelf">
           <div className="shelf-head"><h2>Artists</h2></div>
-          <div className="artist-list">
-            {artist.map((a) => (
-              <button key={a.id} className="artist-chip" onClick={() => go({ name: "artist", id: a.id })}>
-                {a.coverArt ? <img src={coverUrl(a.coverArt, 80)} alt="" /> : <span className="ph" />}
-                <span className="name">{a.name}</span>
-              </button>
-            ))}
-          </div>
+          <div className="shelf-row artist-row">{artist.map((a) => <ArtistCard key={a.id} a={a} />)}</div>
         </section>
       )}
       {album.length > 0 && (

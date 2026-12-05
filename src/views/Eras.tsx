@@ -113,7 +113,6 @@ function shuffle<T>(a: T[]): T[] {
 
 export function Eras() {
   const focus = useApp((s) => s.player?.era_focus ?? null);
-  const radio = useApp((s) => s.player?.radio ?? true);
   const [data, setData] = useState(cache);
   const [error, setError] = useState<string | null>(null);
   const [hemi, setHemi] = useState<Hemi>(defaultHemi);
@@ -213,8 +212,7 @@ export function Eras() {
       // Enough albums for the mix, picked at random across the period.
       const songs = await albumSongs(shuffle(picked.albums), MIX_SIZE * 1.5);
       const mix = shuffle(songs).slice(0, MIX_SIZE);
-      const played = await cmd.eraMix(mix, label, picked.albums.map((a) => a.id));
-      useApp.getState().toast(`${label}: ${played.length} songs${radio ? `, then Auto DJ's radio keeps to ${label}` : ""}`);
+      await cmd.eraMix(mix, label, picked.albums.map((a) => a.id));
     } catch (e) {
       useApp.getState().toast(String(e));
     } finally {
