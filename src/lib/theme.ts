@@ -249,6 +249,10 @@ export function applyTheme(s: ThemeState) {
   r.setProperty("--panel-solid", p.panel);
   r.setProperty("--panel-2", mix(p.panel, p.text, light ? 0.06 : 0.05));
   r.setProperty("--panel-3", mix(p.panel, p.text, light ? 0.12 : 0.1));
+  // DJ surfaces (decks, mixer, waveforms, track browser): with see-through or a wallpaper they
+  // tint the translucent panel instead of covering it, so what's behind still shows through.
+  r.setProperty("--glass-2", wall || see ? rgba(p.text, light ? 0.07 : 0.055) : mix(p.panel, p.text, light ? 0.06 : 0.05));
+  r.setProperty("--glass-3", wall || see ? rgba(p.text, light ? 0.13 : 0.1) : mix(p.panel, p.text, light ? 0.12 : 0.1));
   r.setProperty("--border", rgba(p.text, light ? 0.12 : 0.08));
   r.setProperty("--text", p.text);
   r.setProperty("--text-dim", mix(p.text, p.panel, 0.42));

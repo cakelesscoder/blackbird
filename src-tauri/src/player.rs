@@ -3921,11 +3921,12 @@ impl PlayLength {
         }
     }
 
-    /// Varied picks one of the others from `roll` (0..1).
+    /// Varied picks one of the others from `roll` (0..1): mostly the full track or most of
+    /// it, now and then just the highlights (too many short ones felt rushed).
     fn resolve(self, roll: f64) -> Self {
         match self {
-            PlayLength::Varied if roll < 0.3 => PlayLength::Short,
-            PlayLength::Varied if roll < 0.7 => PlayLength::Medium,
+            PlayLength::Varied if roll < 0.12 => PlayLength::Short,
+            PlayLength::Varied if roll < 0.45 => PlayLength::Medium,
             PlayLength::Varied => PlayLength::Full,
             p => p,
         }
@@ -4050,7 +4051,7 @@ pub fn plan_mix_with(e: &Engine, a: usize, b: usize, xf: f64, sync: bool, opts: 
         // Varied: now and then come in from the first beat (a longer run-up), or late, with
         // the second big section landing as the mix ends (skipping the first verse and chorus).
         let late = cb.peaks.get(1).map(|&(s, _)| s - bars * b_bar).filter(|&s| s > plan.start_secs && s < cb.end * 0.45);
-        if varied && roll_in >= 0.8 && late.is_some() {
+        if varied && roll_in >= 0.9 && late.is_some() {
             plan.start_secs = late.unwrap();
             why.push("comes in late, at its second section");
         } else if varied && roll_in < 0.25 {
@@ -4406,7 +4407,8 @@ mod tests {
                 PlayLength::Varied => unreachable!(),
             }
         }
-        assert!(seen.iter().all(|&n| n > 30), "{seen:?}");
+        // Mostly full or most of the track; highlights only now and then.
+        assert!(seen[0] > 8 && seen[0] < 40 && seen[1] > 45 && seen[2] > 85, "{seen:?}");
     }
 
     #[test]
