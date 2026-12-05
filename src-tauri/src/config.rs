@@ -128,6 +128,9 @@ pub struct Settings {
     pub mix_live: bool,
     /// Run stem separation and beat tracking on the GPU when there's one (else the CPU).
     pub use_gpu: bool,
+    /// Mix on hot cue N (1-8; 0 = off): songs mix out at their cue N, and the next one comes
+    /// in from its cue N.
+    pub mix_cue: u8,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -148,6 +151,6 @@ impl Default for EqSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true, radio: true, cast_video: true, share_on: false, cast_smooth: false, stems_auto: false, stems_parallel: 0, mix_play: "varied".into(), mix_stems: true, mix_live: true, use_gpu: true }
+        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true, radio: true, cast_video: true, share_on: false, cast_smooth: false, stems_auto: false, stems_parallel: 0, mix_play: "varied".into(), mix_stems: true, mix_live: true, use_gpu: true, mix_cue: 0 }
     }
 }

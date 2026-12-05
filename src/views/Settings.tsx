@@ -171,6 +171,14 @@ export function Settings() {
               ))}
             </div>
           </div>
+          <div className="set-row">
+            <span title="Use a hot cue as each song's way in and out">Mix on cue</span>
+            <span className="dim small">When the playing song reaches this hot cue, the other deck comes in from its own cue with the same number (Auto DJ uses them as the mix points; songs without that cue mix as usual).</span>
+            <select value={player.mix_cue ?? 0} onChange={(e) => cmd.setMixCue(Number(e.target.value))}>
+              <option value={0}>Off</option>
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((k) => <option key={k} value={k}>Cue {k}</option>)}
+            </select>
+          </div>
           <label className="set-row check">
             <input type="checkbox" checked={player.mix_stems ?? true} onChange={(e) => cmd.setMixStems(e.target.checked)} />
             <span>Stem blends in Auto DJ <span className="dim small">(when both tracks have stems: vocals hand over without clashing, basslines swap, drums carry the mix. Pair with "Separate stems automatically".)</span></span>

@@ -271,7 +271,8 @@ export function livePos(deck: number): number {
   const { snap, at } = useEngine.getState();
   if (!snap) return 0;
   const d = snap.decks[deck];
-  if (!d.playing || d.buffering) return d.pos;
+  // Under the hand the record moves with the hand, not at the deck's speed: no projecting ahead.
+  if (!d.playing || d.buffering || d.scratching) return d.pos;
   const dt = (performance.now() - at) / 1000;
   return Math.min(d.pos + Math.min(dt, 0.25) * d.rate, d.duration || Infinity);
 }

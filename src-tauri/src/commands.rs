@@ -257,6 +257,11 @@ pub fn set_mix_live(core: S<'_>, on: bool) {
 
 /// Auto DJ blends on separated stems when both tracks have them.
 #[tauri::command]
+pub fn set_mix_cue(core: S<'_>, n: u8) {
+    core.set_mix_cue(n)
+}
+
+#[tauri::command]
 pub fn set_mix_stems(core: S<'_>, on: bool) {
     core.set_mix_stems(on)
 }

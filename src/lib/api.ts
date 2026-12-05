@@ -114,6 +114,8 @@ export interface PlayerView {
   mix_stems: boolean;
   /** Auto DJ plays live recordings (false: skips them). */
   mix_live: boolean;
+  /** Mix on hot cue N (1-8): out at the playing song's cue N, in from the next one's. 0 = off. */
+  mix_cue?: number;
   /** Separations run side by side: 0 = automatic, otherwise exactly this many. */
   stems_parallel: number;
   use_gpu: boolean;
@@ -338,6 +340,7 @@ export const cmd = {
   setRestoreTempo: (on: boolean) => invoke("set_restore_tempo", { on }),
   setMixPlay: (play: "full" | "medium" | "short" | "varied") => invoke("set_mix_play", { play }),
   setMixStems: (on: boolean) => invoke("set_mix_stems", { on }),
+  setMixCue: (n: number) => invoke("set_mix_cue", { n }),
   setMixLive: (on: boolean) => invoke("set_mix_live", { on }),
   radioStation: () => invoke("radio_station"),
   setRadio: (on: boolean) => invoke("set_radio", { on }),

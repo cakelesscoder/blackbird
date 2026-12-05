@@ -161,6 +161,9 @@ pub struct Player {
     /// Decks that were running when the global pause was pressed.
     paused_decks: [bool; 2],
     hotcues: std::collections::HashMap<String, Vec<Option<f64>>>,
+    /// Mix on cue with Auto off: the outgoing deck's load id it last started a mix for (so
+    /// passing the cue again, after a jump back, doesn't start another).
+    cue_mixed: Option<u64>,
     pub settings: Settings,
     /// Radio: a lookup is running / the song it was last run for.
     radio_busy: bool,
@@ -234,6 +237,7 @@ pub struct PlayerView {
     pub mix_stems: bool,
     pub mix_live: bool,
     pub use_gpu: bool,
+    pub mix_cue: u8,
     pub pause_others: bool,
     pub inhibit_idle: bool,
     pub eq: crate::config::EqSettings,
@@ -345,6 +349,14 @@ const KEYLOCK_OVER: f64 = 1.03;
 const AUTO_MIX_SECS: f64 = 16.0;
 
 impl Player {
+    /// Where hot cue `n` (1-based) is set in a song, if it is.
+    fn hotcue_of(&self, song_id: &str, n: u8) -> Option<f64> {
+        if n == 0 {
+            return None;
+        }
+        self.hotcues.get(song_id)?.get(n as usize - 1).copied().flatten()
+    }
+
     /// Analysis (BPM, beat grid, waveform, silence trim) is only worth its CPU
     /// when DJing or auto-mixing. Plain listening skips it entirely.
     /// Fingerprint of what the UI shows about the planned mix.
@@ -404,6 +416,7 @@ impl Player {
             analyzing: [0; 2],
             paused_decks: [false; 2],
             hotcues: config::load(&config::hotcues_path()).unwrap_or_default(),
+            cue_mixed: None,
             settings,
             radio_busy: false,
             radio_seed: None,
@@ -448,6 +461,7 @@ impl Player {
             stems_parallel: self.settings.stems_parallel,
             mix_play: self.settings.mix_play.clone(),
             mix_stems: self.settings.mix_stems,
+            mix_cue: self.settings.mix_cue,
             mix_live: self.settings.mix_live,
             use_gpu: self.settings.use_gpu,
             pause_others: self.settings.pause_others,
@@ -2180,6 +2194,13 @@ impl Core {
         self.emit_player();
     }
 
+    /// Mix on hot cue `n` (1-8), or 0 for off.
+    pub fn set_mix_cue(&self, n: u8) {
+        self.player.lock().settings.mix_cue = n.min(HOTCUES as u8);
+        self.save_settings();
+        self.emit_player();
+    }
+
     pub fn set_mix_stems(&self, on: bool) {
         self.player.lock().settings.mix_stems = on;
         self.save_settings();
@@ -3442,6 +3463,40 @@ impl Core {
                 }
             }
 
+            // Mix on cue with Auto off: when the playing deck reaches its cue N, mix into the
+            // other (loaded, stopped) deck from that deck's cue N.
+            if !p.auto && p.settings.mix_cue > 0 && e.transition.is_none() {
+                let n = p.settings.mix_cue;
+                for a in 0..2 {
+                    let b = 1 - a;
+                    let (da, db) = (&e.decks[a], &e.decks[b]);
+                    if !da.running() || db.playing || db.track.is_none() || p.cue_mixed == Some(da.load_id) {
+                        continue;
+                    }
+                    let Some(out_cue) = p.deck_song[a].as_ref().and_then(|s| p.hotcue_of(&s.id, n)) else { continue };
+                    let beat = da.live_bpm().map_or(0.5, |bpm| 60.0 / bpm);
+                    let until = (out_cue - da.pos_secs()) / da.rate().max(0.01);
+                    // Inside the last beat before the cue: the engine starts on the next beat.
+                    if !(until > -0.05 && until <= beat * 0.9) {
+                        continue;
+                    }
+                    let in_cue = p.deck_song[b].as_ref().and_then(|s| p.hotcue_of(&s.id, n));
+                    let lid = da.load_id;
+                    let secs = if p.settings.crossfade >= 0.5 { p.settings.crossfade as f64 } else { AUTO_MIX_SECS };
+                    let bars = [2.0f64, 4.0, 8.0, 16.0, 32.0]
+                        .into_iter()
+                        .min_by(|x, y| (x * 4.0 * beat / secs).ln().abs().partial_cmp(&(y * 4.0 * beat / secs).ln().abs()).unwrap())
+                        .unwrap();
+                    let stems = p.settings.mix_stems && e.decks[a].stems.is_some() && e.decks[b].stems.is_some();
+                    let style = if bars >= 8.0 && stems { MixStyle::Stems } else if bars >= 4.0 { MixStyle::BassSwap } else { MixStyle::Fade };
+                    if e.mix_to_on(b, bars, style, Some(1), in_cue).is_ok() {
+                        p.cue_mixed = Some(lid);
+                        changed = true;
+                    }
+                    break;
+                }
+            }
+
             // 3. Auto-advance planning.
             if p.auto && p.takeover.is_none() && p.advancing.is_none() && p.index.is_some() {
                 let a = p.active;
@@ -3493,6 +3548,13 @@ impl Core {
                                             if let Some(o) = p.mix_override.as_ref().filter(|o| o.to_song == next_song.id) {
                                                 apply_override(&mut np, &e, a, b, o);
                                             }
+                                            let cue_n = p.settings.mix_cue;
+                                            if cue_n > 0 {
+                                                let o = p.mix_override.as_ref().filter(|o| o.to_song == next_song.id);
+                                                let out_cue = p.deck_song[a].as_ref().and_then(|s| p.hotcue_of(&s.id, cue_n));
+                                                let in_cue = p.hotcue_of(&next_song.id, cue_n);
+                                                apply_cues(&mut np, &e, a, out_cue.filter(|_| o.map_or(true, |o| o.out_at.is_none())), in_cue.filter(|_| o.map_or(true, |o| o.in_at.is_none())), cue_n);
+                                            }
                                             let key = |m: &MixPlan| (m.out_at.map(|o| (o * 4.0).round() as i64), (m.start_secs * 4.0).round() as i64, (m.secs * 4.0).round() as i64);
                                             if p.plan.as_ref().map_or(true, |(id, old)| *id != lid || key(old) != key(&np)) {
                                                 changed = true;
@@ -3539,9 +3601,12 @@ impl Core {
                                                 p.ramped = Some(lid);
                                             }
                                         }
+                                        // How far ahead the engine waits for its start: a bar, or a beat when the
+                                        // mix starts on a beat (a hot cue).
+                                        let start_wall = if plan.quantum <= 1 { bar_wall / 4.0 } else { bar_wall };
                                         let due = skipping || match until {
-                                            // Inside the last bar before the handover: the engine starts on the next bar line.
-                                            Some(u) => u <= bar_wall * 0.9,
+                                            // Inside the last bar (beat) before the handover: the engine starts on the next one.
+                                            Some(u) => u <= start_wall * 0.9,
                                             None => rem <= window,
                                         };
                                         if due && e.decks[a].playing {
@@ -3803,6 +3868,8 @@ pub struct MixPlan {
     pub out_at: Option<f64>,
     /// Why these points were chosen (shown in the UI).
     pub reason: String,
+    /// The incoming track comes in from a hot cue (mix on cue): keep the cue's place in the bar.
+    pub from_cue: bool,
 }
 
 /// Below this tempo difference the incoming track simply follows the outgoing one (inaudible).
@@ -3906,6 +3973,7 @@ pub fn plan_mix_with(e: &Engine, a: usize, b: usize, xf: f64, sync: bool, opts: 
         start_secs: intro,
         out_at: None,
         reason: String::new(),
+        from_cue: false,
     };
     let (Some(ob), Some(ib), Some(an)) = (da.live_bpm(), db.bpm(), db.analysis.as_ref()) else { return plan };
     if !sync {
@@ -4050,6 +4118,28 @@ fn early_outs(c: &crate::audio::structure::Cues, nth: usize, min_frac: f64, min_
     (!v.is_empty()).then_some(v)
 }
 
+/// Mix on cue: hand over where the outgoing song's cue sits (if it's still ahead) and bring
+/// the next one in from its cue, both starting on the beat the cue is on.
+fn apply_cues(plan: &mut MixPlan, e: &Engine, a: usize, out_cue: Option<f64>, in_cue: Option<f64>, n: u8) {
+    let mut why = Vec::new();
+    let pos = e.decks[a].pos_secs();
+    // Far enough ahead to ease the tempo first, as for any planned handover.
+    if let Some(t) = out_cue.filter(|&t| t > pos + (plan.lead_secs + plan.bar_secs * 0.25) * e.decks[a].rate()) {
+        plan.out_at = Some(t);
+        plan.quantum = 1;
+        plan.wait_secs = plan.bar_secs / 4.0 + 0.3;
+        why.push(format!("mixes out at cue {n}"));
+    }
+    if let Some(t) = in_cue {
+        plan.start_secs = t.max(0.0);
+        plan.from_cue = true;
+        why.push(format!("comes in from cue {n}"));
+    }
+    if !why.is_empty() {
+        plan.reason = why.join(", ");
+    }
+}
+
 /// Apply the user's edits to an Auto DJ plan, snapping to the beat grids.
 fn apply_override(plan: &mut MixPlan, e: &Engine, a: usize, b: usize, o: &MixOverride) {
     let grid = |d: usize| e.decks[d].analysis.as_ref().and_then(|an| Some((an.bpm?, an.beat_offset)));
@@ -4107,6 +4197,9 @@ pub fn prepare_incoming(e: &mut Engine, a: usize, b: usize, plan: &MixPlan) {
     let nb = &mut e.decks[b];
     let rate = nb.track.as_ref().map_or(44100.0, |t| t.sample_rate as f64);
     nb.pos = plan.start_secs.max(0.0) * rate;
+    if plan.from_cue {
+        e.keep_cue_bar(b);
+    }
 }
 
 #[cfg(test)]
@@ -4221,6 +4314,23 @@ mod tests {
         let e = engine_with(174.0, 88.0, 0.0);
         let p = plan_mix(&e, 0, 1, 8.0, true);
         assert!(p.sync && (p.lead_tempo.unwrap() - 176.0 / 174.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mix_on_cue_uses_the_cues_as_way_out_and_in() {
+        let e = engine_with(120.0, 120.0, 0.0);
+        let mut p = plan_mix(&e, 0, 1, 16.0, true);
+        apply_cues(&mut p, &e, 0, Some(61.5), Some(12.5), 2);
+        assert_eq!(p.out_at, Some(61.5), "out at the outgoing song's cue, on its beat");
+        assert_eq!(p.quantum, 1);
+        assert!(p.start_secs == 12.5 && p.from_cue, "in from the incoming song's cue");
+        assert_eq!(p.reason, "mixes out at cue 2, comes in from cue 2");
+        // A cue already behind the playhead leaves the planned way out alone.
+        let mut q = plan_mix(&e, 0, 1, 16.0, true);
+        let planned = q.out_at;
+        apply_cues(&mut q, &e, 0, Some(-1.0), None, 2);
+        assert_eq!(q.out_at, planned);
+        assert!(!q.from_cue);
     }
 
     #[test]

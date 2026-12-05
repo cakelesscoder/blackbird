@@ -58,6 +58,9 @@ pub struct Deck {
     /// Made a follower while already being heard: keep the bar offset it has (to the beat)
     /// instead of hopping beats to line the bars up.
     pll_learn: bool,
+    /// Coming in from a hot cue (mix on cue): when it starts, line up the beat but keep the
+    /// cue's place in the bar instead of moving it to match the other deck's bars.
+    keep_bar: bool,
     // runtime
     eq_dsp: DeckEq,
     filt: SweepFilter,
@@ -148,6 +151,7 @@ impl Deck {
             pll_offset: 0.0,
             pll_hold: false,
             pll_learn: false,
+            keep_bar: false,
             eq_dsp: DeckEq::new(out_rate),
             filt: SweepFilter::new(out_rate),
             env: 0.0,
@@ -964,9 +968,9 @@ impl Engine {
         }
     }
 
-    /// Hand off: spin back up to tempo if it was playing, otherwise stop. `throw` is the
-    /// record's speed as the hand let go (1 = normal play, negative = backwards): a fast
-    /// flick keeps it spinning, slowing (or speeding) to the motor's speed, or to a stop.
+    /// Hand off: spin back up to tempo if it was playing, otherwise stop right where the hand
+    /// put it. `throw` is the record's speed as the hand let go (1 = normal play, negative =
+    /// backwards): on a playing deck a fast flick keeps it spinning, easing to the motor's speed.
     pub fn scratch_end(&mut self, deck: usize, throw: f64) {
         if let Some((d, _)) = self.scratch_pair.take() {
             if d == deck {
@@ -981,6 +985,16 @@ impl Engine {
         let d = &mut self.decks[deck];
         if let Some(sc) = d.scratch.take() {
             d.ks_reset();
+            if !sc.resume {
+                // A paused record stays exactly where the hand left it: no throw, no coasting,
+                // and no catching up on movement the platter hadn't followed yet.
+                d.playing = false;
+                d.env = 0.0;
+                d.env_target = 0.0;
+                d.pos = sc.goal;
+                d.ended = false;
+                return;
+            }
             let normal = d.rate() * d.src_rate() / out_rate;
             let flung = throw * d.src_rate() / out_rate;
             if throw.abs() > 0.25 && throw.is_finite() {
@@ -1109,11 +1123,14 @@ impl Engine {
         // Leader beats in this deck's beats (half / double time aware).
         let live = bpm * d.tempo.max(0.01);
         let m = [0.5, 1.0, 2.0].into_iter().min_by(|x, y| ((live / lb) - x).abs().total_cmp(&((live / lb) - y).abs())).unwrap_or(1.0);
-        let diff = (lbeats * m - fbeats + BAR_BEATS / 2.0).rem_euclid(BAR_BEATS) - BAR_BEATS / 2.0;
+        // Bars line up (downbeat on downbeat), or for a cue start just the beats.
+        let span = if d.keep_bar { 1.0 } else { BAR_BEATS };
+        let diff = (lbeats * m - fbeats + span / 2.0).rem_euclid(span) - span / 2.0;
         let beat_frames = 60.0 / bpm * d.src_rate();
         let p = (d.pos + diff * beat_frames).max(0.0);
         d.pll_offset = 0.0;
-        d.pll_learn = false;
+        // Keeping the cue's place in the bar: sync holds the bar offset it starts with.
+        d.pll_learn = std::mem::take(&mut d.keep_bar);
         if d.playing && d.env > 0.0 {
             d.seek_frames(p);
         } else {
@@ -1217,6 +1234,11 @@ impl Engine {
     }
 
     /// `deck` follows the other deck (which becomes the leader).
+    /// The next start of `deck` (from a hot cue) keeps its place in the bar under sync.
+    pub fn keep_cue_bar(&mut self, deck: usize) {
+        self.decks[deck].keep_bar = true;
+    }
+
     pub fn make_follower(&mut self, deck: usize) {
         self.decks[deck].synced = true;
         self.decks[deck].pll = 0.0;
@@ -1510,6 +1532,13 @@ impl Engine {
     /// One-button DJ transition: tempo-match `to` to the live deck, start it on the
     /// beat and mix across over `bars` bars in the chosen style.
     pub fn mix_to(&mut self, to: usize, bars: f64, style: MixStyle) -> Result<f64, &'static str> {
+        self.mix_to_on(to, bars, style, None, None)
+    }
+
+    /// `mix_to`, starting on the next outgoing beat index that's a multiple of `force_quantum`
+    /// when given (1 = the next beat) instead of picking beat or bar from where the track comes
+    /// in, and bringing the track in from `in_secs` (snapped to a beat) instead of its cue point.
+    pub fn mix_to_on(&mut self, to: usize, bars: f64, style: MixStyle, force_quantum: Option<u32>, in_secs: Option<f64>) -> Result<f64, &'static str> {
         let from = 1 - to;
         if self.decks[to].track.is_none() {
             return Err("load a track on the other deck first");
@@ -1531,7 +1560,8 @@ impl Engine {
                 // Already playing: leave it where it is, the follower lines the beats up.
                 if let Some(a) = d.analysis.clone().filter(|_| !d.playing) {
                     let period = 60.0 / ib;
-                    let from_secs = if d.cue > 0.0 { d.cue / d.src_rate() } else { d.pos_secs() };
+                    let from_secs = in_secs.unwrap_or(if d.cue > 0.0 { d.cue / d.src_rate() } else { d.pos_secs() });
+                    d.keep_bar = in_secs.is_some();
                     let k = ((from_secs - a.beat_offset) / period).round().max(0.0);
                     d.pos = (a.beat_offset + k * period) * d.src_rate();
                     // Starting on a bar line? Then drop it in on the outgoing track's next bar too.
@@ -1550,7 +1580,7 @@ impl Engine {
             Some(b) => bars * 4.0 * 60.0 / b,
             None => bars * 2.0,
         };
-        self.start_mix(from, to, secs, on_beat, style, quantum);
+        self.start_mix(from, to, secs, on_beat, style, force_quantum.unwrap_or(quantum));
         if on_beat {
             // Over the mix both tracks travel to the incoming one's own tempo.
             self.meet_tempo();
@@ -1631,6 +1661,10 @@ impl Engine {
                         self.decks[to].start(*frames > RAMP_FRAMES as f64 * 4.0 && !*on_beat);
                         if *on_beat {
                             self.decks[to].env = 1.0;
+                        }
+                        // From a hot cue: sync keeps the cue's place in the bar (whole beats).
+                        if std::mem::take(&mut self.decks[to].keep_bar) {
+                            self.decks[to].pll_learn = true;
                         }
                         if meet && *on_beat && self.decks[to].synced && self.decks[to].tempo > 0.0 {
                             // The incoming deck follows the outgoing one; take the outgoing deck to where
@@ -2660,15 +2694,19 @@ mod tests {
         run(&mut e, 0.5);
         let v = (e.decks[0].pos_secs() - p1) / 0.5;
         assert!((v - 1.0).abs() < 0.02 && e.decks[0].coast.is_none(), "back at normal speed: {v}");
-        // A paused record thrown forward coasts to a stop.
+        // A paused record let go while the hand is moving stops dead where the hand put it,
+        // even if the platter hadn't caught up with the hand yet.
         e.pause(0);
         run(&mut e, 0.1);
-        e.scratch_start(0);
-        e.scratch_end(0, 1.5);
         let p2 = e.decks[0].pos_secs();
-        run(&mut e, 4.0);
+        e.scratch_start(0);
+        e.scratch_move(0, 0.5);
+        e.scratch_end(0, 1.5);
         let p3 = e.decks[0].pos_secs();
-        assert!(!e.decks[0].playing && p3 > p2 + 0.3, "should coast forward and stop: {p2} -> {p3}");
+        run(&mut e, 2.0);
+        let p4 = e.decks[0].pos_secs();
+        assert!(!e.decks[0].playing, "should stay paused");
+        assert!((p3 - (p2 + 0.5)).abs() < 1e-3 && (p4 - p3).abs() < 1e-9, "should land on the hand: {p2} -> {p3} -> {p4}");
     }
 
     #[test]
@@ -2747,6 +2785,33 @@ mod tests {
         e.set_analysis(0, 3, an(93.0));
         e.mix_to(0, 1.0, MixStyle::Fade).unwrap();
         assert!((e.decks[0].live_bpm().unwrap() - e.decks[1].live_bpm().unwrap()).abs() < 1e-6, "matched from the start");
+    }
+
+    #[test]
+    fn mix_on_cue_starts_on_the_next_beat_from_the_incoming_cue() {
+        use super::super::analysis::Analysis;
+        let mut e = Engine::new(48000);
+        e.load(0, tone_track(30.0, 48000), 1);
+        e.load(1, tone_track(30.0, 48000), 2);
+        let an = |bpm: f64| Arc::new(Analysis { bpm: Some(bpm), detected_bpm: Some(bpm), detected_offset: 0.0, key: None, onset: vec![], beat_offset: 0.0, waveform: vec![], intro_start: 0.0, outro_end: 30.0, partial: false, covered: 30.0 });
+        e.set_analysis(0, 1, an(120.0));
+        e.set_analysis(1, 2, an(120.0));
+        e.play(0);
+        // Just before the beat at 1.0 s (cue on beat 2, not a bar line): the mix starts on that
+        // beat, not the next bar, and the other deck comes in from its cue (10.0 s).
+        run(&mut e, 0.6);
+        e.mix_to_on(1, 2.0, MixStyle::Fade, Some(1), Some(10.0)).unwrap();
+        run(&mut e, 0.35);
+        assert!(!e.decks[1].playing, "waits for the beat");
+        run(&mut e, 0.1);
+        assert!(e.decks[1].playing, "started on the beat at 1.0 s");
+        let b = e.decks[1].pos_secs();
+        assert!(b > 10.0 && b < 10.1, "came in from its cue: {b}");
+        // And sync keeps it there (no hop onto the other deck's bar line later).
+        let a0 = e.decks[0].pos_secs();
+        run(&mut e, 1.5);
+        let drift = (e.decks[1].pos_secs() - b) - (e.decks[0].pos_secs() - a0);
+        assert!(drift.abs() < 0.01, "stays on its cue's beat: {drift}");
     }
 
     #[test]

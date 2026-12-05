@@ -105,11 +105,39 @@ export function DjView() {
   );
 }
 
+/** The cue number "Cue mix" switches on with (the last one used). */
+const lastCueMix = () => Number(localStorage.getItem("deckify-cue-mix") ?? "2") || 2;
+
+/** Mix on hot cues: on/off, and which cue number marks each song's way in and out. */
+export function CueMixSwitch() {
+  const n = useApp((s) => s.player?.mix_cue ?? 0);
+  const set = (v: number) => {
+    if (v > 0) localStorage.setItem("deckify-cue-mix", String(v));
+    cmd.setMixCue(v);
+  };
+  return (
+    <span className="cue-mix">
+      <button className={`scrub-link ${n ? "on" : ""}`} onClick={() => set(n ? 0 : lastCueMix())}
+        title={n
+          ? `Mixing on cue ${n}: when the playing song reaches its hot cue ${n}, the other deck comes in from its own cue ${n} (Auto DJ uses them as each song's way out and in). Click to turn off.`
+          : "Mix on hot cues: songs mix out at a chosen hot cue, and the next one comes in from the same cue number"}>
+        ⇥ Cue mix
+      </button>
+      {n > 0 && (
+        <select value={n} onChange={(e) => set(Number(e.target.value))} title="Which hot cue marks the way in and out">
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((k) => <option key={k} value={k}>cue {k}</option>)}
+        </select>
+      )}
+    </span>
+  );
+}
+
 function LayoutSwitch() {
   const layout = useApp((s) => s.djLayout);
   const link = useScrubLink();
   return (
     <div className="dj-layout">
+      <CueMixSwitch />
       {layout === "full" && (
         <button className={`scrub-link ${link ? "on" : ""}`} onClick={() => setScrubLink(!link)}
           title={link ? "Linked: grabbing either waveform or jog wheel scrubs both decks together, beat for beat. Click to unlink." : "Link the decks so grabbing one scrubs both, beat for beat (or hold Ctrl while you grab)"}>
