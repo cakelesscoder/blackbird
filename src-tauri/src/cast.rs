@@ -76,6 +76,12 @@ struct Mode {
 /// MP3 (measured: a Google TV Streamer sat 10.5 s behind) but under 2 s of uncompressed
 /// audio. Low latency therefore sends WAV, with a head start that fills the device at once.
 const LOW_LATENCY: Mode = Mode { path: "/live.wav", mime: "audio/wav", backlog: 2.0, max_lag: 4.0 };
+/// TVs (Google TV, Android TV) don't count bytes: their player wants about 6 s of sound in hand
+/// and, if it runs dry right after starting, stops to rebuffer 5 s. Measured on a Google TV
+/// Streamer (2026-12-05): any format or rate with a 0.5-4 s head start played for a moment,
+/// buffered 4-6 s and settled about 7.6 s behind; a 6 s head start played at once, with no
+/// stall, 6.3 s behind. So TVs get the 6 s up front.
+const LOW_LATENCY_TV: Mode = Mode { path: "/live.wav", mime: "audio/wav", backlog: 6.0, max_lag: 9.0 };
 /// A fifth of the bandwidth and a cushion of several seconds: for Wi-Fi that can't carry
 /// 1.5 Mbit/s steadily.
 const SMOOTH: Mode = Mode { path: "/live.mp3", mime: "audio/mpeg", backlog: 4.0, max_lag: 8.0 };
@@ -336,7 +342,7 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
             return Ok(Loaded { cid: String::new(), per_sec: 1.0, header: 0.0, at: Instant::now(), wav: false });
         }
         let smooth = core.player.lock().settings.cast_smooth;
-        let mode = if smooth { SMOOTH } else { LOW_LATENCY };
+        let mode = if smooth { SMOOTH } else if dev.video { LOW_LATENCY_TV } else { LOW_LATENCY };
         let cid: String = {
             use rand::Rng;
             let mut r = rand::thread_rng();

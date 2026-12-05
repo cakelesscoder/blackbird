@@ -190,7 +190,7 @@ function CastPop({ up }: { up: boolean }) {
         </div>
       </div>
       {active?.note && <p className="hint">{active.video ? "" : "Sound only: "}{active.note}</p>}
-      <p className="hint">Sends the whole live mix (transitions, EQ and effects). A speaker or TV waits until it has taken in a set amount of data before it plays, so Low latency sends uncompressed sound, which fills that in about 2 s; Smooth sends MP3, which takes about 10 s. Manual moves are heard that much later; Mix and Auto DJ transitions are timed to the beat, so they land right regardless. If the speaker stalls and falls well behind in Low latency mode, Deckify jumps it back to live (a short gap), but never around a transition; Resync does the same on demand.</p>
+      <p className="hint">Sends the whole live mix (transitions, EQ and effects). Speakers wait until they've taken in a set amount of data before they play, so Low latency sends uncompressed sound, which fills that in about 2 s; Smooth sends MP3, which takes about 10 s. TVs (Google TV) hold about 6 s of sound whatever you send, so they run about 6 s behind (video too). Manual moves are heard that much later; Mix and Auto DJ transitions are timed to the beat, so they land right regardless. If the speaker stalls and falls well behind in Low latency mode, Deckify jumps it back to live (a short gap), but never around a transition; Resync does the same on demand.</p>
       {cast?.state === "error" && cast.error && <p className="hint err">Last attempt: {cast.error}</p>}
     </div>
   );
