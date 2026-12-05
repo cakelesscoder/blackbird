@@ -242,7 +242,14 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .artist-row:hover { background: var(--panel-2); }
 .artist-row img, .artist-row .artist-initials { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; font-size: .9em; }
 .artist-row .name { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.artist-size { width: 120px; }
+.size-ctl { display: inline-flex; align-items: center; gap: 8px; padding: 0 4px; }
+.size-ctl .slider { width: 110px; }
+.size-dot { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--text-dim); flex: none; }
+.size-dot.small { width: 8px; height: 8px; border-width: 1.5px; }
+.nav-pages { display: flex; flex-direction: column; gap: inherit; }
+.nav-slot { border-radius: 8px; transition: transform .12s, box-shadow .12s, background .12s; }
+.nav-pages.reordering, .nav-pages.reordering * { cursor: grabbing; }
+.nav-slot.dragging { position: relative; z-index: 2; transform: scale(1.03); background: var(--panel-3); box-shadow: 0 8px 22px rgba(0,0,0,.35); }
 
 /* track table */
 .tracks { --cols: 36px 2fr 1fr 1fr 22px 54px; }

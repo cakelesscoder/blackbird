@@ -262,7 +262,12 @@ export function Artists() {
           <button className={view === "list" ? "on" : ""} onClick={() => setView("list")}>List</button>
         </div>
         {view === "cards" && (
-          <input type="range" className="slider artist-size" min={90} max={220} step={5} value={size} onChange={(e) => setSize(Number(e.target.value))} title="Card size" />
+          <label className="size-ctl" title="Card size">
+            <span className="size-dot small" />
+            <input type="range" className="slider" min={90} max={220} step={5} value={size} onChange={(e) => setSize(Number(e.target.value))}
+              style={{ ["--p" as string]: `${((size - 90) / 130) * 100}%` }} />
+            <span className="size-dot" />
+          </label>
         )}
       </div>
       {!total && <div className="empty-note">No artists match “{filter}”.</div>}

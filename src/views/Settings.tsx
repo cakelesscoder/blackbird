@@ -9,6 +9,7 @@ import { isMac, palette, PRESETS, useTheme } from "../lib/theme";
 import { invoke } from "@tauri-apps/api/core";
 import { LocalFolders } from "./Local";
 import { TempoCheckDialog } from "../components/TempoCheck";
+import { resetNavOrder } from "../components/Sidebar";
 import { MidiSettings } from "./Midi";
 
 export function Settings() {
@@ -135,7 +136,7 @@ export function Settings() {
           <input type="checkbox" checked={layout.locked} onChange={(e) => layout.setLocked(e.target.checked)} />
           <span>Lock layout (hide panel handles)</span>
         </label>
-        <div className="set-row"><span /><button className="text-btn" onClick={() => layout.reset()}>Reset layout</button></div>
+        <div className="set-row"><span /><button className="text-btn" onClick={() => { layout.reset(); resetNavOrder(); }} title="Panels, and the order of the pages in the sidebar">Reset layout</button></div>
       </section>
 
       {player && (
