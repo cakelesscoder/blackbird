@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Album, Artist, cmd, playShuffled, Playlist, Song, startRadio, sub } from "../lib/api";
 import { mixIntoQueue, useApp } from "../lib/store";
+import { useLayout } from "../lib/layout";
 import { coverUrl, fmtBytes, fmtDuration } from "../lib/util";
 import { TrackTable } from "../components/TrackTable";
 import { IAlbum, IDownload, IMix, IPlay, IShuffle, ITrash } from "../components/Icons";
@@ -10,7 +11,6 @@ import { ArtistLink } from "../components/Links";
 import { MetaFixDialog } from "../components/MetaFix";
 import { TempoCheckDialog } from "../components/TempoCheck";
 import { QualityBadge } from "../components/QualityBadge";
-import { CoverFlow } from "../components/CoverFlow";
 
 function useAsync<T>(f: () => Promise<T>, deps: unknown[]): { data: T | null; error: string | null; loading: boolean } {
   const [st, set] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: true });
@@ -167,15 +167,13 @@ export function Albums() {
   const busy = useRef(false);
   const loaded = useRef(0);
   const sentinel = useRef<HTMLDivElement>(null);
-  const [shelf, setShelf] = useState(() => localStorage.getItem("deckify-albums-shelf") !== "off");
-  const [shelfSize, setShelfSize] = useState(() => Number(localStorage.getItem("deckify-albums-shelf-size")) || 230);
-  useEffect(() => { localStorage.setItem("deckify-albums-shelf", shelf ? "on" : "off"); }, [shelf]);
-  useEffect(() => { localStorage.setItem("deckify-albums-shelf-size", String(shelfSize)); }, [shelfSize]);
+  const shelf = useLayout((s) => s.panels.shelf.open);
+  const toggleShelf = useLayout((s) => s.toggle);
 
   const load = async (reset = false) => {
     if (busy.current) return;
     busy.current = true;
-    // From a ref: the shelf can call this from an older render, whose `albums` is stale.
+    // From a ref, so overlapping calls never reuse an old render's count.
     const offset = reset ? 0 : loaded.current;
     const params: Record<string, string | number> = { type: sort, size: 120, offset };
     if (sort === "byYear") Object.assign(params, { fromYear: 3000, toYear: 0 });
@@ -203,17 +201,8 @@ export function Albums() {
         <select value={sort} onChange={(e) => setSort(e.target.value)}>
           {Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        <button className={`icon-btn ${shelf ? "on" : ""}`} title={shelf ? "Hide the album shelf" : "Show the album shelf"} onClick={() => setShelf(!shelf)}><IAlbum size={16} /></button>
-        {shelf && (
-          <label className="size-ctl" title="Shelf size">
-            <span className="size-dot small" />
-            <input type="range" className="slider" min={140} max={380} step={10} value={shelfSize} onChange={(e) => setShelfSize(Number(e.target.value))}
-              style={{ ["--p" as string]: `${((shelfSize - 140) / 240) * 100}%` }} />
-            <span className="size-dot" />
-          </label>
-        )}
+        <button className={`icon-btn ${shelf ? "on" : ""}`} title={shelf ? "Hide the album shelf" : "Show the album shelf"} onClick={() => toggleShelf("shelf")}><IAlbum size={16} /></button>
       </div>
-      {shelf && albums.length > 0 && <CoverFlow albums={albums} size={shelfSize} resetKey={sort} more={() => !done && load()} onClose={() => setShelf(false)} />}
       <div className="grid">{albums.map((a) => <AlbumCard key={a.id} a={a} />)}</div>
       {!done && <div ref={sentinel}><Loading /></div>}
     </div>

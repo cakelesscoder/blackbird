@@ -3,7 +3,7 @@ import { persist } from "zustand/middleware";
 
 export type Dock = "left" | "right" | "top" | "bottom";
 export type Place = Dock | "float";
-export type PanelId = "nav" | "player" | "queue" | "eq" | "nowplaying";
+export type PanelId = "nav" | "player" | "queue" | "eq" | "nowplaying" | "shelf";
 
 export const PANEL_TITLES: Record<PanelId, string> = {
   nav: "Library",
@@ -11,6 +11,7 @@ export const PANEL_TITLES: Record<PanelId, string> = {
   queue: "Queue",
   eq: "Equalizer",
   nowplaying: "Now Playing",
+  shelf: "Album Shelf",
 };
 
 export interface Rect {
@@ -53,6 +54,7 @@ const DEFAULT_PANELS: Record<PanelId, PanelState> = {
   nowplaying: { place: "left", open: false, order: 1, height: 0, float: { x: 60, y: 80, w: 260, h: 340 } },
   queue: { place: "right", open: false, order: 0, height: 0, float: { x: 820, y: 80, w: 340, h: 520 } },
   eq: { place: "float", open: false, order: 0, height: 250, float: { x: 260, y: 140, w: 560, h: 270 } },
+  shelf: { place: "top", open: true, order: 0, height: 290, float: { x: 140, y: 70, w: 900, h: 320 } },
   player: { place: "bottom", open: true, order: 10, height: 0, float: { x: 200, y: 500, w: 760, h: 92 } },
 };
 

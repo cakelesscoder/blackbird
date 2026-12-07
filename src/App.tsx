@@ -7,6 +7,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { Sidebar } from "./components/Sidebar";
 import { DacEq } from "./views/DacEq";
 import { EqPanel, NowPlayingPanel, QueuePanel } from "./components/Panels";
+import { ShelfPanel } from "./components/CoverFlow";
 import { ContextMenu, PromptDialog, Toasts } from "./components/ContextMenu";
 import { DragGhost } from "./components/DragGhost";
 import { FullscreenPlayer } from "./components/FullscreenPlayer";
@@ -53,6 +54,7 @@ function renderPanel(id: PanelId, _place: Place) {
     case "queue": return <QueuePanel />;
     case "eq": return <EqPanel />;
     case "nowplaying": return <NowPlayingPanel />;
+    case "shelf": return <ShelfPanel />;
   }
 }
 
