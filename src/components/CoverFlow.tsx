@@ -1,87 +1,44 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Album, cmd, playShuffled, Song, sub } from "../lib/api";
+import { Album, cmd, playShuffled, Song } from "../lib/api";
 import { useApp } from "../lib/store";
 import { clamp, coverUrl } from "../lib/util";
-import { getAlbum, local } from "../lib/source";
+import { getAlbum } from "../lib/source";
 import { ArtistLink } from "./Links";
-import { IPlay, IShuffle } from "./Icons";
+import { IClose, IPlay, IShuffle } from "./Icons";
 import { albumMenu } from "../views/Library";
 
 /**
- * The album shelf panel: cover flow in the iPod classic / nano style. The album in the middle
- * faces you; the rest fan out on both sides at one fixed angle, evenly spaced, and slide along
- * as you move (only the album crossing the middle turns). Its size follows the panel's height.
+ * The album shelf at the top of Albums: cover flow in the iPod classic / nano style. The album
+ * in the middle faces you; the rest fan out on both sides at one fixed angle, evenly spaced, and
+ * slide along as you move (only the album crossing the middle turns). Drag its bottom edge to
+ * make it taller or shorter; the covers scale with it.
  */
 
 /** Angle of the fanned-out albums (degrees). */
 const ANGLE = 76;
-const PAGE = 120;
 
-const SORTS: Record<string, string> = {
-  alphabeticalByName: "Name",
-  alphabeticalByArtist: "Artist",
-  newest: "Recently added",
-  recent: "Recently played",
-  frequent: "Most played",
-  random: "Random",
-  byYear: "Year",
-};
-
-// Kept across mounts: docking or floating the panel remounts it, and it should stay where it was.
-const kept = { key: "", albums: [] as Album[], done: false, pos: 0 };
-
-export function ShelfPanel() {
-  const server = useApp((s) => !!s.session);
-  const [sort, setSort] = useState(() => localStorage.getItem("deckify-shelf-sort") || "alphabeticalByName");
-  const key = `${server}:${sort}`;
-  const warm = kept.key === key;
-  const [albums, setAlbums] = useState<Album[]>(() => (warm ? kept.albums : []));
-  const [done, setDone] = useState(() => warm && kept.done);
-  const busy = useRef(false);
-  const loaded = useRef(warm ? kept.albums.length : 0);
-  useEffect(() => { kept.key = key; kept.albums = albums; kept.done = done; }, [key, albums, done]);
-  const gen = useRef(0);
-  useEffect(() => { localStorage.setItem("deckify-shelf-sort", sort); }, [sort]);
-
-  const load = async (reset = false) => {
-    if (busy.current && !reset) return;
-    busy.current = true;
-    const g = reset ? ++gen.current : gen.current;
-    const offset = reset ? 0 : loaded.current;
-    let list: Album[];
-    if (server) {
-      const params: Record<string, string | number> = { type: sort, size: PAGE, offset };
-      if (sort === "byYear") Object.assign(params, { fromYear: 3000, toYear: 0 });
-      const r = await sub("getAlbumList2", params).catch(() => null);
-      list = r?.albumList2?.album ?? [];
-    } else {
-      list = await local.albums(sort).catch(() => []);
-    }
-    if (g !== gen.current) return; // the sort changed while this page was loading
-    loaded.current = offset + list.length;
-    setAlbums((prev) => (reset ? list : [...prev, ...list]));
-    setDone(!server || list.length < PAGE);
-    busy.current = false;
+export function AlbumShelf({ onClose, ...props }: Props & { onClose: () => void }) {
+  const [height, setHeight] = useState(() => Number(localStorage.getItem("deckify-albums-shelf-h")) || 300);
+  useEffect(() => { localStorage.setItem("deckify-albums-shelf-h", String(height)); }, [height]);
+  const onResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const sy = e.clientY, start = height;
+    const mv = (ev: PointerEvent) => setHeight(Math.round(clamp(start + ev.clientY - sy, 150, window.innerHeight * 0.75)));
+    const up = () => {
+      window.removeEventListener("pointermove", mv);
+      window.removeEventListener("pointerup", up);
+      document.body.classList.remove("resizing");
+    };
+    document.body.classList.add("resizing");
+    window.addEventListener("pointermove", mv);
+    window.addEventListener("pointerup", up);
   };
-  const shownKey = useRef(warm && albums.length > 0 ? key : "");
-  useEffect(() => {
-    if (shownKey.current === key) return;
-    shownKey.current = key;
-    kept.pos = 0;
-    setAlbums([]); setDone(false); load(true);
-  }, [sort, server]); // eslint-disable-line
-
   return (
-    <div className="shelf">
-      <select className="shelf-sort" value={sort} onChange={(e) => setSort(e.target.value)} title="Order of the shelf">
-        {Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-      </select>
-      {albums.length > 0 ? (
-        <CoverFlow albums={albums} resetKey={sort} more={() => !done && load()} />
-      ) : (
-        <div className="shelf-empty dim">{done ? "No albums yet" : ""}</div>
-      )}
-    </div>
+    <section className="shelf" style={{ height }}>
+      <button className="icon-btn shelf-close" title="Hide the shelf (bring it back with the button next to the sort)" onClick={onClose}><IClose size={14} /></button>
+      <CoverFlow {...props} />
+      <div className="shelf-resize" title="Drag to resize" onPointerDown={onResize} />
+    </section>
   );
 }
 
@@ -97,12 +54,10 @@ function CoverFlow({ albums, more, resetKey }: Props) {
   const go = useApp((s) => s.go);
   const stage = useRef<HTMLDivElement>(null);
   const items = useRef(new Map<number, HTMLDivElement>());
-  const start = clamp(kept.pos, 0, Math.max(0, albums.length - 1));
-  const pos = useRef(start); // animated position (fractional index)
-  const target = useRef(start);
+  const pos = useRef(0); // animated position (fractional index)
+  const target = useRef(0);
   const raf = useRef(0);
-  const [center, setCenter] = useState(start); // rounded position: which albums are in the page
-  useEffect(() => { kept.pos = center; }, [center]);
+  const [center, setCenter] = useState(0); // rounded position: which albums are in the page
   const [box, setBox] = useState({ w: 0, h: 0 });
   const n = albums.length;
 
@@ -123,12 +78,7 @@ function CoverFlow({ albums, more, resetKey }: Props) {
     return () => ro.disconnect();
   }, []);
 
-  const firstKey = useRef(resetKey);
-  useEffect(() => {
-    if (firstKey.current === resetKey) return;
-    firstKey.current = resetKey;
-    pos.current = target.current = 0; setCenter(0);
-  }, [resetKey]);
+  useEffect(() => { pos.current = target.current = 0; setCenter(0); }, [resetKey]);
 
   const layout = () => {
     for (const [i, el] of items.current) {

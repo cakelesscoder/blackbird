@@ -1,7 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Album, Artist, cmd, playShuffled, Playlist, Song, startRadio, sub } from "../lib/api";
 import { mixIntoQueue, useApp } from "../lib/store";
-import { useLayout } from "../lib/layout";
+import { AlbumShelf } from "../components/CoverFlow";
 import { coverUrl, fmtBytes, fmtDuration } from "../lib/util";
 import { TrackTable } from "../components/TrackTable";
 import { IAlbum, IDownload, IMix, IPlay, IShuffle, ITrash } from "../components/Icons";
@@ -167,8 +167,8 @@ export function Albums() {
   const busy = useRef(false);
   const loaded = useRef(0);
   const sentinel = useRef<HTMLDivElement>(null);
-  const shelf = useLayout((s) => s.panels.shelf.open);
-  const toggleShelf = useLayout((s) => s.toggle);
+  const [shelf, setShelf] = useState(() => localStorage.getItem("deckify-albums-shelf") !== "off");
+  useEffect(() => { localStorage.setItem("deckify-albums-shelf", shelf ? "on" : "off"); }, [shelf]);
 
   const load = async (reset = false) => {
     if (busy.current) return;
@@ -201,8 +201,9 @@ export function Albums() {
         <select value={sort} onChange={(e) => setSort(e.target.value)}>
           {Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        <button className={`icon-btn ${shelf ? "on" : ""}`} title={shelf ? "Hide the album shelf" : "Show the album shelf"} onClick={() => toggleShelf("shelf")}><IAlbum size={16} /></button>
+        <button className={`icon-btn ${shelf ? "on" : ""}`} title={shelf ? "Hide the album shelf" : "Show the album shelf"} onClick={() => setShelf(!shelf)}><IAlbum size={16} /></button>
       </div>
+      {shelf && albums.length > 0 && <AlbumShelf albums={albums} resetKey={sort} more={() => !done && load()} onClose={() => setShelf(false)} />}
       <div className="grid">{albums.map((a) => <AlbumCard key={a.id} a={a} />)}</div>
       {!done && <div ref={sentinel}><Loading /></div>}
     </div>

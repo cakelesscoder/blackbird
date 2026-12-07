@@ -3,7 +3,7 @@ import { persist } from "zustand/middleware";
 
 export type Dock = "left" | "right" | "top" | "bottom";
 export type Place = Dock | "float";
-export type PanelId = "nav" | "player" | "queue" | "eq" | "nowplaying" | "shelf";
+export type PanelId = "nav" | "player" | "queue" | "eq" | "nowplaying";
 
 export const PANEL_TITLES: Record<PanelId, string> = {
   nav: "Library",
@@ -11,7 +11,6 @@ export const PANEL_TITLES: Record<PanelId, string> = {
   queue: "Queue",
   eq: "Equalizer",
   nowplaying: "Now Playing",
-  shelf: "Album Shelf",
 };
 
 export interface Rect {
@@ -54,7 +53,6 @@ const DEFAULT_PANELS: Record<PanelId, PanelState> = {
   nowplaying: { place: "left", open: false, order: 1, height: 0, float: { x: 60, y: 80, w: 260, h: 340 } },
   queue: { place: "right", open: false, order: 0, height: 0, float: { x: 820, y: 80, w: 340, h: 520 } },
   eq: { place: "float", open: false, order: 0, height: 250, float: { x: 260, y: 140, w: 560, h: 270 } },
-  shelf: { place: "top", open: true, order: 0, height: 290, float: { x: 140, y: 70, w: 900, h: 320 } },
   player: { place: "bottom", open: true, order: 10, height: 0, float: { x: 200, y: 500, w: 760, h: 92 } },
 };
 
@@ -108,7 +106,10 @@ export const useLayout = create<LayoutState>()(
       merge: (persisted, current) => {
         // Tolerate new panels appearing in later versions.
         const p = persisted as Partial<LayoutState>;
-        return { ...current, ...p, panels: { ...clone(DEFAULT_PANELS), ...(p.panels ?? {}) } } as LayoutState;
+        // Drop panels this version doesn't have (0.3.38's album shelf panel).
+        const saved = Object.fromEntries(Object.entries(p.panels ?? {}).filter(([k]) => k in DEFAULT_PANELS));
+        const z = (p.z ?? []).filter((k) => k in DEFAULT_PANELS);
+        return { ...current, ...p, z, panels: { ...clone(DEFAULT_PANELS), ...saved } } as LayoutState;
       },
     },
   ),

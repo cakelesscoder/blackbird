@@ -1494,12 +1494,18 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .tempo-check-answers { display: flex; gap: 8px; flex-wrap: wrap; }
 .tempo-check-foot { display: flex; justify-content: flex-end; }
 
-/* ---------------- album shelf panel (cover flow) ---------------- */
-.shelf { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column;
-  background: radial-gradient(ellipse 55% 75% at 50% 38%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%); }
-.shelf-sort { position: absolute; top: 6px; left: 8px; z-index: 1100; height: 24px; font-size: .8em; padding: 0 6px; opacity: .45; transition: opacity .15s; }
-.shelf:hover .shelf-sort, .shelf-sort:focus { opacity: 1; }
-.shelf-empty { flex: 1; display: grid; place-items: center; }
+/* ---------------- album shelf (cover flow browser at the top of Albums) ---------------- */
+/* Stays put at the top while the grid scrolls under it, like iTunes' cover flow browser. */
+.shelf { position: sticky; top: 0; z-index: 5; flex: none; display: flex; flex-direction: column; margin: 0 -8px; padding-top: 8px;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-solid); box-shadow: 0 10px 24px -14px rgba(0,0,0,.6);
+  background-image: radial-gradient(ellipse 55% 75% at 50% 38%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%); }
+.shelf-close { position: absolute; top: 4px; right: 4px; z-index: 1100; opacity: 0; transition: opacity .15s; }
+.shelf:hover .shelf-close { opacity: .8; }
+.shelf-close:hover { opacity: 1; }
+.shelf-resize { position: absolute; left: 0; right: 0; bottom: -4px; height: 9px; cursor: row-resize; z-index: 1100; }
+.shelf-resize::after { content: ""; position: absolute; left: calc(50% - 22px); width: 44px; top: 3px; height: 3px; border-radius: 2px; background: var(--text-faint); opacity: .35; transition: opacity .15s; }
+.shelf:hover .shelf-resize::after { opacity: .7; }
+.shelf-resize:hover::after { background: var(--accent); opacity: 1; }
 .coverflow { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; padding-bottom: 6px; }
 .cf-stage { position: relative; flex: 1; min-height: 40px; width: 100%; overflow: hidden; perspective: calc(var(--cf-size) * 6);
   perspective-origin: 50% calc(var(--cf-top) + var(--cf-size) / 2); outline: none; cursor: grab; touch-action: pan-y; user-select: none;
