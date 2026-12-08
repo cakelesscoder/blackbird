@@ -1,6 +1,6 @@
 [package]
 name = "deckify"
-version = "0.3.47"
+version = "0.3.48"
 edition = "2021"
 
 [lib]
@@ -37,6 +37,7 @@ souvlaki = "0.9"
 tiny_http = "0.12"
 qrcode = { version = "0.15", default-features = false, features = ["svg", "std"] }
 mdns-sd = { version = "0.22", default-features = false }
+ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 mp3lame-encoder = "0.3"
 ort = "=2.0.0-rc.15"

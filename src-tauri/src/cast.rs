@@ -21,9 +21,9 @@ use tauri::Emitter;
 use crate::player::Core;
 
 const DEFAULT_MEDIA_RECEIVER: &str = "CC1AD845";
-const NS_CONN: &str = "urn:x-cast:com.google.cast.tp.connection";
-const NS_HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
-const NS_RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
+pub(crate) const NS_CONN: &str = "urn:x-cast:com.google.cast.tp.connection";
+pub(crate) const NS_HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
+pub(crate) const NS_RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
 const NS_MEDIA: &str = "urn:x-cast:com.google.cast.media";
 const SENDER: &str = "sender-deckify";
 
@@ -273,7 +273,31 @@ fn media(url: &str, mime: &str, base: &crate::share::Running) -> Value {
     json!({ "contentId": url, "contentType": mime, "streamType": "BUFFERED", "metadata": meta })
 }
 
+/// Sound goes through the Sendspin receiver (under a second behind, see sendspin.rs); video,
+/// and devices that can't run that receiver, through Google's Default Media Receiver.
 fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_local: bool, ctl: Receiver<Ctl>, join: Option<&str>) -> anyhow::Result<()> {
+    let mut sendspin = true;
+    loop {
+        let video = dev.video && core.player.lock().settings.cast_video;
+        if sendspin && !video {
+            match crate::sendspin::session(core, dev, base, mute_local, &ctl)? {
+                crate::sendspin::End::Done => return Ok(()),
+                crate::sendspin::End::Fallback(why) => {
+                    eprintln!("cast: no Sendspin receiver on {} ({why}); using the default one", dev.name);
+                    sendspin = false;
+                }
+                crate::sendspin::End::Video => {}
+            }
+        }
+        if !dmr_session(core, dev, base, mute_local, &ctl, join, sendspin)? {
+            return Ok(());
+        }
+    }
+}
+
+/// Cast through the Default Media Receiver. Ok(true): video was turned off and `sendspin` is
+/// allowed, so carry on through the Sendspin receiver.
+fn dmr_session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_local: bool, ctl: &Receiver<Ctl>, join: Option<&str>, sendspin: bool) -> anyhow::Result<bool> {
     // Start buffering the mix now, so the speaker gets a few seconds' cushion when it connects
     // (and again whenever it reconnects for new song details).
     let _hold = crate::livestream::Hub::hold(core);
@@ -405,7 +429,7 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
         match ctl.try_recv() {
             Ok(Ctl::Stop) | Err(TryRecvError::Disconnected) => {
                 let _ = ch.send(NS_RECEIVER, "receiver-0", json!({"type": "STOP", "sessionId": session_id, "requestId": ch.next_id()}));
-                return Ok(());
+                return Ok(false);
             }
             Ok(Ctl::Resync) => {
                 cur = load(&mut ch, video.is_some())?;
@@ -440,6 +464,8 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
                         }
                         Err(e) => set_status(core, |s| s.note = Some(format!("{e:#}"))),
                     }
+                } else if sendspin {
+                    return Ok(true);
                 } else {
                     video = None;
                 }
@@ -470,14 +496,14 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
         let Some((ns, src, msg)) = ch.recv()? else { continue };
         match (ns.as_str(), msg["type"].as_str().unwrap_or("")) {
             (NS_HEARTBEAT, "PING") => ch.send(NS_HEARTBEAT, &src, json!({"type": "PONG"}))?,
-            (NS_CONN, "CLOSE") if src == transport || src == "receiver-0" => return Ok(()),
+            (NS_CONN, "CLOSE") if src == transport || src == "receiver-0" => return Ok(false),
             (NS_RECEIVER, "RECEIVER_STATUS") => {
                 if let Some(v) = msg.pointer("/status/volume/level").and_then(Value::as_f64) {
                     set_status(core, |s| s.volume = v as f32);
                 }
                 let apps = msg.pointer("/status/applications").and_then(Value::as_array).cloned().unwrap_or_default();
                 if !apps.iter().any(|a| a["sessionId"] == session_id.as_str()) {
-                    return Ok(()); // someone else took over the speaker, or it was stopped from a phone
+                    return Ok(false); // someone else took over the speaker, or it was stopped from a phone
                 }
             }
             (NS_MEDIA, "MEDIA_STATUS") => {
@@ -535,7 +561,7 @@ fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_lo
                     }
                     // A reload for new song details interrupts the previous load: that's us, not a stop.
                     if (reason == "CANCELLED" || reason == "INTERRUPTED") && cur.at.elapsed() > Duration::from_secs(8) {
-                        return Ok(());
+                        return Ok(false);
                     }
                     // A WAV file can only claim 4 GB, about six hours: when the speaker reaches
                     // the end of that, start it again.
@@ -579,7 +605,7 @@ struct Loaded {
 
 /// Is the Auto DJ about to start a transition (within half a minute)? Not the time to
 /// restart the stream.
-fn mix_coming(core: &Core) -> bool {
+pub(crate) fn mix_coming(core: &Core) -> bool {
     core.mix_due_in().is_some_and(|secs| secs < 30.0)
 }
 
@@ -596,15 +622,15 @@ pub(crate) fn hostname() -> String {
 
 type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
 
-struct Channel {
+pub(crate) struct Channel {
     tls: Tls,
     buf: Vec<u8>,
     id: std::cell::Cell<u64>,
-    last_rx: Instant,
+    pub(crate) last_rx: Instant,
 }
 
 impl Channel {
-    fn connect(dev: &Device) -> anyhow::Result<Self> {
+    pub(crate) fn connect(dev: &Device) -> anyhow::Result<Self> {
         let ip: IpAddr = dev.host.parse().context("bad device address")?;
         let sock = match ip {
             IpAddr::V6(v6) => SocketAddr::V6(std::net::SocketAddrV6::new(v6, dev.port, 0, dev.scope)),
@@ -623,12 +649,12 @@ impl Channel {
         Ok(Self { tls: rustls::StreamOwned::new(conn, tcp), buf: Vec::new(), id: Default::default(), last_rx: Instant::now() })
     }
 
-    fn next_id(&self) -> u64 {
+    pub(crate) fn next_id(&self) -> u64 {
         self.id.set(self.id.get() + 1);
         self.id.get()
     }
 
-    fn send(&mut self, ns: &str, dest: &str, payload: Value) -> anyhow::Result<()> {
+    pub(crate) fn send(&mut self, ns: &str, dest: &str, payload: Value) -> anyhow::Result<()> {
         let mut m = Vec::new();
         pb_varint_field(&mut m, 1, 0); // protocol_version CASTV2_1_0
         pb_str(&mut m, 2, SENDER);
@@ -644,7 +670,7 @@ impl Channel {
     }
 
     /// One message if one arrives within the read timeout: (namespace, source, payload).
-    fn recv(&mut self) -> anyhow::Result<Option<(String, String, Value)>> {
+    pub(crate) fn recv(&mut self) -> anyhow::Result<Option<(String, String, Value)>> {
         loop {
             if self.buf.len() >= 4 {
                 let n = u32::from_be_bytes(self.buf[..4].try_into().unwrap()) as usize;

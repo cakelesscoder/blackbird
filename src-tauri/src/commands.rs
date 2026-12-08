@@ -795,6 +795,16 @@ pub async fn cast_discover(core: S<'_>) -> R<Vec<crate::cast::Device>> {
         .map_err(|e| format!("{e:#}"))
 }
 
+/// Test runs only (DECKIFY_DEBUG_DIR set): run the Sendspin server without a Cast device.
+/// Returns its URL (what the receiver is told to connect to).
+#[tauri::command]
+pub fn debug_sendspin(core: S<'_>, on: bool, lead: Option<f32>) -> R<Option<String>> {
+    if std::env::var_os("DECKIFY_DEBUG_DIR").is_none() {
+        return Err("only in test runs".into());
+    }
+    crate::sendspin::debug(core.inner(), on, lead).map_err(|e| format!("{e:#}"))
+}
+
 /// Test runs only (DECKIFY_DEBUG_DIR set): run the cast video without a TV. Returns the
 /// playlist URL.
 #[tauri::command]

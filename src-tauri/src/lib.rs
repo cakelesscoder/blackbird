@@ -16,6 +16,7 @@ mod lyrics;
 mod metafix;
 mod updater;
 mod radio;
+mod sendspin;
 mod share;
 mod media;
 mod midi;
@@ -276,6 +277,7 @@ pub fn run() {
             commands::radio_station,
             commands::set_cast_video,
             commands::debug_cast_video,
+            commands::debug_sendspin,
             commands::set_cast_smooth,
             commands::open_url,
             commands::cast_resync,

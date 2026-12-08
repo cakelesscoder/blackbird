@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "deckify"
-version = "0.3.47"
+version = "0.3.48"
 dependencies = [
  "anyhow",
  "chrono",
@@ -960,6 +960,7 @@ dependencies = [
  "rand 0.8.8",
  "realfft",
  "reqwest 0.12.28",
+ "ring",
  "rtrb",
  "rustls",
  "serde",

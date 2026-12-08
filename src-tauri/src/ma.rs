@@ -308,6 +308,79 @@ fn list_players() -> anyhow::Result<Vec<Device>> {
     Ok(out)
 }
 
+/// How far behind live a Music Assistant speaker plays: the audio MA has taken from us on this
+/// play, less what the speaker has played of it (MA's `elapsed_time`, brought up to now).
+struct Lag {
+    cid: String,
+    /// Our clock minus MA's (smallest seen: the reading taken soonest after an update).
+    offset: Option<f64>,
+    /// Smallest delay so far: what it runs at when all is well.
+    base: Option<f32>,
+    at: Instant,
+    /// Latest delay measured, and readings since the last hold.
+    last: Option<f32>,
+    readings: u32,
+    /// When we last held back audio (see `catch_up`), and whether we ever have.
+    held_at: Option<Instant>,
+}
+
+impl Lag {
+    fn new() -> Self {
+        use rand::Rng;
+        let mut r = rand::thread_rng();
+        Self { cid: (0..8).map(|_| char::from(b'a' + r.gen_range(0..26))).collect(), offset: None, base: None, at: Instant::now(), last: None, readings: 0, held_at: None }
+    }
+
+    /// Speakers fill their buffer with everything sent before they start playing (a Bluetooth
+    /// bridge waking its speaker took 9 s: measured 10 s behind) and pile up more with every
+    /// dropout, and never drain it while the stream is live. So when it runs well behind
+    /// `target`, hold back the difference: it plays out the backlog meanwhile and carries on
+    /// from live. Draining it right down made that speaker run dry and Music Assistant stop,
+    /// hence the target of a few seconds. It's a jump in the music: once at the start, then
+    /// (Low latency only) for big slips, at most once a minute and never during a transition.
+    fn catch_up(&mut self, core: &Core, lag: f32, target: f32, smooth: bool) {
+        self.readings += 1;
+        let excess = lag - target;
+        if self.readings < 2 || excess < 1.5 {
+            return;
+        }
+        if let Some(t) = self.held_at {
+            let busy = core.engine.lock().transition.is_some() || crate::cast::mix_coming(core);
+            if smooth || busy || excess < 3.0 || t.elapsed() < Duration::from_secs(60) {
+                return;
+            }
+        }
+        self.hold(core, excess);
+    }
+
+    fn hold(&mut self, core: &Core, secs: f32) {
+        // Some speakers give up on a stream that's silent for long: big backlogs go in steps.
+        core.live.hold_back(&self.cid, secs.min(10.0));
+        self.held_at = Some(Instant::now());
+        self.readings = 0;
+        self.base = None;
+    }
+
+    /// (delay, how much it has slipped since the start) from a `player_queues/get` reply.
+    fn measure(&mut self, core: &Core, q: &Value) -> Option<(f32, f32)> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64();
+        let (elapsed, updated) = (q["elapsed_time"].as_f64()?, q["elapsed_time_last_updated"].as_f64()?);
+        let off = self.offset.map_or(now - updated, |o: f64| o.min(now - updated));
+        self.offset = Some(off);
+        let sent = core.live.sent_bytes(&self.cid)? as f64 / crate::livestream::MP3_BYTES_PER_SEC;
+        // Give it a few seconds to settle, and a couple of readings for the clock offset.
+        if self.at.elapsed() < Duration::from_secs(6) || elapsed < 1.0 {
+            return None;
+        }
+        let played = elapsed + (now - off - updated).max(0.0);
+        let lag = (sent - played).max(0.0) as f32;
+        self.last = Some(lag);
+        let base = self.base.map_or(lag, |b| b.min(lag));
+        self.base = Some(base);
+        Some((lag, lag - base))
+    }
+}
+
 fn player(s: &Saved, id: &str) -> anyhow::Result<Value> {
     call(s, "players/get", json!({ "player_id": id }))
 }
@@ -320,13 +393,25 @@ pub fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mut
     let _hold = crate::livestream::Hub::hold(core);
     let _awake = crate::awake::keep_awake("Playing to a Music Assistant speaker");
     // MP3: Music Assistant reads it like an internet radio station and passes it on to the speaker
-    // (each speaker type buffers in its own way, so this is never sample-tight).
-    let url = format!("{}/live.mp3?k={}&b=4&l=10", base.origin, base.token);
+    // (each speaker type buffers in its own way, so this is never sample-tight). Whatever head
+    // start we hand over sits in the speaker's buffer as delay, and MA keeps a second or two of
+    // its own for radio, so it gets just enough to start on (1 s; Smooth: 3 s). If it falls
+    // further behind than that (a stall), skip ahead rather than stay late.
+    let smooth = core.player.lock().settings.cast_smooth;
+    let (head, cap) = if smooth { (3, 8) } else { (1, 4) };
+    // How far behind it should run once caught up (see `Lag::catch_up`).
+    let target = if smooth { 6.0 } else { 4.0 };
     if let Some(v) = player(&s, &id)?["volume_level"].as_f64() {
         set_status(core, |st| st.volume = (v / 100.0) as f32);
     }
-    let play = || call(&s, "player_queues/play_media", json!({ "queue_id": id, "media": [url.clone()], "option": "replace" }));
-    play()?;
+    // Each play is tagged, so we can tell how much audio MA has taken from us (see `Lag`).
+    let play = |lag: &mut Lag| {
+        *lag = Lag::new();
+        let url = format!("{}/live.mp3?k={}&b={head}&l={cap}&cid={}", base.origin, base.token, lag.cid);
+        call(&s, "player_queues/play_media", json!({ "queue_id": id, "media": [url], "option": "replace" }))
+    };
+    let mut lag = Lag::new();
+    play(&mut lag)?;
     let started = Instant::now();
     let mut seen_playing = false;
     let mut not_playing_since: Option<Instant> = None;
@@ -340,11 +425,23 @@ pub fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mut
             Ok(Ctl::Volume(v)) => {
                 let _ = call(&s, "players/cmd/volume_set", json!({ "player_id": id, "volume_level": (v * 100.0).round() as i64 }));
             }
-            Ok(Ctl::Resync) => {
-                play()?;
-                seen_playing = false;
-                not_playing_since = None;
-            }
+            // Back to live: hold back the excess if we know it (instant, no restart; a restart
+            // makes some speakers wait seconds again), else start it over.
+            Ok(Ctl::Resync) => match lag.last.filter(|l| *l > target + 0.5) {
+                Some(l) => {
+                    lag.hold(core, l - target);
+                    set_status(core, |st| st.drift = None);
+                }
+                None => {
+                    play(&mut lag)?;
+                    set_status(core, |st| {
+                        st.lag = None;
+                        st.drift = None;
+                    });
+                    seen_playing = false;
+                    not_playing_since = None;
+                }
+            },
             Ok(Ctl::Video(_)) => {}
             Err(TryRecvError::Empty) => {}
         }
@@ -362,6 +459,17 @@ pub fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mut
                         // Muting this computer waits until the speaker is really playing.
                         if core.cast.status().mute_local && mute_local {
                             core.engine.lock().local_mute = true;
+                        }
+                    }
+                    if playing {
+                        if let Ok(q) = call(&s, "player_queues/get", json!({ "queue_id": id })) {
+                            if let Some((l, d)) = lag.measure(core, &q) {
+                                set_status(core, |st| {
+                                    st.lag = Some(l);
+                                    st.drift = Some(d);
+                                });
+                                lag.catch_up(core, l, target, smooth);
+                            }
                         }
                     }
                     if let Some(v) = p["volume_level"].as_f64() {

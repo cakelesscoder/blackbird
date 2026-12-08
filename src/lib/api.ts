@@ -348,6 +348,7 @@ export const cmd = {
   setRadio: (on: boolean) => invoke("set_radio", { on }),
   setCastVideo: (on: boolean) => invoke("set_cast_video", { on }),
   debugCastVideo: (on: boolean) => invoke<string | null>("debug_cast_video", { on }),
+  debugSendspin: (on: boolean, lead?: number) => invoke<string | null>("debug_sendspin", { on, lead }),
   setCastSmooth: (on: boolean) => invoke("set_cast_smooth", { on }),
   openUrl: (url: string) => invoke("open_url", { url }),
   castResync: () => invoke("cast_resync"),

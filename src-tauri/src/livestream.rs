@@ -17,7 +17,7 @@ use parking_lot::Mutex;
 
 use crate::player::Core;
 
-type Chunk = Arc<Vec<u8>>;
+pub type Chunk = Arc<Vec<u8>>;
 
 /// Most audio a new listener can be given straight away (see `subscribe`).
 const BACKLOG_SECS: usize = 7;
@@ -41,6 +41,13 @@ pub struct Hub {
     /// Bytes handed to each tagged connection (`cid`), so the cast session can work out
     /// how far behind live the speaker is.
     sent: Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicU64>>>,
+    /// Per tagged connection: hold its audio back until this time (ms on `clock_ms`), see `hold_back`.
+    held: Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicU64>>>,
+}
+
+fn clock_ms() -> u64 {
+    static T: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    T.elapsed().as_millis() as u64
 }
 
 /// MP3 bytes per second of audio.
@@ -99,16 +106,38 @@ impl Hub {
             Format::Mp3 => MP3_BYTES_PER_SEC,
             Format::Wav => rate as f64 * 4.0,
         };
-        let sent = cid.map(|c| {
-            let a = Arc::new(std::sync::atomic::AtomicU64::new(0));
-            let mut m = core.live.sent.lock();
-            if m.len() > 16 {
-                m.clear();
-            }
-            m.insert(c, a.clone());
-            a
-        });
-        LiveReader { buf, pos: 0, rx, max_pending: (max_lag.max(0.3) as f64 * per_sec) as usize, sent }
+        let tagged = |map: &Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicU64>>>| {
+            cid.as_ref().map(|c| {
+                let a = Arc::new(std::sync::atomic::AtomicU64::new(0));
+                let mut m = map.lock();
+                if m.len() > 16 {
+                    m.clear();
+                }
+                m.insert(c.clone(), a.clone());
+                a
+            })
+        };
+        let (sent, held) = (tagged(&core.live.sent), tagged(&core.live.held));
+        LiveReader { buf, pos: 0, rx, max_pending: (max_lag.max(0.3) as f64 * per_sec) as usize, sent, held }
+    }
+
+    /// The mix as it's made: chunks of 16-bit stereo PCM at the engine's rate (no header, no
+    /// backlog), for the Sendspin server, which stamps each one with its play time.
+    pub fn subscribe_pcm(core: &Arc<Core>) -> Receiver<Chunk> {
+        let rate = core.engine.lock().out_rate;
+        let (tx, rx) = sync_channel(512);
+        core.live.listeners.lock().push((Format::Wav, tx));
+        ensure_pump(core, rate);
+        rx
+    }
+
+    /// Send nothing on the connection tagged `cid` for `secs`, dropping the audio made meanwhile.
+    /// A speaker that has piled up a long buffer plays it out in that time and then carries on
+    /// from live: that much less behind, for one jump ahead in the music.
+    pub fn hold_back(&self, cid: &str, secs: f32) {
+        if let Some(h) = self.held.lock().get(cid) {
+            h.store(clock_ms() + (secs.max(0.0) * 1000.0) as u64, Ordering::Release);
+        }
     }
 
     /// Bytes sent so far on the connection tagged `cid` (None until it connects).
@@ -253,11 +282,18 @@ pub struct LiveReader {
     /// Most bytes allowed to wait for this listener before we skip ahead.
     max_pending: usize,
     sent: Option<Arc<std::sync::atomic::AtomicU64>>,
+    held: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl Read for LiveReader {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         while self.pos >= self.buf.len() {
+            // Held back (see `Hub::hold_back`): what's made meanwhile is dropped, so the
+            // listener rejoins at live.
+            while let Some(left) = self.held.as_ref().map(|h| h.load(Ordering::Acquire)).and_then(|u| u.checked_sub(clock_ms())).filter(|&l| l > 0) {
+                while self.rx.try_recv().is_ok() {}
+                std::thread::sleep(Duration::from_millis(left.min(50)));
+            }
             match self.rx.recv_timeout(Duration::from_secs(10)) {
                 Ok(c) => {
                     // Take everything that's waiting. If the listener stalled and a lot piled
@@ -303,7 +339,7 @@ mod tests {
         for i in 0..30u8 {
             tx.send(Arc::new(vec![i; per_sec / 10])).unwrap();
         }
-        let mut r = LiveReader { buf: Vec::new(), pos: 0, rx, max_pending: (0.8 * MP3_BYTES_PER_SEC) as usize, sent: None };
+        let mut r = LiveReader { buf: Vec::new(), pos: 0, rx, max_pending: (0.8 * MP3_BYTES_PER_SEC) as usize, sent: None, held: None };
         let mut out = vec![0u8; 1 << 20];
         let n = r.read(&mut out).unwrap();
         let secs = n as f64 / MP3_BYTES_PER_SEC;
@@ -318,7 +354,7 @@ mod tests {
         for i in 0..3u8 {
             tx.send(Arc::new(vec![i; 1000])).unwrap();
         }
-        let mut r = LiveReader { buf: Vec::new(), pos: 0, rx, max_pending: (0.8 * MP3_BYTES_PER_SEC) as usize, sent: None };
+        let mut r = LiveReader { buf: Vec::new(), pos: 0, rx, max_pending: (0.8 * MP3_BYTES_PER_SEC) as usize, sent: None, held: None };
         let mut out = vec![0u8; 10000];
         assert_eq!(r.read(&mut out).unwrap(), 3000);
     }

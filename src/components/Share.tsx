@@ -147,7 +147,7 @@ function CastPop({ up }: { up: boolean }) {
           <div>
             <b>{active.device?.name}</b>
             <div className="hint">
-              {active.state === "connecting" ? (viaMa ? "Starting on Music Assistant…" : wantVideo && active.device?.video ? "Starting video…" : "Connecting…") : viaMa ? "Playing via Music Assistant" : active.video ? "Playing video" : active.lag != null ? <>Playing <b className={(active.drift ?? 0) > 4 ? "lag-bad" : (active.drift ?? 0) > 2 ? "lag-mid" : "lag-ok"} title={active.drift != null && active.drift > 0.5 ? `It started ${(active.lag - active.drift).toFixed(1)} s behind (its own buffer) and has slipped another ${active.drift.toFixed(1)} s` : "The speaker's own buffer"}>{active.lag.toFixed(1)} s</b> behind</> : "Playing"}
+              {active.state === "connecting" ? (viaMa ? "Starting on Music Assistant…" : wantVideo && active.device?.video ? "Starting video…" : "Connecting…") : viaMa && active.lag == null ? "Playing via Music Assistant" : active.video ? "Playing video" : active.lag != null ? <>Playing <b className={(active.drift ?? 0) > 4 ? "lag-bad" : (active.drift ?? 0) > 2 ? "lag-mid" : "lag-ok"} title={active.drift != null && active.drift > 0.5 ? `It started ${(active.lag - active.drift).toFixed(1)} s behind (its own buffer) and has slipped another ${active.drift.toFixed(1)} s` : "The speaker's own buffer"}>{active.lag.toFixed(1)} s</b> behind</> : "Playing"}
             </div>
           </div>
           <div className="cast-now-acts">
@@ -192,7 +192,7 @@ function CastPop({ up }: { up: boolean }) {
         </div>
       </div>
       {active?.note && <p className="hint">{active.video ? "" : "Sound only: "}{active.note}</p>}
-      <p className="hint">Plays the whole live mix. Low latency: ~2 s behind. Smooth: ~10 s, steadier on weak Wi-Fi.</p>
+      <p className="hint">Plays the whole live mix, under 1 s behind (TV video: ~6 s). Smooth adds a few seconds for weak Wi-Fi.</p>
       {cast?.state === "error" && cast.error && <p className="hint err">Last attempt: {cast.error}</p>}
     </div>
   );

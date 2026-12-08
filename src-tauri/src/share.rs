@@ -158,6 +158,13 @@ pub fn set_perms(core: &Core, p: Perms) {
 }
 
 /// Start the HTTP server if it isn't running. Returns its origin and key.
+impl Share {
+    /// The share server's address and key, if it's running.
+    pub fn running(&self) -> Option<Arc<Running>> {
+        self.running.lock().clone()
+    }
+}
+
 pub fn ensure_server(core: &Arc<Core>) -> anyhow::Result<Arc<Running>> {
     if let Some(r) = core.share.running.lock().clone() {
         return Ok(r);
