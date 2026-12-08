@@ -15,7 +15,7 @@
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
-use std::net::{IpAddr, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, LazyLock};
@@ -68,7 +68,10 @@ pub(crate) fn lead(core: &Core) -> f32 {
 /// Play the live mix on `dev` through the Sendspin receiver until stopped.
 pub(crate) fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_local: bool, ctl: &Receiver<Ctl>) -> anyhow::Result<End> {
     let host = base.origin.trim_start_matches("http://").rsplit_once(':').map(|(h, _)| h.to_string()).context("no address")?;
-    let srv = serve(core, &host, lead(core), dev.host.parse().ok())?;
+    // The receiver connects from whichever address it likes (a TV found over IPv6 still dials
+    // our IPv4 URL), so it proves who it is with a one-off player id sent over the Cast channel.
+    let player_id = format!("deckify-{}", secret());
+    let srv = serve(core, &host, lead(core), Some(player_id.clone()))?;
     let mut ch = Channel::connect(dev)?;
     ch.send(NS_CONN, "receiver-0", json!({"type": "CONNECT"}))?;
     ch.send(NS_RECEIVER, "receiver-0", json!({"type": "LAUNCH", "appId": APP_ID, "requestId": ch.next_id()}))?;
@@ -94,7 +97,6 @@ pub(crate) fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Runni
         }
     };
     ch.send(NS_CONN, &transport, json!({"type": "CONNECT"}))?;
-    let player_id: String = format!("deckify-{}", dev.id.chars().filter(char::is_ascii_alphanumeric).take(24).collect::<String>());
     let config = json!({
         "type": "config",
         "serverUrl": srv.url,
@@ -112,7 +114,7 @@ pub(crate) fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Runni
     loop {
         let connected = srv.shared.connected.load(Ordering::Acquire);
         if !connected && !playing {
-            if started.elapsed() > Duration::from_secs(15) {
+            if started.elapsed() > Duration::from_secs(10) {
                 return Ok(End::Fallback("the receiver didn't connect back".into()));
             }
             if config_sent.elapsed() > Duration::from_secs(2) {
@@ -212,7 +214,7 @@ pub(crate) fn debug(core: &Arc<Core>, on: bool, lead_secs: Option<f32>) -> anyho
     }
     let base = crate::share::ensure_server(core)?;
     let host = base.origin.trim_start_matches("http://").rsplit_once(':').map(|(h, _)| h.to_string()).context("no address")?;
-    let srv = serve(core, &host, lead_secs.unwrap_or(LEAD), None)?;
+    let srv = serve(core, &host, lead_secs.unwrap_or(LEAD), Some("deckify-test".into()))?;
     let url = srv.url.clone();
     *s = Some(srv);
     Ok(Some(url))
@@ -251,10 +253,18 @@ impl Drop for Server {
     }
 }
 
+/// A random 24-character id, unguessable on the network.
+fn secret() -> String {
+    use ring::rand::SecureRandom;
+    let mut b = [0u8; 18];
+    let _ = ring::rand::SystemRandom::new().fill(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect::<String>()[..24].to_string()
+}
+
 /// Start a Sendspin server for one receiver on our LAN address `host`. It runs until dropped.
 /// The receiver always connects to `/sendspin` (it drops any path it's given), so there's no
-/// secret in the address: only `allow` (the Cast device) may connect.
-fn serve(core: &Arc<Core>, host: &str, lead: f32, allow: Option<IpAddr>) -> anyhow::Result<Server> {
+/// secret in the address: when `key` is set, only a receiver saying hello with that player id gets audio.
+fn serve(core: &Arc<Core>, host: &str, lead: f32, key: Option<String>) -> anyhow::Result<Server> {
     let listener = PORTS
         .iter()
         .find_map(|p| TcpListener::bind(("0.0.0.0", *p)).ok())
@@ -269,14 +279,10 @@ fn serve(core: &Arc<Core>, host: &str, lead: f32, allow: Option<IpAddr>) -> anyh
     std::thread::Builder::new().name("sendspin".into()).spawn(move || {
         while !sh.stop.load(Ordering::Acquire) {
             match listener.accept() {
-                Ok((s, peer)) => {
-                    let same = |a: IpAddr, b: IpAddr| a.to_canonical() == b.to_canonical();
-                    if allow.is_some_and(|ip| !same(ip, peer.ip())) {
-                        continue; // dropping it closes it
-                    }
-                    let (core, sh) = (core.clone(), sh.clone());
+                Ok((s, _)) => {
+                    let (core, sh, key) = (core.clone(), sh.clone(), key.clone());
                     let _ = std::thread::Builder::new().name("sendspin-conn".into()).spawn(move || {
-                        if let Err(e) = connection(&core, &sh, s) {
+                        if let Err(e) = connection(&core, &sh, s, key.as_deref()) {
                             eprintln!("sendspin: {e:#}");
                         }
                     });
@@ -290,22 +296,38 @@ fn serve(core: &Arc<Core>, host: &str, lead: f32, allow: Option<IpAddr>) -> anyh
     Ok(Server { url: format!("ws://{host}:{port}"), shared })
 }
 
-fn connection(core: &Arc<Core>, sh: &Shared, s: TcpStream) -> anyhow::Result<()> {
+fn connection(core: &Arc<Core>, sh: &Shared, s: TcpStream, key: Option<&str>) -> anyhow::Result<()> {
     s.set_nonblocking(false)?;
     s.set_read_timeout(Some(Duration::from_secs(5)))?;
     s.set_write_timeout(Some(Duration::from_secs(3)))?;
     s.set_nodelay(true)?;
     let mut ws = Ws::accept(s, "/sendspin")?;
+    // The first message must be the hello; check it before this connection can take over.
+    let start = Instant::now();
+    let hello = loop {
+        match ws.recv()? {
+            Some(Frame::Text(t)) => break t,
+            Some(Frame::Close) => return Ok(()),
+            Some(_) => {}
+            None if start.elapsed() > Duration::from_secs(10) => bail!("no hello"),
+            None => {}
+        }
+    };
+    let v: Value = serde_json::from_str(&hello).unwrap_or(Value::Null);
+    if v["type"] != "client/hello" || key.is_some_and(|k| v.pointer("/payload/client_id").and_then(Value::as_str) != Some(k)) {
+        let _ = ws.send(8, &[]);
+        bail!("a receiver we didn't send said hello");
+    }
     // A new connection (the app reconnecting) takes over from an older one.
     let me = sh.conn.fetch_add(1, Ordering::AcqRel) + 1;
-    let r = stream(core, sh, &mut ws, me);
+    let r = stream(core, sh, &mut ws, me, hello);
     if sh.conn.load(Ordering::Acquire) == me {
         sh.connected.store(false, Ordering::Release);
     }
     r
 }
 
-fn stream(core: &Arc<Core>, sh: &Shared, ws: &mut Ws, me: u64) -> anyhow::Result<()> {
+fn stream(core: &Arc<Core>, sh: &Shared, ws: &mut Ws, me: u64, hello: String) -> anyhow::Result<()> {
     ws.s.set_read_timeout(Some(Duration::from_millis(5)))?;
     let current = || sh.conn.load(Ordering::Acquire) == me && !sh.stop.load(Ordering::Acquire);
 
@@ -316,8 +338,9 @@ fn stream(core: &Arc<Core>, sh: &Shared, ws: &mut Ws, me: u64) -> anyhow::Result
     let mut frame: Vec<u8> = Vec::new();
     let mut meta_key = String::new();
     let mut meta_at = Instant::now();
+    let mut first = Some(Frame::Text(hello));
     while current() {
-        while let Some(f) = ws.recv()? {
+        while let Some(f) = match first.take() { Some(f) => Some(f), None => ws.recv()? } {
             let received = now_us();
             match f {
                 Frame::Text(t) => {
