@@ -147,11 +147,11 @@ function CastPop({ up }: { up: boolean }) {
           <div>
             <b>{active.device?.name}</b>
             <div className="hint">
-              {active.state === "connecting" ? (viaMa ? "Starting on Music Assistant…" : wantVideo && active.device?.video ? "Starting video…" : "Connecting…") : viaMa ? "Playing the live mix through Music Assistant" : active.video ? "Playing video and sound · TVs run a few seconds behind" : active.lag != null ? <>Playing <b className={(active.drift ?? 0) > 4 ? "lag-bad" : (active.drift ?? 0) > 2 ? "lag-mid" : "lag-ok"} title={active.drift != null && active.drift > 0.5 ? `It started ${(active.lag - active.drift).toFixed(1)} s behind (its own buffer) and has slipped another ${active.drift.toFixed(1)} s` : "The speaker's own buffer"}>{active.lag.toFixed(1)} s</b> behind</> : "Playing the live mix · measuring delay…"}
+              {active.state === "connecting" ? (viaMa ? "Starting on Music Assistant…" : wantVideo && active.device?.video ? "Starting video…" : "Connecting…") : viaMa ? "Playing via Music Assistant" : active.video ? "Playing video" : active.lag != null ? <>Playing <b className={(active.drift ?? 0) > 4 ? "lag-bad" : (active.drift ?? 0) > 2 ? "lag-mid" : "lag-ok"} title={active.drift != null && active.drift > 0.5 ? `It started ${(active.lag - active.drift).toFixed(1)} s behind (its own buffer) and has slipped another ${active.drift.toFixed(1)} s` : "The speaker's own buffer"}>{active.lag.toFixed(1)} s</b> behind</> : "Playing"}
             </div>
           </div>
           <div className="cast-now-acts">
-            {active.state === "playing" && <button className="btn small" title="Restart the stream on the speaker so it jumps back to live (a short gap)" onClick={() => cmd.castResync()}>Resync</button>}
+            {active.state === "playing" && <button className="btn small" title="Jump back to live" onClick={() => cmd.castResync()}>Resync</button>}
             <button className="btn small" onClick={() => cmd.castStop()}>Stop</button>
           </div>
         </div>
@@ -168,8 +168,8 @@ function CastPop({ up }: { up: boolean }) {
             <ICast size={14} /><span><b>{d.name}</b>{d.model && <span className="hint"> · {d.model}</span>}{d.video && <span className="hint"> · TV</span>}</span>
           </button>
         ))}
-        {searching && !devices?.length && <div className="hint">Looking for Chromecasts and Cast speakers…</div>}
-        {!searching && devices?.length === 0 && <div className="hint">No Cast devices found. They need to be on the same network as this computer.</div>}
+        {searching && !devices?.length && <div className="hint">Looking for speakers…</div>}
+        {!searching && devices?.length === 0 && <div className="hint">No speakers found on this network.</div>}
       </div>
       <MaSignIn />
       {err && <div className="hint err">{err}</div>}
@@ -178,21 +178,21 @@ function CastPop({ up }: { up: boolean }) {
         <span>Mute this computer while casting</span>
       </label>
       <div className="row">
-        <span title="Low latency: uncompressed sound (about 1.5 Mbit/s), around 2 s behind live. Smooth: MP3, a fifth of the data with a cushion of several seconds for shaky Wi-Fi, but most Cast devices then run about 10 s behind; it never restarts on its own.">Playback</span>
+        <span>Playback</span>
         <div className="seg mini">
           <button className={!smooth ? "on" : ""} onClick={() => cmd.setCastSmooth(false)}>Low latency</button>
           <button className={smooth ? "on" : ""} onClick={() => cmd.setCastSmooth(true)}>Smooth</button>
         </div>
       </div>
       <div className="row">
-        <span title="TVs and Chromecasts can show a now-playing screen (cover, song, up next and a visualiser) with the sound. Needs ffmpeg installed; a few seconds more delay than sound only. Speakers always get sound only.">On TVs</span>
+        <span title="Needs ffmpeg">On TVs</span>
         <div className="seg mini">
           <button className={wantVideo ? "on" : ""} onClick={() => cmd.setCastVideo(true)}>Video</button>
           <button className={!wantVideo ? "on" : ""} onClick={() => cmd.setCastVideo(false)}>Sound only</button>
         </div>
       </div>
       {active?.note && <p className="hint">{active.video ? "" : "Sound only: "}{active.note}</p>}
-      <p className="hint">Sends the whole live mix (transitions, EQ and effects). Speakers wait until they've taken in a set amount of data before they play, so Low latency sends uncompressed sound, which fills that in about 2 s; Smooth sends MP3, which takes about 10 s. TVs (Google TV) hold about 6 s of sound whatever you send, so they run about 6 s behind (video too). Manual moves are heard that much later; Mix and Auto DJ transitions are timed to the beat, so they land right regardless. If the speaker stalls and falls well behind in Low latency mode, Deckify jumps it back to live (a short gap), but never around a transition; Resync does the same on demand.</p>
+      <p className="hint">Plays the whole live mix. Low latency: ~2 s behind. Smooth: ~10 s, steadier on weak Wi-Fi.</p>
       {cast?.state === "error" && cast.error && <p className="hint err">Last attempt: {cast.error}</p>}
     </div>
   );
@@ -206,7 +206,7 @@ function MaSignIn() {
   const open = () => useApp.getState().go({ name: "integration", id: "music-assistant" });
   return st.connected
     ? <div className="hint err">Music Assistant: {st.error} <button className="text-btn" onClick={open}>Fix</button></div>
-    : <button className="cast-dev" onClick={open}><ICast size={14} /><span><b>Music Assistant</b><span className="hint"> · set up in Settings → Integrations</span></span></button>;
+    : <button className="cast-dev" onClick={open}><ICast size={14} /><span><b>Music Assistant</b><span className="hint"> · set up</span></span></button>;
 }
 
 /** Linux desktops often run a firewall that silently drops phones' connections. */
