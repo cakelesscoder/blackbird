@@ -454,6 +454,8 @@ export const cmd = {
   maStatus: (find = false) => invoke<MaStatus>("ma_status", { find }),
   maLogin: (url: string, username: string, password: string) => invoke<MaStatus>("ma_login", { url, username, password }),
   maLogout: () => invoke("ma_logout"),
+  maLoginBrowser: (url: string) => invoke<MaStatus>("ma_login_browser", { url }),
+  maLoginCancel: () => invoke("ma_login_cancel"),
   castStatus: () => invoke<CastStatus>("cast_status"),
   castVolume: (volume: number) => invoke("cast_volume", { volume }),
   castMuteLocal: (on: boolean) => invoke("cast_mute_local", { on }),

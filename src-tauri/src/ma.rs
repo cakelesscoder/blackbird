@@ -148,6 +148,94 @@ fn norm_url(url: &str) -> String {
     }
 }
 
+/// A sign-in in the browser is waiting; set to give up on it.
+static BROWSER_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn cancel_browser_login() {
+    BROWSER_CANCEL.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn open_in_browser(url: &str) -> anyhow::Result<()> {
+    #[cfg(target_os = "linux")]
+    let r = std::process::Command::new("xdg-open").arg(url).spawn();
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(url).spawn();
+    r.map(|_| ()).context("couldn't open the browser")
+}
+
+/// Sign in through Music Assistant's own sign-in page in the browser: works for every way it
+/// offers (its own accounts and Home Assistant). The page hands a session token back to a
+/// one-off address on this computer (127.0.0.1, which Music Assistant trusts for this), and
+/// that's swapped for a long-lived token. Returns when signed in, cancelled or after 5 minutes.
+pub fn login_browser(url: &str) -> anyhow::Result<MaStatus> {
+    use std::sync::atomic::Ordering;
+    let url = norm_url(url);
+    let server_id = info(&url)?["server_id"].as_str().ok_or_else(|| anyhow!("that isn't a Music Assistant server"))?.to_string();
+    let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| anyhow!("couldn't listen for the sign-in: {e}"))?;
+    let port = server.server_addr().to_ip().map(|a| a.port()).context("no port")?;
+    let back = format!("http://127.0.0.1:{port}/signed-in");
+    let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
+    let device = format!("Deckify ({})", crate::cast::hostname());
+    open_in_browser(&format!("{url}/login?return_url={}&device_name={}", enc(&back), enc(&device)))?;
+    BROWSER_CANCEL.store(false, Ordering::Release);
+    let end = Instant::now() + Duration::from_secs(300);
+    let page = |msg: &str| {
+        let html = format!("<!doctype html><meta charset=utf-8><title>Deckify</title><body style=\"font:16px system-ui;background:#111;color:#eee;display:grid;place-items:center;height:90vh\"><div>{msg}</div>");
+        tiny_http::Response::from_string(html).with_header("Content-Type: text/html; charset=utf-8".parse::<tiny_http::Header>().unwrap())
+    };
+    let (req, code) = loop {
+        if BROWSER_CANCEL.load(Ordering::Acquire) {
+            bail!("cancelled");
+        }
+        if Instant::now() > end {
+            bail!("the sign-in wasn't finished in time; try again");
+        }
+        let Ok(Some(req)) = server.recv_timeout(Duration::from_millis(300)) else { continue };
+        let code = req.url().split_once('?').and_then(|(_, q)| {
+            q.split('&').find_map(|kv| kv.strip_prefix("code=")).map(|v| {
+                let b = v.as_bytes();
+                let mut out = Vec::with_capacity(b.len());
+                let mut i = 0;
+                while i < b.len() {
+                    if b[i] == b'%' && i + 2 < b.len() {
+                        if let Ok(x) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or(""), 16) {
+                            out.push(x);
+                            i += 3;
+                            continue;
+                        }
+                    }
+                    out.push(if b[i] == b'+' { b' ' } else { b[i] });
+                    i += 1;
+                }
+                String::from_utf8_lossy(&out).into_owned()
+            })
+        });
+        match code {
+            Some(c) if !c.is_empty() => break (req, c),
+            _ => {
+                let _ = req.respond(page("Waiting for Music Assistant…").with_status_code(404));
+            }
+        }
+    };
+    let tmp = Saved { url: url.clone(), server_id: server_id.clone(), token: code };
+    let long = call(&tmp, "auth/token/create", json!({ "name": device })).and_then(|long| {
+        long.as_str().or_else(|| long["token"].as_str()).map(str::to_string).ok_or_else(|| anyhow!("Music Assistant didn't give a token"))
+    });
+    // Tell the browser tab how it went.
+    let _ = req.respond(match &long {
+        Ok(_) => page("Deckify is signed in to Music Assistant. You can close this tab."),
+        Err(e) => page(&format!("Deckify couldn't finish signing in: {e:#}")),
+    });
+    let token = long?;
+    // The browser's session token isn't needed any more.
+    let _ = call(&tmp, "auth/logout", json!({}));
+    save(&Saved { url, server_id, token })?;
+    *LAST_ERROR.lock() = None;
+    Ok(status())
+}
+
 /// Sign in with a Music Assistant username and password: keeps a long-lived token (a year),
 /// never the password.
 pub fn login(url: &str, username: &str, password: &str) -> anyhow::Result<MaStatus> {

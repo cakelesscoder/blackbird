@@ -267,6 +267,8 @@ pub fn run() {
             commands::ma_status,
             commands::ma_login,
             commands::ma_logout,
+            commands::ma_login_browser,
+            commands::ma_login_cancel,
             commands::cast_status,
             commands::cast_volume,
             commands::cast_mute_local,

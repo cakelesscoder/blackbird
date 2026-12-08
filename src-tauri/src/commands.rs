@@ -844,6 +844,19 @@ pub async fn ma_login(url: String, username: String, password: String) -> R<crat
         .map_err(|e| e.to_string())?
 }
 
+/// Sign in to Music Assistant in the browser (any of its sign-in methods, Home Assistant too).
+#[tauri::command]
+pub async fn ma_login_browser(url: String) -> R<crate::ma::MaStatus> {
+    tauri::async_runtime::spawn_blocking(move || crate::ma::login_browser(&url).map_err(|e| format!("{e:#}")))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn ma_login_cancel() {
+    crate::ma::cancel_browser_login();
+}
+
 #[tauri::command]
 pub async fn ma_logout() {
     let _ = tauri::async_runtime::spawn_blocking(crate::ma::logout).await;
