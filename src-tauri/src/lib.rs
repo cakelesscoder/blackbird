@@ -8,6 +8,7 @@ mod awake;
 mod cast;
 mod castvideo;
 mod livestream;
+mod ma;
 mod genres;
 mod infosync;
 mod flow;
@@ -263,6 +264,9 @@ pub fn run() {
             commands::cast_discover,
             commands::cast_start,
             commands::cast_stop,
+            commands::ma_status,
+            commands::ma_login,
+            commands::ma_logout,
             commands::cast_status,
             commands::cast_volume,
             commands::cast_mute_local,

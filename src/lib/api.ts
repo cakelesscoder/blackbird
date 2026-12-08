@@ -155,6 +155,7 @@ export interface Lyrics { source: string; synced: boolean; instrumental: boolean
 export interface SharePerms { queue: boolean; playback: boolean; mix: boolean }
 export interface ShareStatus { on: boolean; url: string | null; qr_svg: string | null; perms: SharePerms; clients: string[]; listeners: number; firewall: string | null; subnet: string | null }
 export interface CastDevice { id: string; name: string; model: string; host: string; port: number; video: boolean }
+export interface MaStatus { connected: boolean; url: string | null; found: string | null; found_name: string | null; error: string | null }
 export interface CastStatus { state: "idle" | "connecting" | "playing" | "error"; device: CastDevice | null; error: string | null; volume: number; mute_local: boolean; lag: number | null; drift: number | null; video: boolean; note: string | null }
 
 export interface StemJob {
@@ -450,6 +451,9 @@ export const cmd = {
   castDiscover: () => invoke<CastDevice[]>("cast_discover"),
   castStart: (id: string, muteLocal: boolean) => invoke("cast_start", { id, muteLocal }),
   castStop: () => invoke("cast_stop"),
+  maStatus: (find = false) => invoke<MaStatus>("ma_status", { find }),
+  maLogin: (url: string, username: string, password: string) => invoke<MaStatus>("ma_login", { url, username, password }),
+  maLogout: () => invoke("ma_logout"),
   castStatus: () => invoke<CastStatus>("cast_status"),
   castVolume: (volume: number) => invoke("cast_volume", { volume }),
   castMuteLocal: (on: boolean) => invoke("cast_mute_local", { on }),

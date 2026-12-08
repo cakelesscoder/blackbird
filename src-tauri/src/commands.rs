@@ -820,6 +820,35 @@ pub fn cast_start(core: S<'_>, id: String, mute_local: bool) -> R<()> {
     crate::cast::start(core.inner(), &id, mute_local).map_err(|e| format!("{e:#}"))
 }
 
+/// Music Assistant: signed in?, and a server found on the network to suggest.
+#[tauri::command]
+pub async fn ma_status(find: bool) -> crate::ma::MaStatus {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut s = crate::ma::status();
+        if find && !s.connected {
+            if let Some((url, name)) = crate::ma::find(std::time::Duration::from_millis(2500)) {
+                s.found = Some(url);
+                s.found_name = Some(name);
+            }
+        }
+        s
+    })
+    .await
+    .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn ma_login(url: String, username: String, password: String) -> R<crate::ma::MaStatus> {
+    tauri::async_runtime::spawn_blocking(move || crate::ma::login(&url, &username, &password).map_err(|e| format!("{e:#}")))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn ma_logout() {
+    let _ = tauri::async_runtime::spawn_blocking(crate::ma::logout).await;
+}
+
 #[tauri::command]
 pub fn cast_stop(core: S<'_>) {
     crate::cast::stop(core.inner())

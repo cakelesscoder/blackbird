@@ -739,6 +739,16 @@ body.np-covered .shell { visibility: hidden; }
 .cast-dev { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; text-align: left; }
 .cast-dev:hover { background: var(--panel-2); }
 .cast-now-acts { display: flex; gap: 6px; }
+.integ-list { display: flex; flex-direction: column; gap: 6px; }
+.integ-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); text-align: left; }
+.integ-row:hover { background: var(--panel-3); }
+.integ-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.integ-chev { font-size: 1.3em; color: var(--text-dim); }
+.integ-row .chip.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.integ-crumb { font: inherit; color: var(--text-dim); }
+.integ-crumb:hover { color: var(--text); }
+.integ-form { display: flex; flex-direction: column; gap: 10px; }
+.integ-form .input { max-width: 340px; }
 .lag-ok { color: var(--ok); }
 .lag-mid { color: var(--warn); }
 .lag-bad { color: var(--danger); }

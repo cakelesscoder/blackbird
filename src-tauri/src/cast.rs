@@ -93,7 +93,7 @@ const RESYNC_DRIFT: f32 = 4.0;
 const RESYNC_EVERY: Duration = Duration::from_secs(60);
 const RESYNC_CLEAR_OF_MIX: Duration = Duration::from_secs(20);
 
-enum Ctl {
+pub(crate) enum Ctl {
     Volume(f32),
     /// Switch between video and sound only while casting.
     Video(bool),
@@ -118,7 +118,7 @@ impl Cast {
     }
 }
 
-fn set_status(core: &Core, f: impl FnOnce(&mut CastStatus)) {
+pub(crate) fn set_status(core: &Core, f: impl FnOnce(&mut CastStatus)) {
     let s = {
         let mut s = core.cast.status.lock();
         f(&mut s);
@@ -127,9 +127,11 @@ fn set_status(core: &Core, f: impl FnOnce(&mut CastStatus)) {
     let _ = core.app.emit("cast", s);
 }
 
-/// Browse for Cast devices for `wait`, merging into the known list.
+/// Browse for Cast devices for `wait`, plus the speakers of Music Assistant if you've signed in
+/// to it, merging into the known list.
 pub fn discover(core: &Core, wait: Duration) -> anyhow::Result<Vec<Device>> {
     use mdns_sd::{ServiceDaemon, ServiceEvent};
+    let ma = std::thread::spawn(crate::ma::players);
     let mdns = ServiceDaemon::new().context("mDNS unavailable")?;
     let rx = mdns.browse("_googlecast._tcp.local.").context("mDNS browse failed")?;
     let end = Instant::now() + wait;
@@ -165,6 +167,10 @@ pub fn discover(core: &Core, wait: Duration) -> anyhow::Result<Vec<Device>> {
     }
     let _ = mdns.shutdown();
     found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    match ma.join() {
+        Ok(Ok(players)) => found.extend(players),
+        _ => {} // the reason shows with the Music Assistant sign-in
+    }
     *core.cast.devices.lock() = found.clone();
     Ok(found)
 }
@@ -188,8 +194,12 @@ pub fn start(core: &Arc<Core>, id: &str, mute_local: bool) -> anyhow::Result<()>
         .name("cast".into())
         .spawn(move || {
             // Guests can join the mix while it's cast (the TV shows the QR code).
-            let join = crate::share::open_for_cast(&core).ok();
-            let r = session(&core, &dev, &base, mute_local, rx, join.as_deref());
+            let r = if dev.id.starts_with("ma:") {
+                crate::ma::session(&core, &dev, &base, mute_local, rx)
+            } else {
+                let join = crate::share::open_for_cast(&core).ok();
+                session(&core, &dev, &base, mute_local, rx, join.as_deref())
+            };
             // Replaced by a newer cast: that one owns the status, the mute and the share page now.
             if GENERATION.load(std::sync::atomic::Ordering::Acquire) != gen {
                 return;
@@ -573,7 +583,7 @@ fn mix_coming(core: &Core) -> bool {
     core.mix_due_in().is_some_and(|secs| secs < 30.0)
 }
 
-fn hostname() -> String {
+pub(crate) fn hostname() -> String {
     std::fs::read_to_string("/etc/hostname")
         .ok()
         .map(|s| s.trim().to_string())

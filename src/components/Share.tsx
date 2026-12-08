@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CastDevice, cmd, SharePerms, ShareStatus } from "../lib/api";
+import { CastDevice, cmd, MaStatus, SharePerms, ShareStatus } from "../lib/api";
 import { useApp } from "../lib/store";
 import { ICast, IClose, IRefresh, IShare } from "./Icons";
 
@@ -135,6 +135,7 @@ function CastPop({ up }: { up: boolean }) {
   };
   useEffect(search, []);
   const active = cast && (cast.state === "playing" || cast.state === "connecting") ? cast : null;
+  const viaMa = !!active?.device?.id.startsWith("ma:");
   return (
     <div className={`popover cast-pop ${up ? "" : "down"}`}>
       <div className="row">
@@ -146,7 +147,7 @@ function CastPop({ up }: { up: boolean }) {
           <div>
             <b>{active.device?.name}</b>
             <div className="hint">
-              {active.state === "connecting" ? (wantVideo && active.device?.video ? "Starting video…" : "Connecting…") : active.video ? "Playing video and sound · TVs run a few seconds behind" : active.lag != null ? <>Playing <b className={(active.drift ?? 0) > 4 ? "lag-bad" : (active.drift ?? 0) > 2 ? "lag-mid" : "lag-ok"} title={active.drift != null && active.drift > 0.5 ? `It started ${(active.lag - active.drift).toFixed(1)} s behind (its own buffer) and has slipped another ${active.drift.toFixed(1)} s` : "The speaker's own buffer"}>{active.lag.toFixed(1)} s</b> behind</> : "Playing the live mix · measuring delay…"}
+              {active.state === "connecting" ? (viaMa ? "Starting on Music Assistant…" : wantVideo && active.device?.video ? "Starting video…" : "Connecting…") : viaMa ? "Playing the live mix through Music Assistant" : active.video ? "Playing video and sound · TVs run a few seconds behind" : active.lag != null ? <>Playing <b className={(active.drift ?? 0) > 4 ? "lag-bad" : (active.drift ?? 0) > 2 ? "lag-mid" : "lag-ok"} title={active.drift != null && active.drift > 0.5 ? `It started ${(active.lag - active.drift).toFixed(1)} s behind (its own buffer) and has slipped another ${active.drift.toFixed(1)} s` : "The speaker's own buffer"}>{active.lag.toFixed(1)} s</b> behind</> : "Playing the live mix · measuring delay…"}
             </div>
           </div>
           <div className="cast-now-acts">
@@ -170,6 +171,7 @@ function CastPop({ up }: { up: boolean }) {
         {searching && !devices?.length && <div className="hint">Looking for Chromecasts and Cast speakers…</div>}
         {!searching && devices?.length === 0 && <div className="hint">No Cast devices found. They need to be on the same network as this computer.</div>}
       </div>
+      <MaSignIn />
       {err && <div className="hint err">{err}</div>}
       <label className="row check">
         <input type="checkbox" checked={mute} onChange={(e) => { setMute(e.target.checked); localStorage.setItem("deckify-cast-mute", e.target.checked ? "on" : "off"); cmd.castMuteLocal(e.target.checked); }} />
@@ -194,6 +196,17 @@ function CastPop({ up }: { up: boolean }) {
       {cast?.state === "error" && cast.error && <p className="hint err">Last attempt: {cast.error}</p>}
     </div>
   );
+}
+
+/** Music Assistant's speakers are in the list once it's set up (Settings → Integrations). */
+function MaSignIn() {
+  const [st, setSt] = useState<MaStatus | null>(null);
+  useEffect(() => { cmd.maStatus().then(setSt).catch(() => {}); }, []);
+  if (!st || (st.connected && !st.error)) return null;
+  const open = () => useApp.getState().go({ name: "integration", id: "music-assistant" });
+  return st.connected
+    ? <div className="hint err">Music Assistant: {st.error} <button className="text-btn" onClick={open}>Fix</button></div>
+    : <button className="cast-dev" onClick={open}><ICast size={14} /><span><b>Music Assistant</b><span className="hint"> · set up in Settings → Integrations</span></span></button>;
 }
 
 /** Linux desktops often run a firewall that silently drops phones' connections. */

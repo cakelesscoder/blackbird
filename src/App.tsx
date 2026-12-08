@@ -11,6 +11,7 @@ import { EqPanel, NowPlayingPanel, QueuePanel } from "./components/Panels";
 import { ContextMenu, PromptDialog, Toasts } from "./components/ContextMenu";
 import { DragGhost } from "./components/DragGhost";
 import { FullscreenPlayer } from "./components/FullscreenPlayer";
+import { IntegrationView } from "./views/Integrations";
 import { ShareDialog } from "./components/Share";
 import { KeyWheel } from "./components/KeyWheel";
 import { IBack, IDeck, IForward, ISearch } from "./components/Icons";
@@ -93,6 +94,7 @@ function RouteView() {
     case "dj": return <DjView />;
     case "metadata": return <Metadata />;
     case "dac": return <DacEq />;
+    case "integration": return <IntegrationView id={r.id} />;
     default: return <Settings />;
   }
 }

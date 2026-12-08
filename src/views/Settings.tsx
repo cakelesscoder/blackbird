@@ -11,6 +11,7 @@ import { LocalFolders } from "./Local";
 import { TempoCheckDialog } from "../components/TempoCheck";
 import { resetNavOrder } from "../components/Sidebar";
 import { MidiSettings } from "./Midi";
+import { IntegrationsCard } from "./Integrations";
 
 export function Settings() {
   const t = useTheme();
@@ -277,6 +278,8 @@ export function Settings() {
         <p className="dim small">Folders on this computer. Local tracks show up under Local Files and in search, and work in DJ mode.</p>
         <LocalFolders />
       </section>
+
+      <IntegrationsCard />
 
       <section className="set-card">
         <h2>Server</h2>
