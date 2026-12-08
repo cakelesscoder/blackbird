@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "deckify"
-version = "0.3.41"
+version = "0.3.42"
 dependencies = [
  "anyhow",
  "chrono",

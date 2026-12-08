@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cmd } from "./lib/api";
 import { PanelId, Place } from "./lib/layout";
 import { useApp, useEngine } from "./lib/store";
@@ -102,19 +102,37 @@ function TopBar() {
   const { back, forward, go } = useApp.getState();
   const canBack = useApp((s) => s.history.length > 0);
   const canForward = useApp((s) => s.future.length > 0);
-  const [q, setQ] = useState(() => { const r = useApp.getState().route; return r.name === "search" ? r.q : ""; });
+  const route = useApp((s) => s.route);
+  const [q, setQ] = useState(() => (route.name === "search" ? route.q : ""));
+  // The query this box last sent, so its own navigation doesn't overwrite what's still being typed.
+  const sent = useRef(q);
+  // The box shows the search you're on: empty once you leave it, the old query when Back returns to it.
   useEffect(() => {
-    if (!q.trim()) return;
-    const t = setTimeout(() => go({ name: "search", q }), 300);
+    const now = route.name === "search" ? route.q : "";
+    if (route.name === "search" && now === sent.current) return;
+    sent.current = now;
+    setQ(now);
+  }, [route]);
+  useEffect(() => {
+    if (q === sent.current) return;
+    const t = setTimeout(() => {
+      const r = useApp.getState().route;
+      sent.current = q;
+      // Emptied: back to wherever the search started from.
+      if (!q.trim()) { if (r.name === "search") back(); return; }
+      // Refining a search replaces it, so Back skips the half-typed versions.
+      go({ name: "search", q }, { replace: r.name === "search" });
+    }, 300);
     return () => clearTimeout(t);
-  }, [q, go]);
+  }, [q, go, back]);
   return (
     <div className="topbar">
       <button className="icon-btn" disabled={!canBack} onClick={back}><IBack size={16} /></button>
       <button className="icon-btn" disabled={!canForward} onClick={forward}><IForward size={16} /></button>
       <div className="search-box">
         <ISearch size={14} />
-        <input id="global-search" placeholder="Search artists, albums, tracks  (Ctrl+F)" value={q} onFocus={() => warmSearch()} onChange={(e) => setQ(e.target.value)} />
+        <input id="global-search" placeholder="Search artists, albums, tracks  (Ctrl+F)" value={q} onFocus={() => warmSearch()} onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } }} />
       </div>
       <span className="spacer" />
       <UpdatePill />

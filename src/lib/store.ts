@@ -86,7 +86,8 @@ interface AppState {
   shortcuts: boolean;
   ambientViz: boolean;
 
-  go: (r: Route) => void;
+  /** `replace`: swap the current page instead of adding to the history (refining a search). */
+  go: (r: Route, opts?: { replace?: boolean }) => void;
   back: () => void;
   forward: () => void;
   toast: (text: string, action?: ToastAction) => void;
@@ -145,10 +146,11 @@ export const useApp = create<AppState>((set, get) => ({
   shortcuts: false,
   ambientViz: localStorage.getItem("deckify-ambient") !== "off",
 
-  go: (r) => {
+  go: (r, opts) => {
     const cur = get().route;
     if (JSON.stringify(cur) === JSON.stringify(r)) return;
-    set({ route: r, history: [...get().history.slice(-50), cur], future: [], menu: null });
+    if (opts?.replace) set({ route: r, future: [], menu: null });
+    else set({ route: r, history: [...get().history.slice(-50), cur], future: [], menu: null });
   },
   back: () => {
     const h = get().history;
