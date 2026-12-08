@@ -58,6 +58,23 @@ fn dev_ctl(app: tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // The window only ever shows the app: a picture or link dropped on it (or anything else
+        // that would load another page in its place) is refused, or there'd be no way back.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("stay-in-app")
+                .on_navigation(|_, url| {
+                    // The app's own origin: tauri://localhost (Linux, macOS), http://tauri.localhost
+                    // (Windows), the dev server; never a picture's own address (covers come from the
+                    // server, or deckify-cover:// for local albums).
+                    let ours = matches!(url.scheme(), "tauri" | "about")
+                        || matches!(url.scheme(), "http" | "https") && matches!(url.host_str(), Some("tauri.localhost" | "localhost" | "127.0.0.1"));
+                    if !ours {
+                        eprintln!("kept the window on the app (it tried to load {url})");
+                    }
+                    ours
+                })
+                .build(),
+        )
         // Local album art: deckify-cover://localhost/<album id>
         .register_asynchronous_uri_scheme_protocol("deckify-cover", |ctx, request, responder| {
             let app = ctx.app_handle().clone();

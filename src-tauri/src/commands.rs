@@ -100,8 +100,8 @@ pub fn engine_state(core: S<'_>) -> EngineSnapshot {
 }
 
 #[tauri::command]
-pub fn play_queue(core: S<'_>, songs: Vec<Song>, index: usize) {
-    core.play_queue(songs, index)
+pub fn play_queue(core: S<'_>, songs: Vec<Song>, index: usize, ordered: Option<bool>) {
+    core.play_queue(songs, index, ordered.unwrap_or(true))
 }
 
 #[tauri::command]
@@ -1126,7 +1126,7 @@ pub async fn genre_mix(core: S<'_>, genre: String, width: u8, size: Option<usize
         return Ok(songs);
     }
     // Play it with Auto DJ on, then keep Auto DJ's radio inside these genres.
-    core.play_queue(songs.clone(), 0);
+    core.play_queue(songs.clone(), 0, false);
     core.set_auto(true);
     let genres = list.into_iter().map(|(n, _, _)| n).collect();
     core.set_genre_focus(Some(crate::player::GenreFocus { seed: genre, width, genres }));
@@ -1141,7 +1141,7 @@ pub fn era_mix(core: S<'_>, songs: Vec<Song>, label: String, albums: Vec<String>
     if songs.is_empty() {
         return Err("no songs from that period".into());
     }
-    core.play_queue(songs.clone(), 0);
+    core.play_queue(songs.clone(), 0, false);
     core.set_auto(true);
     let album_count = albums.len();
     core.set_era_focus(Some(crate::player::EraFocus { label, albums, album_count }));

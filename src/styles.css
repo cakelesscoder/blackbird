@@ -195,6 +195,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; }
 .card { cursor: pointer; min-width: 0; }
 .card-art { position: relative; aspect-ratio: 1; border-radius: var(--radius-sm); overflow: hidden; background: var(--panel-2); margin-bottom: 7px; }
+img, a { -webkit-user-drag: none; }
 .card-art img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s; }
 .card:hover .card-art img { transform: scale(1.04); }
 .art-ph { width: 100%; height: 100%; background: linear-gradient(135deg, var(--panel-2), var(--panel-3)); }
@@ -646,7 +647,7 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .npv-top .icon-btn { background: color-mix(in srgb, var(--panel-solid) 45%, transparent); }
 .npv-top-title { font-size: .82em; text-transform: uppercase; letter-spacing: .14em; font-weight: 700; }
 .npv-top-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
-.npv-main { display: grid; grid-template-columns: 1fr; align-items: center; justify-items: center; gap: 4vw; padding: 1vh 5vw 5vh; min-height: 0; }
+.npv-main { display: grid; grid-template-columns: 1fr; align-items: center; justify-items: center; gap: 4vw; padding: 1vh 5vw 5vh; min-height: 0; width: 100%; max-width: 1640px; justify-self: center; box-sizing: border-box; }
 .npv-view.has-side .npv-main { grid-template-columns: minmax(0, 1fr) minmax(320px, 0.9fr); }
 .npv-left { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(520px, 100%); min-width: 0; }
 .npv-art-wrap { position: relative; width: min(400px, 46vh, 100%); aspect-ratio: 1; display: grid; place-items: center; }
@@ -655,7 +656,10 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .npv-art-wrap.particles .npv-ring-viz { width: 320% !important; height: 320% !important; left: -110%; top: -110%; }
 .npv-fly { position: relative; width: 100%; height: 100%; transform-origin: 0 0; will-change: transform; z-index: 1; }
 .npv-pulse { width: 100%; height: 100%; will-change: transform; }
-.npv-art { width: 100%; height: 100%; object-fit: cover; border-radius: var(--radius); box-shadow: 0 30px 80px rgba(0,0,0,.55); display: block; }
+.npv-art { width: 100%; height: 100%; object-fit: cover; border-radius: var(--radius); display: block; }
+.npv-shadow { position: absolute; inset: 0; border-radius: var(--radius); box-shadow: 0 30px 80px rgba(0,0,0,.55); pointer-events: none; }
+.npv-shadow.round { border-radius: 50%; }
+body.np-covered .shell { visibility: hidden; }
 .npv-art.round { border-radius: 50%; }
 .npv-art.spinning { animation: spin 30s linear infinite; }
 .npv-art.ph { background: var(--panel-3); }
@@ -1427,10 +1431,15 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .npv-full-viz .viz { width: 100%; height: 100%; }
 .npv-view.full .npv-bg { opacity: .35; }
 .npv-view.full .npv-shade { background: color-mix(in srgb, #000 55%, transparent); }
-.npv-view.full .npv-main { align-items: end; justify-items: start; padding: 0 3vw 4vh; }
-.npv-view.full.has-side .npv-main { justify-items: stretch; }
+/* Full screen: the controls sit centred along the bottom, lyrics / queue down the right side.
+   (Solid-ish panels, not backdrop blur: over a canvas that changes every frame the blur would
+   be redone every frame.) */
+.npv-view.full .npv-main { align-items: end; justify-items: center; padding: 0 3vw 4vh; max-width: none; }
+.npv-view.full.has-side .npv-main { grid-template-columns: 1fr; }
+.npv-view.full .npv-side { position: absolute; right: 2.5vw; top: 64px; bottom: 4vh; width: min(440px, 30vw); max-height: none; background: color-mix(in srgb, var(--panel-solid) 72%, transparent); }
+@media (max-width: 1100px) { .npv-view.full .npv-side { display: none; } }
 .npv-view.full .npv-art-wrap, .npv-view.full .npv-next { display: none; }
-.npv-view.full .npv-left { width: min(440px, 100%); align-items: stretch; gap: 10px; padding: 14px 18px; border-radius: calc(var(--radius) + 4px); background: color-mix(in srgb, var(--panel-solid) 40%, transparent); backdrop-filter: blur(14px); }
+.npv-view.full .npv-left { width: min(560px, 100%); align-items: stretch; gap: 10px; padding: 14px 18px; border-radius: calc(var(--radius) + 4px); background: color-mix(in srgb, var(--panel-solid) 72%, transparent); }
 .npv-view.full .npv-meta { text-align: left; }
 .npv-view.full .npv-title { font-size: 1.35em; }
 .npv-view.full .npv-artist { font-size: .95em; }

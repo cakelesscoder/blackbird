@@ -136,6 +136,9 @@ pub struct Player {
     pub repeat: Repeat,
     pub shuffle: bool,
     unshuffled: Option<Vec<Song>>,
+    /// The queue was started in its own order (Play on an album or playlist, not Shuffle):
+    /// it plays straight through, gapless, even in DJ mode. Shuffle, a station or a mix clear it.
+    pub ordered: bool,
     /// Queue drives the decks (normal player + Auto DJ). Off = manual DJ.
     pub auto: bool,
     pub active: usize,
@@ -378,13 +381,18 @@ impl Player {
     /// to its real end and the next starts on the following sample. In DJ mode, 0 in the setting
     /// means automatic: a ~16 s mix (rounded to whole bars, points picked from the tracks).
     fn mix_secs(&self) -> f64 {
-        if !self.settings.dj_mode {
+        if !self.settings.dj_mode || self.straight() {
             0.0
         } else if self.settings.crossfade >= 0.5 {
             self.settings.crossfade as f64
         } else {
             AUTO_MIX_SECS
         }
+    }
+
+    /// Songs follow each other as they are (no mixing): a queue played in order, not shuffled.
+    fn straight(&self) -> bool {
+        self.ordered && !self.shuffle
     }
 
     fn wants_analysis(&self) -> bool {
@@ -400,6 +408,7 @@ impl Player {
             repeat: Repeat::parse(&settings.repeat),
             shuffle: false,
             unshuffled: None,
+            ordered: false,
             auto: true,
             active: 0,
             deck_song: [None, None],
@@ -732,6 +741,7 @@ struct Resume {
     active: usize,
     auto: bool,
     shuffle: bool,
+    ordered: bool,
     crossfader: f32,
     decks: [Option<DeckResume>; 2],
     /// Separations still to finish: (song id, asked for by you rather than Auto).
@@ -1286,16 +1296,16 @@ impl Core {
                 let mode = p.settings.normalize.clone();
                 let known = me.norm_gain(&song_for_ready, &mode);
                 p.deck_song[deck] = Some(song_for_ready);
-                // Not for decks being restored at startup (only tracks you actually load), unless
-                // that song's separation was still going when Deckify last closed: it carries on,
-                // as yours if you'd asked for it.
+                // With Auto on, every track on a deck (the ones put back at startup too); and a
+                // separation that was still going when Deckify last closed carries on, as yours if
+                // you'd asked for it.
                 let id = p.deck_song[deck].as_ref().unwrap().id.clone();
                 let resumed = p.resume_stems.iter().position(|x| x.0 == id).map(|i| p.resume_stems.remove(i).1);
                 let stem_job = if !p.settings.dj_mode {
                     None
                 } else if let Some(asked) = resumed {
                     Some((p.deck_song[deck].clone().unwrap(), buf.clone(), asked))
-                } else if p.settings.stems_auto && p.restore[deck].is_none() {
+                } else if p.settings.stems_auto {
                     Some((p.deck_song[deck].clone().unwrap(), buf.clone(), false))
                 } else {
                     None
@@ -1358,7 +1368,9 @@ impl Core {
 
     // ---------------- queue / transport ----------------
 
-    pub fn play_queue(self: &Arc<Self>, songs: Vec<Song>, index: usize) {
+    /// `ordered`: the songs are in the order you chose (an album, a playlist) and play straight
+    /// through; false for a shuffle or a mix, which Auto DJ mixes in DJ mode.
+    pub fn play_queue(self: &Arc<Self>, songs: Vec<Song>, index: usize, ordered: bool) {
         let mut p = self.player.lock();
         // A new queue ends any genre / era focus (genre_mix and era_mix set it again after this).
         p.genre_focus = None;
@@ -1370,6 +1382,7 @@ impl Core {
         }
         p.shuffle = false;
         p.unshuffled = None;
+        p.ordered = ordered;
         p.bad.clear();
         let i = index.min(p.queue.len().saturating_sub(1));
         self.start_index_locked(&mut p, i);
@@ -1580,6 +1593,7 @@ impl Core {
         p.settings.repeat = "off".into();
         p.radio_target = RADIO_FILL;
         p.radio_hold = false;
+        p.ordered = false;
         // The seed may have seeded radio before; it must be free to seed this station.
         p.radio_seed = None;
         p.settings.radio = true;
@@ -1774,7 +1788,7 @@ impl Core {
                     keylock: d.keylock,
                 })
             });
-            let r = Resume { index: p.index, active: p.active, auto: p.auto, shuffle: p.shuffle, crossfader: e.crossfader, decks, stems: p.resume_stems.clone() };
+            let r = Resume { index: p.index, active: p.active, auto: p.auto, shuffle: p.shuffle, ordered: p.ordered, crossfader: e.crossfader, decks, stems: p.resume_stems.clone() };
             (qh, queue, r)
         };
         let mut resume = resume;
@@ -1818,6 +1832,7 @@ impl Core {
         p.active = r.active.min(1);
         p.auto = r.auto;
         p.shuffle = r.shuffle;
+        p.ordered = r.ordered;
         p.resume_stems = r.stems;
         self.engine.lock().set_crossfader(r.crossfader);
         for (i, d) in r.decks.into_iter().enumerate() {
@@ -2861,6 +2876,7 @@ impl Core {
         let from = p.index.and_then(|i| p.queue.get(i).cloned());
         let rest = Self::flow_shuffle(from.as_ref(), rest, &info);
         p.queue.extend(rest);
+        p.ordered = false;
         self.revalidate_next(&mut p);
         drop(p);
         self.emit_player();
@@ -2873,6 +2889,7 @@ impl Core {
         p.index = if p.queue.is_empty() { None } else { Some(0) };
         p.unshuffled = None;
         p.shuffle = false;
+        p.ordered = false;
         p.radio_hold = !p.queue.is_empty();
         p.radio_target = RADIO_START;
         self.revalidate_next(&mut p);

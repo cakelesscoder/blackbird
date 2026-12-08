@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useEngine } from "../lib/store";
+import { npCovered, useEngine } from "../lib/store";
 import { themeVar } from "../lib/theme";
 import { useArtColors, VizCfg, VizStyle } from "../lib/viz";
 
@@ -71,6 +71,7 @@ export function Visualizer({
   useEffect(() => {
     const c = ref.current!;
     const ctx = c.getContext("2d")!;
+    const underNp = !c.closest(".npv-view");
     const level = new Float32Array(bands);
     const peak = new Float32Array(bands);
     const wave = new Float32Array(256);
@@ -103,6 +104,7 @@ export function Visualizer({
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
       if (now - last < MIN_FRAME_MS) return;
+      if (underNp && npCovered()) { last = now; return; }
       const o = optsRef.current;
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;

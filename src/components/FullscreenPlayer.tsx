@@ -62,6 +62,14 @@ function NowPlaying() {
     }
   }, []);
 
+  // Once it has grown in, the app underneath is hidden (and its animations stop drawing): the
+  // page doesn't pay for repainting what nobody can see. Shown again as soon as closing starts.
+  useEffect(() => {
+    if (closing) return;
+    const t = setTimeout(() => document.body.classList.add("np-covered"), 650);
+    return () => { clearTimeout(t); document.body.classList.remove("np-covered"); };
+  }, [closing]);
+
   // Closing: the reverse, then unmount.
   useEffect(() => {
     if (!closing) return;
@@ -139,15 +147,17 @@ function NowPlaying() {
     return () => clearTimeout(t);
   }, [full, viz.cycle, viz.style]);
 
-  // The cover breathes with the kick.
+  // The cover breathes with the kick. Only the picture scales (its shadow is a separate layer
+  // that stays put: a scaled shadow is re-blurred every frame), and only when the size changes.
   useEffect(() => {
     if (!viz.pulse) { if (pulse.current) pulse.current.style.transform = ""; return; }
-    let raf = 0, lv = 0;
+    let raf = 0, lv = 0, shown = "";
     const loop = () => {
+      raf = requestAnimationFrame(loop);
       const b = bassLevel();
       lv += (b - lv) * (b > lv ? 0.5 : 0.12);
-      if (pulse.current) pulse.current.style.transform = `scale(${1 + Math.max(0, lv - 0.25) * 0.07})`;
-      raf = requestAnimationFrame(loop);
+      const s = `scale(${(1 + Math.max(0, lv - 0.25) * 0.07).toFixed(4)})`;
+      if (s !== shown && pulse.current) { shown = s; pulse.current.style.transform = s; }
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
@@ -187,6 +197,7 @@ function NowPlaying() {
           <div className={`npv-art-wrap ${viz.style}`}>
             {centred && <Visualizer style={viz.style} className="npv-ring-viz" bands={viz.bands} innerRadius={0.27} opts={opts} />}
             <div className="npv-fly" ref={fly}>
+              <div className={`npv-shadow ${viz.style === "radial" ? "round" : ""}`} />
               <div className="npv-pulse" ref={pulse}>
                 {art ? <img className={`npv-art ${viz.style === "radial" ? "round" : ""} ${viz.style === "radial" && viz.spin && playing ? "spinning" : ""}`} src={art} alt="" /> : <div className="npv-art ph" />}
               </div>

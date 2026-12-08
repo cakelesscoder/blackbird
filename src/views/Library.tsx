@@ -136,7 +136,7 @@ export function Home() {
     const r = await sub("getRandomSongs", { size: 100 });
     // Analysed songs come back in a smooth running order (tempo, key, artist variety).
     const songs = await cmd.flowOrder(r.randomSongs?.song ?? []);
-    cmd.playQueue(songs, 0);
+    cmd.playQueue(songs, 0, false);
   };
   return (
     <div className="page">

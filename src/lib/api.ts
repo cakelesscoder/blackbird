@@ -305,7 +305,8 @@ export const cmd = {
 
   playerState: () => invoke<PlayerView>("player_state"),
   engineState: () => invoke<EngineSnapshot>("engine_state"),
-  playQueue: (songs: Song[], index: number) => invoke("play_queue", { songs, index }),
+  /** `ordered` (default): your order, played straight through; false for a shuffle or mix (Auto DJ mixes it). */
+  playQueue: (songs: Song[], index: number, ordered = true) => invoke("play_queue", { songs, index, ordered }),
   playIndex: (index: number) => invoke("play_index", { index }),
   queueAdd: (songs: Song[], next = false) => invoke("queue_add", { songs, next }),
   queueRemove: (index: number) => invoke("queue_remove", { index }),
@@ -508,5 +509,5 @@ export async function playShuffled(songs: Song[], limit?: number) {
     [a[i], a[j]] = [a[j], a[i]];
   }
   const pick = limit ? a.slice(0, limit) : a;
-  await cmd.playQueue(await cmd.flowOrder(pick).catch(() => pick), 0);
+  await cmd.playQueue(await cmd.flowOrder(pick).catch(() => pick), 0, false);
 }

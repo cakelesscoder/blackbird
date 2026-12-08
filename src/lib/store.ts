@@ -268,6 +268,11 @@ export async function initStore() {
   await listen<{ deck: number; loadId: number }>("deck-analysis", (e) => fetchWave(e.payload.deck, e.payload.loadId));
 }
 
+/** The big now-playing view covers the app (open and settled): what's under it needn't draw. */
+export function npCovered(): boolean {
+  return document.body.classList.contains("np-covered");
+}
+
 /** Interpolated playback position for smooth animation between 30 Hz engine events. */
 export function livePos(deck: number): number {
   const { snap, at } = useEngine.getState();

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { themeGeneration, themeVar } from "../lib/theme";
 import { cmd, MixStyleName, WAVE_BINS_PER_SEC } from "../lib/api";
-import { livePos, useApp, useEngine, useWaves } from "../lib/store";
+import { livePos, npCovered, useApp, useEngine, useWaves } from "../lib/store";
 import { coverUrl, fmtTime } from "../lib/util";
 import { Fader } from "../components/Fader";
 import { KeyChip } from "../components/KeyChip";
@@ -198,7 +198,7 @@ function Timeline({ a, b, outAt, inAt, mixSecs, onOut, onIn }: {
     let sig = "";
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
-      if (now - last < 28) return; // ~30 fps is plenty for this
+      if (now - last < 28 || npCovered()) return; // ~30 fps is plenty for this
       last = now;
       const colA = themeVar("--accent"), colB = themeVar("--accent2"), colText = themeVar("--text");
       const dpr = window.devicePixelRatio || 1;

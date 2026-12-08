@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AutoMix, cmd, DeckSnapshot, MixStyleName, Song, WAVE_BINS_PER_SEC } from "../lib/api";
-import { livePos, useApp, useEngine, useWaves } from "../lib/store";
+import { livePos, npCovered, useApp, useEngine, useWaves } from "../lib/store";
 import { searchAll } from "../lib/searchIndex";
 import { coverUrl, fmtTime, gainToKnob, knobToGain } from "../lib/util";
 import { Knob } from "../components/Panels";
@@ -227,7 +227,7 @@ function ScrollingWave({ deck }: { deck: number }) {
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
       // ~60 fps is plenty for a scrolling waveform (high-refresh screens would double the work).
-      if (now - last < 15) return;
+      if (now - last < 15 || npCovered()) return;
       last = now;
       if (gen !== themeGeneration()) {
         colors = { deck: deckColor(deck), text: cssVar("--text"), dim: cssVar("--text-faint") };
@@ -468,6 +468,7 @@ function Overview({ deck }: { deck: number }) {
     let sig: unknown[] | null = null;
     const draw = () => {
       raf = requestAnimationFrame(draw);
+      if (npCovered()) return;
       const dpr = window.devicePixelRatio || 1;
       const W = Math.floor(c.clientWidth * dpr), H = Math.floor(c.clientHeight * dpr);
       const snap = useEngine.getState().snap?.decks[deck];
@@ -800,6 +801,14 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
   const job = useApp((s) => s.stemJobs.find((j) => j.song_id === songId && j.state !== "done"));
   const dl = useApp((s) => s.stemModel);
   if (!loaded || !songId) return null;
+  // Separate every track automatically: shown whatever state the deck is in, so you can always see it.
+  const autoBtn = (
+    <button className={`stem-auto ${auto ? "on" : ""}`} onClick={async () => {
+      if (!auto && !(await ensureStemModel())) return;
+      cmd.setStemsAuto(!auto);
+    }}
+      title={auto ? "Auto: every track loaded onto a deck is separated in the background. Click to turn off." : "Separate every track loaded onto a deck automatically, in the background"}>Auto</button>
+  );
   if (has) {
     const allOn = gains.every((g) => g > 0.5);
     return (
@@ -816,6 +825,7 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
           );
         })}
         <button className={`stem all ${allOn ? "" : "on"}`} disabled={allOn} title="All stems back on" onClick={() => STEMS.forEach((_, k) => cmd.deckStem(deck, k, 1))}>All</button>
+        {autoBtn}
         {ready < 1 && <StemFill deck={deck} ready={ready} />}
       </div>
     );
@@ -830,6 +840,7 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
         <span className="dim small">{label}</span>
         {job.state !== "error" && <div className="stem-prog"><i style={{ width: `${job.progress * 100}%` }} /></div>}
         <button className="text-btn" onClick={() => (job.state === "error" ? cmd.stemsSeparate(deck) : cmd.stemsCancel(job.song_id))}>{job.state === "error" ? "Retry" : "Cancel"}</button>
+        {autoBtn}
       </div>
     );
   }
@@ -844,11 +855,7 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
   return (
     <div className="stems">
       <button className="stem-start" onClick={start} title="Split this track into vocals, drums, bass and melody (runs locally, cached afterwards)">✦ Separate stems</button>
-      <button className={`stem-auto ${auto ? "on" : ""}`} onClick={async () => {
-        if (!auto && !(await ensureStemModel())) return;
-        cmd.setStemsAuto(!auto);
-      }}
-        title={auto ? "Auto: every track loaded onto a deck is separated in the background. Click to turn off." : "Separate every track loaded onto a deck automatically, in the background"}>Auto</button>
+      {autoBtn}
     </div>
   );
 }
@@ -1305,7 +1312,7 @@ function BeatMatch() {
     const f = () => {
       raf = requestAnimationFrame(f);
       const s = useEngine.getState().snap;
-      if (!s) return;
+      if (!s || npCovered()) return;
       const [a, b] = s.decks;
       if (!a.bpm || !b.bpm || !a.loaded || !b.loaded) { setInfo((i) => (i.dBpm === null ? i : { dBpm: null, phase: null })); return; }
       const ba = a.bpm * a.rate, bb = b.bpm * b.rate;

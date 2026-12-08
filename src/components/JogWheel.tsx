@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { cmd } from "../lib/api";
-import { livePos, useEngine } from "../lib/store";
+import { livePos, npCovered, useEngine } from "../lib/store";
 import { coverUrl } from "../lib/util";
 
 /** Seconds per revolution: a 33⅓ rpm record. */
@@ -99,6 +99,7 @@ export function JogWheel({ deck, cover }: { deck: number; cover?: string }) {
     let last = NaN;
     const f = () => {
       raf = requestAnimationFrame(f);
+      if (npCovered()) return;
       const deg = ((livePos(deck) / SECS_PER_TURN) * 360) % 360;
       // Only touch the style when it moved (a stopped deck costs nothing; each change repaints).
       if (Math.abs(deg - last) < 0.25) return;
