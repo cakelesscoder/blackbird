@@ -65,6 +65,13 @@ pub(crate) fn lead(core: &Core) -> f32 {
     }
 }
 
+/// The receiver hands audio to the device `out` seconds (its reported output latency) before
+/// it's heard, so it must arrive that much earlier: a Google TV reports ~1 s, and with only
+/// the base lead every chunk came in late and it played silence.
+fn lead_for(core: &Core, out: f32) -> f32 {
+    lead(core) + (out - HEADROOM + 0.1).max(0.0)
+}
+
 /// Play the live mix on `dev` through the Sendspin receiver until stopped.
 pub(crate) fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Running, mute_local: bool, ctl: &Receiver<Ctl>) -> anyhow::Result<End> {
     let host = base.origin.trim_start_matches("http://").rsplit_once(':').map(|(h, _)| h.to_string()).context("no address")?;
@@ -111,6 +118,7 @@ pub(crate) fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Runni
     let mut config_sent = Instant::now();
     let mut playing = false;
     let mut last_ping = Instant::now();
+    let mut out_latency = 0.0f32;
     loop {
         let connected = srv.shared.connected.load(Ordering::Acquire);
         if !connected && !playing {
@@ -140,7 +148,7 @@ pub(crate) fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Runni
                 set_status(core, |s| s.volume = v);
             }
             Ok(Ctl::Resync) => {
-                srv.set_lead(lead(core));
+                srv.set_lead(lead_for(core, out_latency));
                 srv.shared.resync.store(true, Ordering::Release);
                 set_status(core, |s| s.lag = Some(srv.lead() + HEADROOM));
             }
@@ -172,20 +180,33 @@ pub(crate) fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Runni
                     return Ok(if playing { End::Done } else { End::Fallback("the receiver quit".into()) });
                 }
             }
-            (NS, "status") => match msg["state"].as_str().unwrap_or("") {
-                "playing" if !playing => {
-                    playing = true;
-                    started_playing(core, mute_local, srv.lead());
-                }
-                "error" if !playing => {
-                    let why = msg["message"].as_str().unwrap_or("error").to_string();
-                    // A failed connection is retried by the app itself; anything else is fatal.
-                    if !why.to_lowercase().contains("connection failed") {
-                        return Ok(End::Fallback(format!("the receiver failed: {why}")));
+            (NS, "status") => {
+                if let Some(ms) = msg.pointer("/syncInfo/outputLatencyMs").and_then(Value::as_f64) {
+                    out_latency = (ms as f32 / 1000.0).clamp(0.0, 5.0);
+                    let want = lead_for(core, out_latency);
+                    if (want - srv.lead()).abs() > 0.1 {
+                        srv.set_lead(want);
+                        srv.shared.resync.store(true, Ordering::Release);
+                        if playing {
+                            set_status(core, |s| s.lag = Some(want + HEADROOM));
+                        }
                     }
                 }
-                _ => {}
-            },
+                match msg["state"].as_str().unwrap_or("") {
+                    "playing" if !playing => {
+                        playing = true;
+                        started_playing(core, mute_local, srv.lead());
+                    }
+                    "error" if !playing => {
+                        let why = msg["message"].as_str().unwrap_or("error").to_string();
+                        // A failed connection is retried by the app itself; anything else is fatal.
+                        if !why.to_lowercase().contains("connection failed") {
+                            return Ok(End::Fallback(format!("the receiver failed: {why}")));
+                        }
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         }
     }
