@@ -1406,10 +1406,10 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .update-progress > span { position: relative; line-height: 22px; padding-left: 8px; }
 .popover.q-artists { top: 28px; width: 260px; max-height: min(420px, 60vh); }
 .q-artists-list { display: grid; gap: 2px; overflow: auto; min-height: 0; }
-.q-artist { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 2px 0 2px 4px; border-radius: 6px; }
-.q-artist:hover { background: var(--panel-2); }
+.q-artists-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 2px 0 2px 4px; border-radius: 6px; }
+.q-artists-row:hover { background: var(--panel-2); }
 .q-artist-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.q-artist .icon-btn:hover { color: #e56; }
+.q-artists-row .icon-btn:hover { color: #e56; }
 
 .play-modes { display: flex; align-items: center; gap: 2px; position: relative; }
 .play-modes .radio-btn { font-size: .85em; padding: 2px 6px; border-radius: 6px; opacity: .65; }
@@ -1496,16 +1496,16 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 
 /* ---------------- album shelf (cover flow browser at the top of Albums) ---------------- */
 /* Stays put at the top while the grid scrolls under it, like iTunes' cover flow browser. */
-.shelf { position: sticky; top: 0; z-index: 5; flex: none; display: flex; flex-direction: column; margin: 0 -8px; padding-top: 8px;
-  border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-solid); box-shadow: 0 10px 24px -14px rgba(0,0,0,.6);
-  background-image: radial-gradient(ellipse 55% 75% at 50% 38%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%); }
-.shelf-close { position: absolute; top: 4px; right: 4px; z-index: 1100; opacity: 0; transition: opacity .15s; }
-.shelf:hover .shelf-close { opacity: .8; }
-.shelf-close:hover { opacity: 1; }
-.shelf-resize { position: absolute; left: 0; right: 0; bottom: -4px; height: 9px; cursor: row-resize; z-index: 1100; }
-.shelf-resize::after { content: ""; position: absolute; left: calc(50% - 22px); width: 44px; top: 3px; height: 3px; border-radius: 2px; background: var(--text-faint); opacity: .35; transition: opacity .15s; }
-.shelf:hover .shelf-resize::after { opacity: .7; }
-.shelf-resize:hover::after { background: var(--accent); opacity: 1; }
+.album-shelf { position: sticky; top: 0; z-index: 5; flex: none; display: flex; flex-direction: column; padding-top: 8px;
+  border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 10px 24px -14px rgba(0,0,0,.6);
+  background: color-mix(in srgb, var(--panel-solid) 62%, transparent); backdrop-filter: blur(18px) saturate(1.2); -webkit-backdrop-filter: blur(18px) saturate(1.2); }
+.album-shelf-close { position: absolute; top: 4px; right: 4px; z-index: 1100; opacity: 0; transition: opacity .15s; }
+.album-shelf:hover .album-shelf-close { opacity: .8; }
+.album-shelf-close:hover { opacity: 1; }
+.album-shelf-resize { position: absolute; left: 0; right: 0; bottom: -4px; height: 9px; cursor: row-resize; z-index: 1100; }
+.album-shelf-resize::after { content: ""; position: absolute; left: calc(50% - 22px); width: 44px; top: 3px; height: 3px; border-radius: 2px; background: var(--text-faint); opacity: .35; transition: opacity .15s; }
+.album-shelf:hover .album-shelf-resize::after { opacity: .7; }
+.album-shelf-resize:hover::after { background: var(--accent); opacity: 1; }
 .coverflow { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; padding-bottom: 6px; }
 .cf-stage { position: relative; flex: 1; min-height: 40px; width: 100%; overflow: hidden; perspective: calc(var(--cf-size) * 6);
   perspective-origin: 50% calc(var(--cf-top) + var(--cf-size) / 2); outline: none; cursor: grab; touch-action: pan-y; user-select: none;
@@ -1534,4 +1534,4 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .cf-play { background: var(--accent); color: var(--accent-text); border-radius: 999px; width: 28px; height: 28px; }
 .cf-play:hover { filter: brightness(1.1); color: var(--accent-text); }
 .cf-scrub { flex: none; width: min(460px, 60%); margin-top: 4px; opacity: .45; transition: opacity .15s; }
-.shelf:hover .cf-scrub { opacity: 1; }
+.album-shelf:hover .cf-scrub { opacity: 1; }

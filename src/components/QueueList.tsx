@@ -303,7 +303,7 @@ function QueueArtists({ queue, idx }: { queue: Song[]; idx: number }) {
           {!artists.length && <div className="dim small">Nothing else queued.</div>}
           <div className="q-artists-list scroll">
             {artists.map((a) => (
-              <div key={a.name} className="q-artist">
+              <div key={a.name} className="q-artists-row">
                 <span className="q-artist-name" title={a.name}>{a.name}</span>
                 <span className="dim small">{a.n}</span>
                 <button className="icon-btn" title={`Remove all ${a.n} by ${a.name}`} onClick={() => remove(a)}><ITrash size={13} /></button>
