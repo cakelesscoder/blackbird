@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { cmd } from "./lib/api";
 import { PanelId, Place } from "./lib/layout";
 import { useApp, useEngine } from "./lib/store";
+import { warmSearch } from "./lib/searchIndex";
 import { Shell, useWindowSize } from "./components/Shell";
 import { PlayerBar } from "./components/PlayerBar";
 import { Sidebar } from "./components/Sidebar";
@@ -113,7 +114,7 @@ function TopBar() {
       <button className="icon-btn" disabled={!canForward} onClick={forward}><IForward size={16} /></button>
       <div className="search-box">
         <ISearch size={14} />
-        <input id="global-search" placeholder="Search artists, albums, tracks  (Ctrl+F)" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input id="global-search" placeholder="Search artists, albums, tracks  (Ctrl+F)" value={q} onFocus={() => warmSearch()} onChange={(e) => setQ(e.target.value)} />
       </div>
       <span className="spacer" />
       <UpdatePill />

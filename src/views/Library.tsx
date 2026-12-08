@@ -5,7 +5,9 @@ import { AlbumShelf } from "../components/CoverFlow";
 import { coverUrl, fmtBytes, fmtDuration } from "../lib/util";
 import { TrackTable } from "../components/TrackTable";
 import { IAlbum, IDownload, IMix, IPlay, IShuffle, ITrash } from "../components/Icons";
-import { getAlbum, getArtist, isLocal, local } from "../lib/source";
+import { getAlbum, getArtist, isLocal } from "../lib/source";
+import { searchAll } from "../lib/searchIndex";
+import { Field, field, query, score } from "../lib/fuzzy";
 import { playlists, promptText } from "../lib/playlists";
 import { ArtistLink } from "../components/Links";
 import { MetaFixDialog } from "../components/MetaFix";
@@ -666,7 +668,13 @@ type SongSort = "added" | "title" | "artist" | "album" | "genre" | "year" | "dur
 const SONG_SORTS: [SongSort, string][] = [["added", "Recently added"], ["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["genre", "Genre"], ["year", "Year"], ["duration", "Length"], ["plays", "Most played"], ["bpm", "BPM"]];
 
 /** Lower-cased search text per song, built once as songs arrive. */
-const hayOf = new WeakMap<Song, string>();
+const filterOf = new WeakMap<Song, Field[]>();
+/** Title, artist, album and genre, for the filter box (forgiving, see fuzzy.ts). */
+const filterFields = (s: Song) => {
+  let f = filterOf.get(s);
+  if (!f) { f = [field(s.title), field(s.artist), field(s.album), field(s.genre)]; filterOf.set(s, f); }
+  return f;
+};
 /** Case-insensitive, number-aware text order. */
 const byText = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
@@ -704,7 +712,6 @@ export function Songs() {
       for (let off = 0; off < 100000; off += page) {
         const r = await sub("search3", { query: "", songCount: page, songOffset: off, artistCount: 0, albumCount: 0 });
         const s = (r.searchResult3?.song ?? []) as Song[];
-        for (const x of s) hayOf.set(x, `${x.title} ${x.artist ?? ""} ${x.album ?? ""} ${x.genre ?? ""}`.toLowerCase());
         got.push(...s);
         if (!live) return;
         // Re-sorting 50k songs per page is the expensive part: publish the first page, then every ~half second.
@@ -724,11 +731,8 @@ export function Songs() {
   // Filtering 50k songs per keystroke: typing stays instant, the list catches up.
   const lagFilter = useDeferredValue(filter);
   const view = useMemo(() => {
-    const f = lagFilter.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    let v = f.length ? all.filter((s) => {
-      const hay = hayOf.get(s) ?? "";
-      return f.every((w) => hay.includes(w));
-    }) : [...all];
+    const fq = query(lagFilter);
+    let v = fq ? all.filter((s) => score(fq, filterFields(s)) > 0) : [...all];
     const c = (x?: string, y?: string) => byText.compare(x ?? "", y ?? "");
     const bpm = (s: Song) => (typeof s.bpm === "number" && s.bpm > 0 ? s.bpm : bpms?.[s.id]?.bpm ?? 0);
     const cmp: Record<SongSort, (a: Song, b: Song) => number> = {
@@ -798,17 +802,7 @@ export function Favorites() {
 }
 
 export function Search({ q }: { q: string }) {
-  const hasServer = useApp((s) => !!s.session);
-  const { data, error } = useAsync(async () => {
-    if (!q.trim()) return {};
-    // Search the server and the local library together.
-    const [srv, loc] = await Promise.all([
-      hasServer ? sub("search3", { query: q, artistCount: 12, albumCount: 24, songCount: 80 }).then((r) => r.searchResult3 ?? {}).catch(() => ({})) : Promise.resolve({}),
-      local.search(q).catch(() => ({ artist: [], album: [], song: [] })),
-    ]);
-    const s = srv as { artist?: Artist[]; album?: Album[]; song?: Song[] };
-    return { artist: [...(s.artist ?? []), ...loc.artist], album: [...(s.album ?? []), ...loc.album], song: [...(s.song ?? []), ...loc.song] };
-  }, [q, hasServer]);
+  const { data, error } = useAsync(() => searchAll(q), [q]);
   if (!data) return <div className="page"><Loading error={error} /></div>;
   const { artist = [], album = [], song = [] } = data as { artist?: Artist[]; album?: Album[]; song?: Song[] };
   return (
@@ -817,7 +811,7 @@ export function Search({ q }: { q: string }) {
       {artist.length > 0 && (
         <section className="shelf">
           <div className="shelf-head"><h2>Artists</h2></div>
-          <div className="shelf-row artist-row">{artist.map((a) => <ArtistCard key={a.id} a={a} />)}</div>
+          <div className="shelf-row">{artist.map((a) => <ArtistCard key={a.id} a={a} />)}</div>
         </section>
       )}
       {album.length > 0 && (

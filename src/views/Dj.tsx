@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { AutoMix, cmd, DeckSnapshot, MixStyleName, Song, sub, WAVE_BINS_PER_SEC } from "../lib/api";
+import { AutoMix, cmd, DeckSnapshot, MixStyleName, Song, WAVE_BINS_PER_SEC } from "../lib/api";
 import { livePos, useApp, useEngine, useWaves } from "../lib/store";
+import { searchAll } from "../lib/searchIndex";
 import { coverUrl, fmtTime, gainToKnob, knobToGain } from "../lib/util";
 import { Knob } from "../components/Panels";
 import { Fader } from "../components/Fader";
@@ -1443,7 +1444,7 @@ function Browser() {
   useEffect(() => {
     if (!q.trim()) return;
     const t = setTimeout(() => {
-      sub("search3", { query: q, songCount: 100, albumCount: 0, artistCount: 0 }).then((r) => setSongs(r.searchResult3?.song ?? []));
+      searchAll(q, { artist: 0, album: 0, song: 100 }).then((r) => setSongs(r.song));
       setTab("search");
     }, 250);
     return () => clearTimeout(t);
