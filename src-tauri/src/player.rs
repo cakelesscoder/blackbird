@@ -46,6 +46,13 @@ pub struct Song {
     pub extra: Map<String, Value>,
 }
 
+/// Marks a song radio added to the queue (kept in the song's extra fields).
+const RADIO_MARK: &str = "deckifyRadio";
+
+fn is_radio_pick(s: &Song) -> bool {
+    s.extra.get(RADIO_MARK).and_then(Value::as_bool) == Some(true)
+}
+
 /// The queue without the songs `gone` picks, keeping the one at `cur` (it's playing) whatever
 /// it is; also where that one ends up.
 fn queue_without(queue: Vec<Song>, cur: Option<usize>, gone: impl Fn(&Song) -> bool) -> (Vec<Song>, Option<usize>) {
@@ -1702,7 +1709,8 @@ impl Core {
             // Songs added meanwhile (an album or two after clearing) also make these picks stale.
             let upcoming = p.index.map_or(p.queue.len(), |i| p.queue.len().saturating_sub(i + 1));
             let still = p.queue.last().is_some_and(|s| s.id == seed.id) && upcoming < p.radio_target;
-            if !p.auto || !still || p.radio_hold {
+            // Loop was switched on while the batch was being picked: the queue loops as it is.
+            if !p.auto || !still || p.radio_hold || p.repeat != Repeat::Off {
                 // Free the seed so the radio can look again once the queue runs short.
                 p.radio_seed = None;
                 return;
@@ -1740,8 +1748,13 @@ impl Core {
                 picks = ordered;
             }
             let mut p = self.player.lock();
-            if p.queue.last().map(|s| &s.id) != from.as_ref().map(|s| &s.id) {
-                return; // the queue changed meanwhile
+            if p.queue.last().map(|s| &s.id) != from.as_ref().map(|s| &s.id) || p.repeat != Repeat::Off {
+                p.radio_seed = None;
+                return; // the queue changed meanwhile, or loop went on
+            }
+            // Marked as radio's, so switching loop on can take back the ones not played yet.
+            for s in &mut picks {
+                s.extra.insert(RADIO_MARK.into(), Value::Bool(true));
             }
             p.queue.extend(picks.iter().cloned());
             self.revalidate_next(&mut p);
@@ -2928,6 +2941,23 @@ impl Core {
             let mut p = self.player.lock();
             p.repeat = Repeat::parse(mode);
             p.settings.repeat = mode.to_string();
+            // Loop on: what you queued loops, not radio's picks after it. The ones still to come
+            // go (ones already played stay where they are).
+            if p.repeat != Repeat::Off {
+                let start = p.index.map_or(0, |i| i + 1).min(p.queue.len());
+                let before = p.queue.len();
+                let mut k = 0;
+                p.queue.retain(|s| {
+                    k += 1;
+                    k <= start || !is_radio_pick(s)
+                });
+                if p.queue.len() != before {
+                    p.radio_seed = None;
+                    if let Some(orig) = &mut p.unshuffled {
+                        orig.retain(|s| !is_radio_pick(s));
+                    }
+                }
+            }
             self.revalidate_next(&mut p);
         }
         self.save_settings();
