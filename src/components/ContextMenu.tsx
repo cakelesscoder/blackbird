@@ -191,7 +191,7 @@ export function ContextMenu() {
 
       <div className="sep" />
       {serverSongs && (m.album || m.playlist || m.artist ? (
-        <Item icon={<IDownload size={14} />} onClick={withSongs((s) => cmd.downloadSongs(s).then(() => toast(`Downloading ${s.length} tracks`)))}>Download</Item>
+        <Item icon={<IDownload size={14} />} onClick={withSongs((s) => cmd.downloadSongs(s, m.album ? { kind: "album", id: m.album.id, name: m.album.name, cover_art: s.find((x) => x.coverArt)?.coverArt } : m.playlist ? { kind: "playlist", id: m.playlist.id, name: m.playlist.name } : undefined).then(() => toast(`Downloading ${s.length} tracks`)))}>Download</Item>
       ) : !allDownloaded ? (
         <Item icon={<IDownload size={14} />} onClick={act(() => cmd.downloadSongs(songs).then(() => toast(`Downloading ${songs.length > 1 ? songs.length + " tracks" : `"${songs[0].title}"`}`)))}>
           Download{songs.length > 1 ? ` ${songs.length}` : ""}

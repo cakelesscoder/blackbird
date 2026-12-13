@@ -2,9 +2,10 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Album, Artist, cmd, playShuffled, Playlist, Song, startRadio, sub } from "../lib/api";
 import { mixIntoQueue, useApp } from "../lib/store";
 import { AlbumShelf } from "../components/CoverFlow";
-import { coverUrl, fmtBytes, fmtDuration } from "../lib/util";
+import { coverUrl, fmtDuration } from "../lib/util";
 import { TrackTable } from "../components/TrackTable";
-import { IAlbum, IDownload, IMix, IPlay, IShuffle, ITrash } from "../components/Icons";
+import { IAlbum, IMix, IPlay, IShuffle } from "../components/Icons";
+import { DownloadButton } from "./Downloads";
 import { getAlbum, getArtist, isLocal } from "../lib/source";
 import { searchAll } from "../lib/searchIndex";
 import { Field, field, query, score } from "../lib/fuzzy";
@@ -524,28 +525,6 @@ function DiscoAlbum({ a }: { a: Album }) {
   );
 }
 
-function DownloadButton({ songs }: { songs: Song[] }) {
-  const downloads = useApp((s) => s.downloads);
-  const progress = useApp((s) => s.progress);
-  const toast = useApp((s) => s.toast);
-  const have = songs.filter((s) => downloads.has(s.id)).length;
-  const pending = songs.filter((s) => progress.some((p) => p.id === s.id && p.state !== "error" && p.state !== "done")).length;
-  if (songs.length && have === songs.length) {
-    return (
-      <button className="btn" title="Downloaded; click to remove" onClick={async () => {
-        for (const s of songs) await cmd.deleteDownload(s.id);
-        useApp.getState().refreshDownloads();
-        toast("Removed downloads");
-      }}><IDownload size={14} /> Downloaded</button>
-    );
-  }
-  return (
-    <button className="btn" disabled={pending > 0} onClick={() => cmd.downloadSongs(songs).then(() => toast(`Downloading ${songs.length - have} tracks`))}>
-      <IDownload size={14} /> {pending > 0 ? `Downloading ${have}/${songs.length}` : have > 0 ? `Download rest (${songs.length - have})` : "Download"}
-    </button>
-  );
-}
-
 export function AlbumView({ id }: { id: string }) {
   const go = useApp((s) => s.go);
   const { data, error } = useAsync(() => getAlbum(id), [id]);
@@ -573,7 +552,7 @@ export function AlbumView({ id }: { id: string }) {
             </button>
             <button className="btn" onClick={() => cmd.queueAdd(songs)}>Add to queue</button>
             <button className="btn" onClick={() => mixIntoQueue(songs)} title="Spread these songs through the rest of the queue">Mix into queue</button>
-            {!isLocal(id) && <DownloadButton songs={songs} />}
+            {!isLocal(id) && <DownloadButton songs={songs} target={{ kind: "album", id, name: data.name, cover_art: data.coverArt }} />}
             <AnalyseButton songs={songs} />
             {!isLocal(id) && <button className="btn" onClick={() => setFixing(true)} title="Compare this album with MusicBrainz and fix its tags, dates, genres and cover in the files">Fix metadata</button>}
           </div>
@@ -647,7 +626,7 @@ export function PlaylistView({ id }: { id: string }) {
           <div className="hero-actions">
             <button className="btn accent" disabled={!songs.length} onClick={() => cmd.playQueue(songs, 0)}><IPlay size={14} /> Play</button>
             <button className="btn" disabled={!songs.length} onClick={() => playShuffled(songs)}><IShuffle size={14} /> Shuffle</button>
-            {songs.length > 0 && <DownloadButton songs={songs} />}
+            {songs.length > 0 && <DownloadButton songs={songs} target={{ kind: "playlist", id, name: data.name, cover_art: data.coverArt }} />}
             {songs.length > 0 && <AnalyseButton songs={songs} />}
             <button className="btn" onClick={(e) => playlistMenu(e, data)}>More…</button>
           </div>
@@ -831,53 +810,3 @@ export function Search({ q }: { q: string }) {
   );
 }
 
-export function Downloads() {
-  const downloads = useApp((s) => s.downloads);
-  const progress = useApp((s) => s.progress);
-  const [dir, setDir] = useState("");
-  useEffect(() => { cmd.downloadsDir().then(setDir); }, []);
-  const entries = useMemo(() => [...downloads.values()], [downloads]);
-  const songs = entries.map((e) => e.song);
-  const total = entries.reduce((a, e) => a + e.size, 0);
-  const active = progress.filter((p) => p.state !== "done");
-  return (
-    <div className="page">
-      <div className="page-head">
-        <h1>Downloads</h1>
-        <span className="dim">{entries.length} tracks · {fmtBytes(total)} · {dir}</span>
-        <span className="spacer" />
-        {songs.length > 0 && <button className="btn accent" onClick={() => cmd.playQueue(songs, 0)}><IPlay size={14} /> Play all</button>}
-      </div>
-      {active.length > 0 && (
-        <section className="shelf">
-          <div className="shelf-head"><h2>In progress</h2></div>
-          <div className="dl-list">
-            {active.map((p) => (
-              <div key={p.id} className={`dl-row ${p.state}`}>
-                <span className="dl-title">{p.title}</span>
-                <div className="dl-bar"><i style={{ width: `${p.total ? (p.received / p.total) * 100 : p.state === "queued" ? 0 : 50}%` }} /></div>
-                <span className="dim small">{p.state === "error" ? p.error : p.state === "queued" ? "Queued" : `${fmtBytes(p.received)}${p.total ? " / " + fmtBytes(p.total) : ""}`}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-      <section className="shelf">
-        {songs.length ? (
-          <>
-            <TrackTable songs={songs} />
-            <div className="row" style={{ marginTop: 12 }}>
-              <button className="btn danger" onClick={async () => {
-                if (!confirm(`Delete all ${songs.length} downloaded tracks from disk?`)) return;
-                for (const s of songs) await cmd.deleteDownload(s.id);
-                useApp.getState().refreshDownloads();
-              }}><ITrash size={14} /> Delete all</button>
-            </div>
-          </>
-        ) : (
-          <div className="empty-note">Nothing downloaded yet. Use the Download button on an album or playlist, or right-click tracks. Downloads play offline.</div>
-        )}
-      </section>
-    </div>
-  );
-}

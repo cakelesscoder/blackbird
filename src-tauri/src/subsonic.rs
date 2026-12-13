@@ -80,8 +80,16 @@ impl Subsonic {
         u.into()
     }
 
-    pub fn stream_url(&self, id: &str) -> String {
-        self.url("stream", &[("id".into(), id.into()), ("format".into(), "raw".into())])
+    /// The original file (`kbps` None), or the server's MP3 transcode at that bitrate.
+    pub fn stream_url_at(&self, id: &str, kbps: Option<u32>) -> String {
+        match kbps {
+            None => self.url("stream", &[("id".into(), id.into()), ("format".into(), "raw".into())]),
+            Some(k) => self.url("stream", &[("id".into(), id.into()), ("format".into(), "mp3".into()), ("maxBitRate".into(), k.to_string())]),
+        }
+    }
+
+    pub fn cover_url(&self, id: &str, size: u32) -> String {
+        self.url("getCoverArt", &[("id".into(), id.into()), ("size".into(), size.to_string())])
     }
 
     pub fn download_url(&self, id: &str) -> String {
@@ -94,7 +102,12 @@ impl Subsonic {
             .get(self.url(endpoint, params))
             .send()
             .await
-            .with_context(|| format!("couldn't reach {}", self.session.url))?;
+            .map_err(|e| {
+                let e = anyhow::Error::new(e).context(format!("couldn't reach {}", self.session.url));
+                crate::netstate::report_err(&e);
+                e
+            })?;
+        crate::netstate::report_ok();
         let status = resp.status();
         let mut v: Value = resp.json().await.with_context(|| format!("bad response from server ({status})"))?;
         let r = v

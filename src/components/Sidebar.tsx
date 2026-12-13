@@ -26,7 +26,7 @@ export function Sidebar() {
   const route = useApp((s) => s.route);
   const go = useApp((s) => s.go);
   const dj = useApp((s) => s.player?.dj_mode);
-  const active = useApp((s) => s.progress.filter((p) => p.state !== "error").length);
+  const active = useApp((s) => s.dl.items.filter((p) => p.state !== "error" && p.state !== "done").length);
   const server = useApp((s) => !!s.session);
   const playlists = useApp((s) => s.playlists);
   const genreFocus = useApp((s) => !!s.player?.genre_focus);

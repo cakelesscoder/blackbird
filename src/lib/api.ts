@@ -92,6 +92,12 @@ export interface PlayerView {
   auto: boolean;
   active: number;
   deck_songs: [Song | null, Song | null];
+  /** Where each deck's audio came from. */
+  deck_sources: [SourceInfo | null, SourceInfo | null];
+  /** "auto" | "original" | a bitrate the server transcodes to. */
+  stream_quality: string;
+  /** What downloads are saved as: "original" | a bitrate. */
+  download_quality: string;
   crossfade: number;
   /** Mix length Auto DJ actually uses (crossfade, or automatic ~16 s in DJ mode; 0 = gapless). */
   mix_secs: number;
@@ -278,19 +284,67 @@ export interface PadSnap {
 export const BANK_PADS = 8;
 export const PAD_BANKS = 4;
 
+export interface SourceInfo {
+  kind: "file" | "download" | "stream";
+  /** Transcoded to MP3 at this bitrate (null: the original file). */
+  kbps: number | null;
+  format: string | null;
+}
+
 export interface DownloadEntry {
   path: string;
   size: number;
   song: Song;
+  /** "original" or the bitrate it was transcoded to. */
+  quality: string;
 }
 
 export interface DownloadProgress {
   id: string;
   title: string;
-  state: "queued" | "downloading" | "done" | "error";
+  artist?: string;
+  state: "queued" | "downloading" | "waiting" | "done" | "error";
   received: number;
   total: number;
   error?: string;
+  quality: string;
+  collection?: string;
+}
+
+export interface DownloadStatus {
+  items: DownloadProgress[];
+  paused: boolean;
+  offline: boolean;
+  /** Bytes per second. */
+  speed: number;
+  /** Bytes still to come. */
+  remaining: number;
+  done: number;
+  total: number;
+}
+
+/** Downloads kept together: an album, a playlist, or single songs. */
+export interface DownloadCollection {
+  key: string;
+  kind: "album" | "playlist" | "songs";
+  name: string;
+  cover_art?: string | null;
+  song_ids: string[];
+  quality: string;
+  sync: boolean;
+  added: number;
+  have: number;
+  bytes: number;
+}
+
+export interface DownloadTarget { kind: "album" | "playlist" | "songs"; id?: string; name: string; cover_art?: string | null }
+
+export interface NetState {
+  offline: boolean;
+  /** You turned offline mode on. */
+  forced: boolean;
+  /** Measured speed to the server, kbit/s. */
+  kbps: number | null;
 }
 
 // ---------- commands ----------
@@ -438,11 +492,26 @@ export const cmd = {
   tempoVote: (song: Song, detected: number, chosen: number | null) => invoke("tempo_vote", { song, detected, chosen }),
   getWaveform: (deck: number) => invoke<ArrayBuffer>("get_waveform", { deck }),
 
-  downloadSongs: (songs: Song[]) => invoke("download_songs", { songs }),
+  /** `quality`: "original" or a bitrate (default: the download quality setting). */
+  downloadSongs: (songs: Song[], target?: DownloadTarget, quality?: string) => invoke("download_songs", { songs, target: target ?? null, quality: quality ?? null }),
   listDownloads: () => invoke<DownloadEntry[]>("list_downloads"),
-  downloadProgress: () => invoke<DownloadProgress[]>("download_progress"),
+  downloadCollections: () => invoke<DownloadCollection[]>("download_collections"),
+  downloadProgress: () => invoke<DownloadStatus>("download_progress"),
   deleteDownload: (id: string) => invoke("delete_download", { id }),
+  removeDownloadCollection: (key: string) => invoke("remove_download_collection", { key }),
+  downloadsPause: (on: boolean) => invoke("downloads_pause", { on }),
+  downloadsCancel: (key?: string) => invoke("downloads_cancel", { key: key ?? null }),
+  downloadsRetry: () => invoke("downloads_retry"),
+  downloadCollectionQuality: (key: string, quality: string) => invoke("download_collection_quality", { key, quality }),
+  downloadCollectionSync: (key: string, on: boolean) => invoke("download_collection_sync", { key, on }),
+  downloadsSync: () => invoke<number>("downloads_sync"),
+  downloadsStorage: () => invoke<{ dir: string; used: number; free: number | null }>("downloads_storage"),
+  downloadCoverIds: () => invoke<string[]>("download_cover_ids"),
   downloadsDir: () => invoke<string>("downloads_dir"),
+  networkState: () => invoke<NetState>("network_state"),
+  setOfflineMode: (on: boolean) => invoke("set_offline_mode", { on }),
+  setStreamQuality: (quality: string) => invoke("set_stream_quality", { quality }),
+  setDownloadQuality: (quality: string) => invoke("set_download_quality", { quality }),
 
   lyrics: (song: Song, online: boolean, refresh = false) => invoke<Lyrics>("lyrics", { song, online, refresh }),
   shareStart: () => invoke<ShareStatus>("share_start"),
