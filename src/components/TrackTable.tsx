@@ -33,6 +33,8 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
     return p ? p.deck_songs[p.active]?.id : undefined;
   });
   const downloads = useApp((s) => s.downloads);
+  // Offline, only downloaded (and local) songs can play: the rest are dimmed.
+  const offline = useApp((s) => s.net.offline);
   // DJ mode: BPM and key columns (what's been detected before, else the file's BPM tag).
   const dj = useApp((s) => s.player?.dj_mode ?? false);
   const [info, setInfo] = useState<Record<string, { bpm: number | null; key: [number, boolean] | null }>>({});
@@ -241,7 +243,8 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
           return (
             <div
               key={`${s.id}-${r.i}`}
-              className={`tr ${sel.has(r.i) ? "sel" : ""} ${isPlaying ? "playing" : ""}`}
+              className={`tr ${sel.has(r.i) ? "sel" : ""} ${isPlaying ? "playing" : ""} ${offline && !downloads.has(s.id) && !s.id.startsWith("lt-") ? "unavail" : ""}`}
+              title={offline && !downloads.has(s.id) && !s.id.startsWith("lt-") ? "Not downloaded: plays when you're back online" : undefined}
               style={{ top }}
               onClick={(e) => click(e, r.i)}
               onDoubleClick={() => cmd.playQueue(songs, r.i)}

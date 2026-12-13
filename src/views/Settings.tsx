@@ -12,6 +12,7 @@ import { TempoCheckDialog } from "../components/TempoCheck";
 import { resetNavOrder } from "../components/Sidebar";
 import { MidiSettings } from "./Midi";
 import { IntegrationsCard } from "./Integrations";
+import { DL_QUALITIES, STREAM_QUALITIES } from "./Downloads";
 
 export function Settings() {
   const t = useTheme();
@@ -243,6 +244,8 @@ export function Settings() {
           </label>
         </section>
       )}
+
+      {player && session && <StreamingSettings />}
 
       <UpdatesSettings />
 
@@ -528,5 +531,53 @@ function Transparency({ slider }: { slider: SliderFn }) {
         </>
       )}
     </>
+  );
+}
+
+/** Streaming quality (with Auto), download quality, offline mode. */
+function StreamingSettings() {
+  const player = useApp((s) => s.player)!;
+  const net = useApp((s) => s.net);
+  const go = useApp((s) => s.go);
+  const kbps = net.kbps;
+  // What Auto picks now for a lossless file (the same rule as the player: 3x headroom).
+  const autoNow = kbps == null ? null : kbps >= 3000 ? "originals" : ([320, 192, 128].find((t) => kbps >= t * 3) ?? 64) + " kbps MP3";
+  const speed = kbps == null ? null : kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbit/s` : `${Math.round(kbps)} kbit/s`;
+  return (
+    <section className="set-card">
+      <h2>Streaming & offline</h2>
+      <div className="set-row">
+        <span title="Your server converts songs to MP3 on the fly when asked: less data on a slow or metered connection">Streaming quality</span>
+        <div className="seg">
+          {STREAM_QUALITIES.map((o) => (
+            <button key={o.q} title={o.detail} className={player.stream_quality === o.q ? "on" : ""} onClick={() => cmd.setStreamQuality(o.q)}>{o.name}</button>
+          ))}
+        </div>
+      </div>
+      <p className="dim small set-note">
+        {player.stream_quality === "auto"
+          ? speed
+            ? `Connection to your server: ${speed}, so Auto streams ${autoNow}. It re-measures as you listen and download.`
+            : "Auto times the start of each song while it has no recent measurement, and switches to a smaller MP3 if the original can't keep up."
+          : player.stream_quality === "original"
+            ? "Always the original file. FLAC needs about 1 Mbit/s to keep up."
+            : `Songs above ${player.stream_quality} kbps are converted to MP3 by your server (it needs ffmpeg, which Navidrome normally has). Smaller files play as they are.`}
+        {" "}Downloaded songs always play from disk.
+      </p>
+      <div className="set-row">
+        <span>Download as</span>
+        <div className="seg">
+          {DL_QUALITIES.map((o) => (
+            <button key={o.q} title={o.detail} className={player.download_quality === o.q ? "on" : ""} onClick={() => cmd.setDownloadQuality(o.q)}>{o.name}</button>
+          ))}
+        </div>
+      </div>
+      <p className="dim small set-note">{DL_QUALITIES.find((o) => o.q === player.download_quality)?.detail}. The arrow next to any Download button picks another for that album.</p>
+      <label className="set-row check">
+        <input type="checkbox" checked={net.forced} onChange={(e) => cmd.setOfflineMode(e.target.checked)} />
+        <span>Offline mode <span className="dim small">(only downloads play and the library shows what's downloaded; nothing streams. Deckify also switches to this by itself when it can't reach your server.)</span></span>
+      </label>
+      <div className="set-row"><span /><button className="text-btn" onClick={() => go({ name: "downloads" })}>Manage downloads →</button></div>
+    </section>
   );
 }

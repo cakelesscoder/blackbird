@@ -8,7 +8,7 @@ use tauri::State;
 use crate::audio::analysis::WAVE_BINS_PER_SEC;
 use crate::audio::engine::EngineSnapshot;
 use crate::config;
-use crate::downloads::{Entry, Progress};
+use crate::downloads::{CollectionView, Entry, Status as DlStatus, Storage, Target};
 use crate::player::{Core, PlayerView, Song};
 use crate::subsonic::{Session, Subsonic};
 
@@ -615,10 +615,13 @@ pub fn waveform_rate() -> usize {
 
 // ---------- downloads ----------
 
+/// `quality`: "original" or a bitrate (None: the download quality setting). `target`: the
+/// album / playlist they're from (None: single songs).
 #[tauri::command]
-pub fn download_songs(core: S<'_>, app: tauri::AppHandle, songs: Vec<Song>) -> R<()> {
+pub fn download_songs(core: S<'_>, app: tauri::AppHandle, songs: Vec<Song>, quality: Option<String>, target: Option<Target>) -> R<()> {
     let api = core.api.read().clone().ok_or("not connected")?;
-    core.downloads.enqueue(app, api, songs);
+    let q = quality.unwrap_or_else(|| core.player.lock().settings.download_quality.clone());
+    core.downloads.enqueue(app, api, songs, &q, target);
     Ok(())
 }
 
@@ -628,8 +631,13 @@ pub fn list_downloads(core: S<'_>) -> Vec<Entry> {
 }
 
 #[tauri::command]
-pub fn download_progress(core: S<'_>) -> Vec<Progress> {
-    core.downloads.progress()
+pub fn download_collections(core: S<'_>) -> Vec<CollectionView> {
+    core.downloads.collections()
+}
+
+#[tauri::command]
+pub fn download_progress(core: S<'_>) -> DlStatus {
+    core.downloads.status()
 }
 
 #[tauri::command]
@@ -638,8 +646,82 @@ pub fn delete_download(core: S<'_>, id: String) -> R<()> {
 }
 
 #[tauri::command]
+pub fn remove_download_collection(core: S<'_>, app: tauri::AppHandle, key: String) {
+    core.downloads.remove_collection(&app, &key)
+}
+
+#[tauri::command]
+pub fn downloads_pause(core: S<'_>, app: tauri::AppHandle, on: bool) {
+    core.downloads.set_paused(&app, on)
+}
+
+#[tauri::command]
+pub fn downloads_cancel(core: S<'_>, app: tauri::AppHandle, key: Option<String>) {
+    core.downloads.cancel(&app, key.as_deref())
+}
+
+#[tauri::command]
+pub fn downloads_retry(core: S<'_>, app: tauri::AppHandle) -> R<()> {
+    let api = core.api.read().clone().ok_or("not connected")?;
+    core.downloads.retry(app, api);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn download_collection_quality(core: S<'_>, app: tauri::AppHandle, key: String, quality: String) -> R<()> {
+    let api = core.api.read().clone().ok_or("not connected")?;
+    core.downloads.set_quality(app, api, &key, &quality);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn download_collection_sync(core: S<'_>, key: String, on: bool) {
+    core.downloads.set_sync(&key, on)
+}
+
+/// Bring synced playlists up to date; returns how many songs were added.
+#[tauri::command]
+pub async fn downloads_sync(core: S<'_>, app: tauri::AppHandle) -> R<usize> {
+    let api = core.api.read().clone().ok_or("not connected")?;
+    let dl = core.downloads.clone();
+    dl.sync(app, api).await.map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn downloads_storage(core: S<'_>) -> Storage {
+    core.downloads.storage()
+}
+
+#[tauri::command]
+pub fn download_cover_ids(core: S<'_>) -> Vec<String> {
+    core.downloads.cover_ids()
+}
+
+#[tauri::command]
 pub fn downloads_dir(core: S<'_>) -> String {
     core.downloads.root.display().to_string()
+}
+
+// ---------- network / quality ----------
+
+#[tauri::command]
+pub fn network_state() -> crate::netstate::NetView {
+    crate::netstate::view()
+}
+
+#[tauri::command]
+pub fn set_offline_mode(core: S<'_>, on: bool) {
+    core.set_offline_mode(on)
+}
+
+#[tauri::command]
+pub fn set_stream_quality(core: S<'_>, quality: String) {
+    core.set_stream_quality(&quality)
+}
+
+#[tauri::command]
+pub fn set_download_quality(core: S<'_>, quality: String) {
+    core.set_download_quality(&quality)
 }
 
 // ---------- local library ----------

@@ -26,6 +26,7 @@ use crate::audio::engine::{octave_ratio, Engine, EngineSnapshot, MixStyle};
 use crate::audio::net;
 use crate::config::{self, Settings};
 use crate::downloads::Downloads;
+use crate::netstate;
 use crate::library::Library;
 use crate::subsonic::Subsonic;
 
@@ -45,6 +46,20 @@ pub struct Song {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+/// Where a deck's audio comes from.
+#[derive(Clone, Debug, Serialize)]
+pub struct SourceInfo {
+    /// "file" (local library) | "download" | "stream"
+    pub kind: &'static str,
+    /// Transcoded to MP3 at this bitrate (None: the original file).
+    pub kbps: Option<u32>,
+    /// The format played (FLAC, MP3, ...).
+    pub format: Option<String>,
+}
+
+/// Why a song was passed over while offline (not a failure worth a toast each).
+const OFFLINE_SKIP: &str = "not downloaded (offline)";
 
 /// Marks a song radio added to the queue (kept in the song's extra fields).
 const RADIO_MARK: &str = "deckifyRadio";
@@ -150,6 +165,8 @@ pub struct Player {
     pub auto: bool,
     pub active: usize,
     pub deck_song: [Option<Song>; 2],
+    /// Where each deck's audio came from (a download, a stream and at what quality).
+    pub deck_source: [Option<SourceInfo>; 2],
     deck_load: [u64; 2],
     deck_cancel: [Option<Arc<AtomicBool>>; 2],
     next_load_id: u64,
@@ -229,6 +246,11 @@ pub struct PlayerView {
     pub auto: bool,
     pub active: usize,
     pub deck_songs: [Option<Song>; 2],
+    pub deck_sources: [Option<SourceInfo>; 2],
+    /// "auto" | "original" | a bitrate ("320", "192", "128", "64").
+    pub stream_quality: String,
+    /// What downloads are saved as: "original" | a bitrate.
+    pub download_quality: String,
     pub crossfade: f32,
     /// The mix length Auto DJ actually uses (crossfade, or the automatic length in DJ mode).
     pub mix_secs: f64,
@@ -419,6 +441,7 @@ impl Player {
             auto: true,
             active: 0,
             deck_song: [None, None],
+            deck_source: [None, None],
             deck_load: [0; 2],
             deck_cancel: [None, None],
             next_load_id: 1,
@@ -465,6 +488,9 @@ impl Player {
             auto: self.auto,
             active: self.active,
             deck_songs: self.deck_song.clone(),
+            deck_sources: self.deck_source.clone(),
+            stream_quality: self.settings.stream_quality.clone(),
+            download_quality: self.settings.download_quality.clone(),
             crossfade: self.settings.crossfade,
             mix_secs: self.mix_secs(),
             sync_mix: self.settings.sync_mix,
@@ -1005,17 +1031,64 @@ impl Core {
 
     /// Open a song's audio: a local file or download if there is one, else the server stream.
     fn open_song(&self, song: &Song, cancel: &Arc<AtomicBool>) -> anyhow::Result<(Box<dyn MediaSource>, Option<String>)> {
-        let local = self.local.path_of(&song.id).or_else(|| self.downloads.local_path(&song.id));
+        self.open_song_src(song, cancel).map(|(m, e, _)| (m, e))
+    }
+
+    /// `open_song`, and where the audio comes from (shown by the player).
+    fn open_song_src(&self, song: &Song, cancel: &Arc<AtomicBool>) -> anyhow::Result<(Box<dyn MediaSource>, Option<String>, SourceInfo)> {
+        let local = self.local.path_of(&song.id).map(|p| (p, "file")).or_else(|| self.downloads.local_path(&song.id).map(|p| (p, "download")));
         if song.id.starts_with("lt-") && local.is_none() {
             anyhow::bail!("file is missing from your local library (moved or deleted?)");
         }
-        Ok(match &local {
-            Some(path) => (Box::new(std::fs::File::open(path)?), path.extension().and_then(|e| e.to_str()).map(str::to_string)),
-            None => {
-                let url = self.api.read().as_ref().map(|a| a.stream_url(&song.id)).ok_or_else(|| anyhow::anyhow!("not connected to a server"))?;
-                (Box::new(net::open(&url, cancel.clone())?), song.suffix.clone())
+        if let Some((path, kind)) = local {
+            let ext = path.extension().and_then(|e| e.to_str()).map(str::to_string);
+            let kbps = (kind == "download").then(|| self.downloads.entry_kbps(&song.id)).flatten();
+            return Ok((Box::new(std::fs::File::open(&path)?), ext.clone(), SourceInfo { kind, kbps, format: ext.map(|e| e.to_ascii_uppercase()) }));
+        }
+        if netstate::is_offline() {
+            anyhow::bail!("{OFFLINE_SKIP}");
+        }
+        let api = self.api.read().clone().ok_or_else(|| anyhow::anyhow!("not connected to a server"))?;
+        let setting = self.player.lock().settings.stream_quality.clone();
+        let kbps = netstate::resolve(&setting, song);
+        let probe = setting == "auto" && kbps.is_none() && netstate::kbps().is_none() && netstate::worth_transcoding(song, netstate::TIERS[0]);
+        let (reader, kbps) = if probe {
+            // No recent measurement: start on the original and time the first second of it; if
+            // it arrives too slowly to stay ahead of playback, switch to a transcode.
+            let r = net::open(&api.stream_url_at(&song.id, None), cancel.clone())?;
+            let need = netstate::song_kbps(song) as f64 * 3.0;
+            let rate = r.probe_kbps((need * 125.0) as u64, Duration::from_millis(1500));
+            match rate.and_then(|k| {
+                netstate::note_probe(k);
+                netstate::auto_kbps(song, k)
+            }) {
+                Some(k) if !cancel.load(Ordering::Relaxed) => {
+                    r.abort();
+                    (self.open_transcode(&api, song, k, cancel)?, Some(k))
+                }
+                _ => (r, None),
             }
-        })
+        } else if let Some(k) = kbps {
+            (self.open_transcode(&api, song, k, cancel)?, Some(k))
+        } else {
+            (net::open(&api.stream_url_at(&song.id, None), cancel.clone())?, None)
+        };
+        let ext = reader.ext_hint().map(str::to_string).or_else(|| song.suffix.clone());
+        let transcoded = kbps.is_some() && reader.ext_hint() == Some("mp3");
+        let info = SourceInfo { kind: "stream", kbps: if transcoded { kbps } else { None }, format: ext.as_ref().map(|e| e.to_ascii_uppercase()) };
+        Ok((Box::new(reader), ext, info))
+    }
+
+    /// The server's MP3 transcode of a song; the original if the server can't transcode.
+    fn open_transcode(&self, api: &crate::subsonic::Subsonic, song: &Song, kbps: u32, cancel: &Arc<AtomicBool>) -> anyhow::Result<net::NetReader> {
+        match net::open(&api.stream_url_at(&song.id, Some(kbps)), cancel.clone()) {
+            Ok(r) => Ok(r),
+            Err(e) if netstate::is_unreachable(&e) => Err(e),
+            Err(e) => {
+                eprintln!("transcode failed for {} ({e:#}); streaming the original", song.title);
+                net::open(&api.stream_url_at(&song.id, None), cancel.clone())
+            }
+        }
     }
 
     /// The cached analysis of a song, brought up to date for the current detector where that
@@ -1291,7 +1364,7 @@ impl Core {
 
     fn load_thread(self: Arc<Self>, deck: usize, song: Song, load_id: u64, cancel: Arc<AtomicBool>) {
         let result = (|| -> anyhow::Result<()> {
-            let (source, ext) = self.open_song(&song, &cancel)?;
+            let (source, ext, src) = self.open_song_src(&song, &cancel)?;
             let me = self.clone();
             let song_for_ready = song.clone();
             let buf = decode_progressive(source, ext.as_deref(), song.duration, cancel.clone(), move |buf| {
@@ -1303,6 +1376,7 @@ impl Core {
                 let mode = p.settings.normalize.clone();
                 let known = me.norm_gain(&song_for_ready, &mode);
                 p.deck_song[deck] = Some(song_for_ready);
+                p.deck_source[deck] = Some(src.clone());
                 // With Auto on, every track on a deck (the ones put back at startup too); and a
                 // separation that was still going when Deckify last closed carries on, as yours if
                 // you'd asked for it.
@@ -1359,17 +1433,32 @@ impl Core {
                 return;
             }
             eprintln!("load failed for {}: {e:#}", song.title);
+            let offline_skip = e.to_string() == OFFLINE_SKIP;
             {
                 let mut p = self.player.lock();
                 p.bad.insert(song.id.clone());
-                if p.takeover.as_ref().is_some_and(|t| t.load_id == load_id) {
-                    p.takeover = None;
+                if let Some(t) = p.takeover.take_if(|t| t.load_id == load_id) {
+                    // Offline and you picked a song that isn't downloaded: play the next one that is.
+                    if offline_skip {
+                        let n = p.queue.len();
+                        let next = (t.index + 1..n).find(|&j| {
+                            let id = &p.queue[j].id;
+                            !p.bad.contains(id) && (self.downloads.local_path(id).is_some() || self.local.path_of(id).is_some())
+                        });
+                        if let Some(j) = next {
+                            self.start_index_locked(&mut p, j);
+                        }
+                    }
                 }
                 if p.preload.as_ref().is_some_and(|t| t.load_id == load_id) {
                     p.preload = None;
                 }
             }
-            self.toast(format!("Couldn't play \"{}\": {e}", song.title));
+            if !offline_skip {
+                self.toast(format!("Couldn't play \"{}\": {e}", song.title));
+            } else if netstate::first_skip_notice() {
+                self.toast("Offline: skipping songs that aren't downloaded");
+            }
         }
     }
 
@@ -1607,6 +1696,36 @@ impl Core {
         self.revalidate_next(&mut p);
         drop(p);
         self.save_settings();
+        self.emit_player();
+    }
+
+    pub fn set_stream_quality(&self, q: &str) {
+        self.player.lock().settings.stream_quality = q.to_string();
+        self.save_settings();
+        self.emit_player();
+    }
+
+    pub fn set_download_quality(&self, q: &str) {
+        self.player.lock().settings.download_quality = q.to_string();
+        self.save_settings();
+        self.emit_player();
+    }
+
+    /// Offline mode (you chose it): play only downloads; downloads wait until it's off.
+    pub fn set_offline_mode(&self, on: bool) {
+        self.player.lock().settings.offline_mode = on;
+        self.save_settings();
+        netstate::set_forced(on);
+        if !on {
+            // Songs skipped while offline can play again.
+            self.player.lock().bad.clear();
+        }
+        self.emit_player();
+    }
+
+    /// The server can be reached again: songs passed over while offline can play.
+    pub fn back_online(&self) {
+        self.player.lock().bad.clear();
         self.emit_player();
     }
 
@@ -2489,15 +2608,7 @@ impl Core {
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<()> {
                 let cancel = Arc::new(AtomicBool::new(false));
-                let local = me.local.path_of(&song.id).or_else(|| me.downloads.local_path(&song.id));
-                let (source, ext): (Box<dyn MediaSource>, Option<String>) = match &local {
-                    Some(p) => (Box::new(std::fs::File::open(p)?), p.extension().and_then(|e| e.to_str()).map(str::to_string)),
-                    None => {
-                        let url = me.api.read().as_ref().map(|a| a.stream_url(&song.id)).ok_or_else(|| anyhow::anyhow!("not connected"))?;
-                        (Box::new(net::open(&url, cancel.clone())?), song.suffix.clone())
-                    }
-                };
-                let _ = cancel;
+                let (source, ext) = me.open_song(&song, &cancel)?;
                 let sample = Arc::new(decode_sample(source, ext.as_deref(), 60.0_f64.min(song.duration.unwrap_or(60.0)))?);
                 let old = me.engine.lock().pad_set(pad, sample, song.title.clone(), false, 0.0, None);
                 drop(old);

@@ -14,9 +14,10 @@ import { FullscreenPlayer } from "./components/FullscreenPlayer";
 import { IntegrationView } from "./views/Integrations";
 import { ShareDialog } from "./components/Share";
 import { KeyWheel } from "./components/KeyWheel";
-import { IBack, IDeck, IForward, ISearch } from "./components/Icons";
+import { IBack, IDeck, IForward, IPlane, ISearch, IWifiOff } from "./components/Icons";
 import { Login } from "./views/Login";
-import { AnalysePill, Albums, AlbumView, Artists, ArtistView, Downloads, Favorites, Home, PlaylistView, Playlists, Search, Songs } from "./views/Library";
+import { AnalysePill, Albums, AlbumView, Artists, ArtistView, Favorites, Home, PlaylistView, Playlists, Search, Songs } from "./views/Library";
+import { Downloads } from "./views/Downloads";
 import { Genres } from "./views/Genres";
 import { Eras } from "./views/Eras";
 import { DjView } from "./views/Dj";
@@ -74,8 +75,15 @@ function Main() {
 function RouteView() {
   const r = useApp((s) => s.route);
   const server = useApp((s) => !!s.session);
+  const offline = useApp((s) => s.net.offline);
+  const collections = useApp((s) => s.collections);
   // Without a server, the server-backed pages fall back to the local library.
   if (!server && ["home", "albums", "songs", "eras", "artists", "playlists", "playlist", "favorites", "downloads"].includes(r.name)) return <LocalView />;
+  // Offline, they're the downloads: an album or playlist that's downloaded opens as one.
+  if (server && offline && ["home", "albums", "songs", "genres", "eras", "artists", "artist", "album", "playlists", "playlist", "favorites", "search"].includes(r.name)) {
+    const key = r.name === "album" ? `album:${r.id}` : r.name === "playlist" ? `playlist:${r.id}` : undefined;
+    return <Downloads open={key && collections.some((c) => c.key === key) ? key : undefined} q={r.name === "search" ? r.q : undefined} />;
+  }
   switch (r.name) {
     case "local": return <LocalView />;
     case "home": return <Home />;
@@ -137,11 +145,31 @@ function TopBar() {
           onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } }} />
       </div>
       <span className="spacer" />
+      <NetPill />
       <UpdatePill />
       <AnalysePill />
       <ModeSwitch />
     </div>
   );
+}
+
+/** Offline (no server, or offline mode), or downloads running: a chip that leads to Downloads. */
+function NetPill() {
+  const net = useApp((s) => s.net);
+  const server = useApp((s) => !!s.session);
+  const going = useApp((s) => s.dl.items.filter((p) => p.state !== "error" && p.state !== "done").length);
+  const go = useApp((s) => s.go);
+  if (!server) return null;
+  if (net.offline)
+    return (
+      <button className={`net-pill ${net.forced ? "forced" : ""}`} onClick={() => go({ name: "downloads" })}
+        title={net.forced ? "Offline mode: only downloads play. Turn it off on the Downloads page" : "Can't reach your server: playing downloads only. Deckify reconnects by itself"}>
+        {net.forced ? <IPlane size={13} /> : <IWifiOff size={13} />} {net.forced ? "Offline mode" : "Offline"}
+      </button>
+    );
+  if (going)
+    return <button className="net-pill dl" onClick={() => go({ name: "downloads" })} title="Downloads in progress">↓ {going}</button>;
+  return null;
 }
 
 function UpdatePill() {

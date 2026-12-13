@@ -529,7 +529,7 @@ pub fn cache_limit() -> u64 {
     ((free + have) / 4).clamp(2 << 30, 100 << 30)
 }
 
-fn free_disk(dir: &std::path::Path) -> Option<u64> {
+pub fn free_disk(dir: &std::path::Path) -> Option<u64> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;

@@ -30,8 +30,15 @@ export function coverUrl(id: string | undefined, size = 300): string | undefined
     // Local album art via the app's custom protocol (Windows webviews use http://<scheme>.localhost).
     return WINDOWS ? `http://deckify-cover.localhost/${id}` : `deckify-cover://localhost/${id}`;
   }
-  const s = useApp.getState().session;
+  const st = useApp.getState();
+  const s = st.session;
   if (!id || !s) return undefined;
+  // Saved with a download: from disk (works offline, and is quicker).
+  if (st.savedCovers.has(id.replace(/[/\\:*?"<>|]/g, "_"))) {
+    const path = `dl/${encodeURIComponent(id)}`;
+    return WINDOWS ? `http://deckify-cover.localhost/${path}` : `deckify-cover://localhost/${path}`;
+  }
+  if (st.net.offline) return undefined;
   return `${s.url}/rest/getCoverArt?id=${encodeURIComponent(id)}&size=${size}&${s.auth}`;
 }
 

@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { cmd, EqSettings } from "../lib/api";
+import { cmd, EqSettings, Song, SourceInfo } from "../lib/api";
 import { Fader } from "./Fader";
 import { Visualizer } from "./Visualizer";
 import { useApp } from "../lib/store";
@@ -107,6 +107,18 @@ function EqSlider({ label, value, onChange, pre }: { label: string; value: numbe
 
 // ---------------- now playing ----------------
 
+/** Where the playing audio comes from: downloaded, or streamed (and transcoded to what). */
+export function SourceBadge({ src, song }: { src: SourceInfo | null; song: Song }) {
+  const orig = `${song.suffix?.toUpperCase() ?? ""}${song.bitRate ? ` · ${song.bitRate} kbps` : ""}`;
+  if (!src) return <>{orig}</>;
+  if (src.kind === "download")
+    return <span title="Playing the downloaded copy (works offline)">{src.kbps ? `MP3 · ${src.kbps} kbps` : orig} · <span className="src-tag dl">Downloaded</span></span>;
+  if (src.kind === "file") return <span title="From your local music folders">{orig} · <span className="src-tag">Local</span></span>;
+  if (src.kbps)
+    return <span title={`Your server converts this ${orig} file to MP3 ${src.kbps} kbps while streaming (Settings → Streaming quality)`}>MP3 · {src.kbps} kbps · <span className="src-tag tc">Streaming, converted from {song.suffix?.toUpperCase() ?? "original"}</span></span>;
+  return <span title="Streaming the original file">{orig} · <span className="src-tag">Streaming</span></span>;
+}
+
 export function NowPlayingPanel() {
   const p = useApp((s) => s.player);
   const song = p ? p.deck_songs[p.active] : null;
@@ -120,7 +132,7 @@ export function NowPlayingPanel() {
       <div className="np-sub dim"><AlbumLink id={song?.albumId} name={song?.album} />{song?.year ? ` · ${song.year}` : ""}</div>
       {song && (
         <div className="np-tech dim small">
-          {song.suffix?.toUpperCase()} {song.bitRate ? `· ${song.bitRate} kbps` : ""}
+          <SourceBadge src={p?.deck_sources?.[p.active] ?? null} song={song} />
         </div>
       )}
       {next && <div className="np-next small"><span className="dim">Up next</span> {next.title} <span className="dim">· <ArtistLink id={next.artistId} name={next.artist} /></span></div>}

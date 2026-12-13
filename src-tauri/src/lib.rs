@@ -3,6 +3,7 @@ pub mod audio;
 mod commands;
 mod config;
 mod downloads;
+mod netstate;
 mod library;
 mod awake;
 mod cast;
@@ -57,6 +58,25 @@ fn dev_ctl(app: tauri::AppHandle) {
     });
 }
 
+/// %XX escapes in a URL path segment.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -77,13 +97,18 @@ pub fn run() {
                 })
                 .build(),
         )
-        // Local album art: deckify-cover://localhost/<album id>
+        // Local album art: deckify-cover://localhost/<album id>; covers saved with downloads:
+        // deckify-cover://localhost/dl/<cover id>
         .register_asynchronous_uri_scheme_protocol("deckify-cover", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let id = request.uri().path().trim_start_matches('/').to_string();
             std::thread::spawn(move || {
                 let core = app.state::<Arc<Core>>();
-                let resp = match core.local.cover(&id) {
+                let found = match id.strip_prefix("dl/") {
+                    Some(c) => core.downloads.cover(&percent_decode(c)).map(|b| (b, "image/jpeg".to_string())),
+                    None => core.local.cover(&id).map(|(b, m)| (b, m.to_string())),
+                };
+                let resp = match found {
                     Some((bytes, mime)) => tauri::http::Response::builder()
                         .header(tauri::http::header::CONTENT_TYPE, mime)
                         .header(tauri::http::header::CACHE_CONTROL, "max-age=86400")
@@ -127,6 +152,29 @@ pub fn run() {
                 if let Err(e) = share::start(&core) {
                     eprintln!("couldn't restart sharing: {e:#}");
                 }
+            }
+            {
+                let c = core.clone();
+                let c2 = core.clone();
+                let forced = core.player.lock().settings.offline_mode;
+                netstate::spawn_watcher(
+                    app.handle().clone(),
+                    forced,
+                    Arc::new(move || c.api.read().clone()),
+                    Box::new(move || c2.back_online()),
+                );
+                // Playlists kept in sync for offline: catch up with the server shortly after start.
+                let c3 = core.clone();
+                let app3 = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                    let api = c3.api.read().clone();
+                    if let (Some(api), false) = (api, netstate::is_offline()) {
+                        if let Err(e) = c3.downloads.sync(app3, api).await {
+                            eprintln!("download sync failed: {e:#}");
+                        }
+                    }
+                });
             }
             core.spawn_conductor();
             updater::spawn(core.clone());
@@ -245,6 +293,20 @@ pub fn run() {
             commands::download_progress,
             commands::delete_download,
             commands::downloads_dir,
+            commands::download_collections,
+            commands::remove_download_collection,
+            commands::downloads_pause,
+            commands::downloads_cancel,
+            commands::downloads_retry,
+            commands::download_collection_quality,
+            commands::download_collection_sync,
+            commands::downloads_sync,
+            commands::downloads_storage,
+            commands::download_cover_ids,
+            commands::network_state,
+            commands::set_offline_mode,
+            commands::set_stream_quality,
+            commands::set_download_quality,
             commands::read_pywal,
             commands::local_status,
             commands::local_set_folders,

@@ -4,8 +4,10 @@ import {
   CastStatus,
   StemJob,
   cmd,
+  DownloadCollection,
   DownloadEntry,
-  DownloadProgress,
+  DownloadStatus,
+  NetState,
   EngineSnapshot,
   Playlist,
   PlayerView,
@@ -47,7 +49,13 @@ interface AppState {
   queueOpen: boolean;
   eqOpen: boolean;
   downloads: Map<string, DownloadEntry>;
-  progress: DownloadProgress[];
+  /** Downloads in progress (and failed ones), speed, what's left. */
+  dl: DownloadStatus;
+  collections: DownloadCollection[];
+  /** Album covers saved with downloads (shown from disk, so they work offline). */
+  savedCovers: Set<string>;
+  /** Can the server be reached; offline mode; measured speed. */
+  net: NetState;
   toasts: Toast[];
   /** `queueIndices`: the menu was opened on queue rows (not the playing one). */
   menu: Menu | null;
@@ -120,7 +128,10 @@ export const useApp = create<AppState>((set, get) => ({
   queueOpen: false,
   eqOpen: false,
   downloads: new Map(),
-  progress: [],
+  dl: { items: [], paused: false, offline: false, speed: 0, remaining: 0, done: 0, total: 0 },
+  collections: [],
+  savedCovers: new Set(),
+  net: { offline: false, forced: false, kbps: null },
   toasts: [],
   menu: null,
   playlists: [],
@@ -169,8 +180,8 @@ export const useApp = create<AppState>((set, get) => ({
     setTimeout(() => set({ toasts: get().toasts.filter((t) => t.id !== id) }), action ? 8000 : 5000);
   },
   refreshDownloads: async () => {
-    const list = await cmd.listDownloads();
-    set({ downloads: new Map(list.map((e) => [e.song.id, e])) });
+    const [list, collections, covers] = await Promise.all([cmd.listDownloads(), cmd.downloadCollections(), cmd.downloadCoverIds()]);
+    set({ downloads: new Map(list.map((e) => [e.song.id, e])), collections, savedCovers: new Set(covers) });
   },
 }));
 
@@ -199,7 +210,8 @@ export async function initStore() {
   useApp.setState({ session, player, ready: true });
   useEngine.setState({ snap, at: performance.now() });
   useApp.getState().refreshDownloads();
-  cmd.downloadProgress().then((progress) => useApp.setState({ progress }));
+  cmd.downloadProgress().then((dl) => useApp.setState({ dl }));
+  cmd.networkState().then((net) => useApp.setState({ net }));
   snap.decks.forEach((d, i) => d.analyzed && fetchWave(i, d.load_id));
 
   // The queue and its track info come in their own event, only when they change (a big queue
@@ -246,7 +258,13 @@ export async function initStore() {
     useApp.setState({ cast: e.payload });
     if (e.payload.state === "error" && prev?.state !== "error") useApp.getState().toast(`Casting stopped: ${e.payload.error}`);
   });
-  await listen<DownloadProgress[]>("downloads", (e) => useApp.setState({ progress: e.payload }));
+  await listen<DownloadStatus>("downloads", (e) => useApp.setState({ dl: e.payload }));
+  await listen<NetState>("network", (e) => {
+    const was = useApp.getState().net;
+    useApp.setState({ net: e.payload });
+    if (!was.offline && e.payload.offline && !e.payload.forced) useApp.getState().toast("Can't reach your server: playing downloads only");
+    if (was.offline && !e.payload.offline && !was.forced) useApp.getState().toast("Back online");
+  });
   await listen("downloads-changed", () => useApp.getState().refreshDownloads());
   await listen<import("./api").UpdateStatus>("update-available", (e) => {
     const had = useApp.getState().update;
