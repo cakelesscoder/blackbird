@@ -150,6 +150,12 @@ export function Settings() {
             <input type="checkbox" checked={player.dj_mode} onChange={(e) => cmd.setDjMode(e.target.checked)} />
             <span>DJ mode <span className="dim small">(analyses each track for BPM, beat grid and waveform; off = lean listening)</span></span>
           </label>
+          {!navigator.userAgent.includes("Windows") && (
+            <label className="set-row check">
+              <input type="checkbox" checked={player.hires_out ?? false} onChange={(e) => cmd.setHiresOut(e.target.checked)} />
+              <span>Hi-res output <span className="dim small">(sends each song at its own sample rate, 96 or 192 kHz included, so a DAC shows hi-res. Not in DJ mode, which mixes at one rate. There's a short gap when the rate changes between songs)</span></span>
+            </label>
+          )}
           <div className="set-row">
             <span>Volume levelling</span>
             <div className="seg">
