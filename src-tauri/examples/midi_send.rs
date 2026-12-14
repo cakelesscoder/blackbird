@@ -9,7 +9,7 @@ fn main() -> anyhow::Result<()> {
     use midir::os::unix::VirtualOutput;
     let name = std::env::args().nth(1).unwrap_or_else(|| "DDJ-FLX4 Virtual".into());
     let path = std::env::args().nth(2).expect("command file");
-    let out = midir::MidiOutput::new("deckify-test")?;
+    let out = midir::MidiOutput::new("skylark-test")?;
     let mut conn = out.create_virtual(&name).map_err(|e| anyhow::anyhow!("{e}"))?;
     eprintln!("virtual port '{name}' ready");
     let mut f = std::fs::File::open(&path)?;

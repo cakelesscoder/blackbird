@@ -46,6 +46,6 @@ jobs:
         run: |
           ver="${TAG#v}"
           dmg=$(ls src-tauri/target/release/bundle/dmg/*.dmg | head -1)
-          out="Deckify_${ver}_aarch64.dmg"
+          out="Skylark_${ver}_aarch64.dmg"
           cp "$dmg" "$out"
           gh release upload "$TAG" "$out" --clobber

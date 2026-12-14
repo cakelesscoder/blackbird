@@ -930,56 +930,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "deckify"
-version = "0.3.51"
-dependencies = [
- "anyhow",
- "chrono",
- "cpal",
- "dbus",
- "dirs 5.0.1",
- "flate2",
- "fontdb",
- "fontdue",
- "futures-util",
- "hidapi",
- "hound",
- "image",
- "imagesize",
- "libc",
- "lofty",
- "md5",
- "mdns-sd",
- "memmap2",
- "midir",
- "mp3lame-encoder",
- "ort",
- "ort-sys",
- "parking_lot",
- "qrcode",
- "rand 0.8.8",
- "realfft",
- "reqwest 0.12.28",
- "ring",
- "rtrb",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "signalsmith-stretch",
- "souvlaki",
- "symphonia",
- "tar",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tiny-skia",
- "tiny_http",
- "tokio",
- "walkdir",
-]
-
-[[package]]
 name = "der"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4560,6 +4510,56 @@ name = "siphasher"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+
+[[package]]
+name = "skylark"
+version = "0.3.51"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "cpal",
+ "dbus",
+ "dirs 5.0.1",
+ "flate2",
+ "fontdb",
+ "fontdue",
+ "futures-util",
+ "hidapi",
+ "hound",
+ "image",
+ "imagesize",
+ "libc",
+ "lofty",
+ "md5",
+ "mdns-sd",
+ "memmap2",
+ "midir",
+ "mp3lame-encoder",
+ "ort",
+ "ort-sys",
+ "parking_lot",
+ "qrcode",
+ "rand 0.8.8",
+ "realfft",
+ "reqwest 0.12.28",
+ "ring",
+ "rtrb",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signalsmith-stretch",
+ "souvlaki",
+ "symphonia",
+ "tar",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tiny-skia",
+ "tiny_http",
+ "tokio",
+ "walkdir",
+]
 
 [[package]]
 name = "slab"

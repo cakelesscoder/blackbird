@@ -18,9 +18,9 @@ const WIDTHS = [
 /** How a matched genre relates to the chosen one, by distance. */
 const DIST = ["same genre", "close subgenre", "same family", "neighbouring style", "far"];
 
-const lastSeed = () => localStorage.getItem("deckify-genre-seed");
+const lastSeed = () => localStorage.getItem("skylark-genre-seed");
 const lastWidth = () => {
-  const w = Number(localStorage.getItem("deckify-genre-width") ?? 1);
+  const w = Number(localStorage.getItem("skylark-genre-width") ?? 1);
   return Number.isInteger(w) && w >= 0 && w <= 4 ? w : 1;
 };
 
@@ -45,9 +45,9 @@ export function Genres() {
   const mixer = useRef<HTMLElement>(null);
   useEffect(() => { if (routeSeed) setSeed(routeSeed); }, [routeSeed]);
   useEffect(() => {
-    if (seed) localStorage.setItem("deckify-genre-seed", seed);
-    else localStorage.removeItem("deckify-genre-seed");
-    localStorage.setItem("deckify-genre-width", String(width));
+    if (seed) localStorage.setItem("skylark-genre-seed", seed);
+    else localStorage.removeItem("skylark-genre-seed");
+    localStorage.setItem("skylark-genre-width", String(width));
   }, [seed, width]);
   // Picking a genre further down the page: bring the mixer into view.
   useEffect(() => {

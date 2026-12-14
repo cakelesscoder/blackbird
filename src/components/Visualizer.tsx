@@ -116,6 +116,7 @@ export function Visualizer({
     for (let i = 0; i < NLAVA; i++) { lx[i] = 0.25 + Math.random() * 0.5; ly[i] = 0.2 + Math.random() * 0.75; lt[i] = Math.random(); }
     const lavaC = document.createElement("canvas"), lavaX = lavaC.getContext("2d")!;
     let lavaImg: ImageData | null = null;
+    let lavaF = new Float32Array(0);
     const bx = new Float32Array(NLAVA + 2), by = new Float32Array(NLAVA + 2), br2 = new Float32Array(NLAVA + 2), bsx = new Float32Array(NLAVA + 2);
 
     let raf = 0;
@@ -560,8 +561,10 @@ export function Visualizer({
         // merge and pinch apart on the way (a metaball field). The kick turns up the heat; each
         // blob swells with its slice of the spectrum.
         const t = now / 1000;
-        const LW = 150, LH = Math.max(48, Math.round((LW * H) / W));
-        if (lavaC.width !== LW || lavaC.height !== LH) { lavaC.width = LW; lavaC.height = LH; lavaImg = lavaX.createImageData(LW, LH); }
+        // Worked out at up to 420 px across (each blob only touches the pixels it reaches), then
+        // stretched smooth over the view.
+        const LW = Math.max(160, Math.min(420, Math.round(W / 2.5))), LH = Math.max(60, Math.round((LW * H) / W));
+        if (lavaC.width !== LW || lavaC.height !== LH) { lavaC.width = LW; lavaC.height = LH; lavaImg = lavaX.createImageData(LW, LH); lavaF = new Float32Array(LW * LH); }
         const heat = 0.18 + bass * 1.4;
         for (let b = 0; b < NLAVA; b++) {
           if (ly[b] > 0.78) lt[b] = Math.min(1, lt[b] + dt * heat);
@@ -604,16 +607,28 @@ export function Visualizer({
         }
         const d = lavaImg!.data;
         const NB = NLAVA + 2;
-        for (let y = 0, p = 0; y < LH; y++) {
-          for (let x = 0; x < LW; x++, p += 4) {
-            // Each blob's pull fades to nothing at its reach ((1 - d²/R²)³), so blobs stay apart
-            // until they're close, then bridge and merge.
-            let f = 0;
-            for (let b = 0; b < NB; b++) {
-              const ddx = (x - bx[b]) * bsx[b], ddy = (y - by[b]) * 0.8; // a touch taller than wide
-              const q = (ddx * ddx + ddy * ddy) / br2[b];
-              if (q < 1) { const u = 1 - q; f += u * u * u; }
+        // Each blob's pull fades to nothing at its reach ((1 - d²/R²)³), so blobs stay apart
+        // until they're close, then bridge and merge. Added up over just the box it reaches.
+        lavaF.fill(0);
+        for (let b = 0; b < NB; b++) {
+          const R = Math.sqrt(br2[b]);
+          const rx = R / bsx[b], ry = R / 0.8; // a touch taller than wide
+          const x0 = Math.max(0, Math.floor(bx[b] - rx)), x1 = Math.min(LW - 1, Math.ceil(bx[b] + rx));
+          const y0 = Math.max(0, Math.floor(by[b] - ry)), y1 = Math.min(LH - 1, Math.ceil(by[b] + ry));
+          const inv = 1 / br2[b], sxb = bsx[b];
+          for (let y = y0; y <= y1; y++) {
+            const ddy = (y - by[b]) * 0.8, dy2 = ddy * ddy;
+            let o = y * LW + x0;
+            for (let x = x0; x <= x1; x++, o++) {
+              const ddx = (x - bx[b]) * sxb;
+              const q = (ddx * ddx + dy2) * inv;
+              if (q < 1) { const u = 1 - q; lavaF[o] += u * u * u; }
             }
+          }
+        }
+        for (let y = 0, p = 0, o = 0; y < LH; y++) {
+          for (let x = 0; x < LW; x++, p += 4, o++) {
+            const f = lavaF[o];
             if (f < 0.2) { d[p + 3] = 0; continue; }
             const a = f >= 0.26 ? 1 : (f - 0.2) / 0.06;
             const k = Math.min(1, (f - 0.26) / 0.6);

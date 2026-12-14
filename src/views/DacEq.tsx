@@ -9,7 +9,7 @@ const MIN_G = -10, MAX_G = 10, MIN_Q = 0.1, MAX_Q = 10, MIN_F = 20, MAX_F = 2000
 const STOCK_F = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 const KINDS: [PeqKind, string][] = [["PK", "Peak"], ["LS", "Low shelf"], ["HS", "High shelf"]];
 const DAC_FILTERS = ["", "Fast, low latency", "Fast, linear phase", "Slow, low latency", "Slow, linear phase", "Non-oversampling"];
-const PRESETS_KEY = "deckify-dac-presets";
+const PRESETS_KEY = "skylark-dac-presets";
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const flat = (n: number): PeqProfile => ({ preamp: 0, bands: Array.from({ length: n }, (_, i) => ({ kind: "PK", freq: STOCK_F[i] ?? 1000, gain: 0, q: 0.75 })) });
@@ -89,8 +89,8 @@ function toText(p: PeqProfile): string {
   return lines.join("\n") + "\n";
 }
 
-/** Deckify's own 10-band EQ, as the DAC's bands (same shapes the software EQ uses). */
-function fromDeckify(gains: number[], preamp: number, autoHeadroom: boolean, n: number): PeqProfile {
+/** Skylark's own 10-band EQ, as the DAC's bands (same shapes the software EQ uses). */
+function fromSkylark(gains: number[], preamp: number, autoHeadroom: boolean, n: number): PeqProfile {
   const F = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   const bands: PeqBand[] = F.map((f, i) => ({
     kind: i === 0 ? "LS" : i === 9 ? "HS" : "PK",
@@ -131,7 +131,7 @@ export function DacEq() {
       {!status ? null : !dev ? (
         <section className="set-card">
           <p>No USB DAC with a hardware EQ is plugged in.</p>
-          <p className="dim small">Deckify can tune the built-in parametric EQ of dongles with a WalkPlay DSP, such as the EPZ TP35 Pro. Plug one in and it shows up here (no driver needed). The EQ runs inside the DAC, so it applies to every app and stays on the dongle when you take it to another computer or your phone.</p>
+          <p className="dim small">Skylark can tune the built-in parametric EQ of dongles with a WalkPlay DSP, such as the EPZ TP35 Pro. Plug one in and it shows up here (no driver needed). The EQ runs inside the DAC, so it applies to every app and stays on the dongle when you take it to another computer or your phone.</p>
         </section>
       ) : !dev.access ? (
         <AccessCard canGrant={status.can_grant} rule={status.rule} rulePath={status.rule_path} name={dev.name} />
@@ -148,7 +148,7 @@ function AccessCard({ canGrant, rule, rulePath, name }: { canGrant: boolean; rul
   const cmdline = `printf '%s' '${rule.replace(/'/g, "'\\''")}' | sudo tee ${rulePath} >/dev/null && sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw --action=change`;
   return (
     <section className="set-card">
-      <h2>Allow Deckify to talk to the {name}</h2>
+      <h2>Allow Skylark to talk to the {name}</h2>
       <p className="dim small">On Linux, only the system may talk to a DAC's control interface until a small rule lets the signed-in user do it too. It's a one-time step: the rule covers this DAC (and other WalkPlay dongles) in any USB port. Nothing else changes.</p>
       {canGrant && (
         <div className="row">
@@ -301,8 +301,8 @@ function Editor({ dev }: { dev: PeqDevice }) {
         <div className="row dac-actions">
           <button className="btn small" onClick={() => edit(flat(n))}>Flat</button>
           {appEq && (
-            <button className="btn small" title="Copy Deckify's 10-band EQ to the DAC (then switch the software EQ off so it isn't applied twice)"
-              onClick={() => edit(fromDeckify(appEq.gains, appEq.preamp, appEq.auto_headroom, n))}>Copy Deckify's EQ</button>
+            <button className="btn small" title="Copy Skylark's 10-band EQ to the DAC (then switch the software EQ off so it isn't applied twice)"
+              onClick={() => edit(fromSkylark(appEq.gains, appEq.preamp, appEq.auto_headroom, n))}>Copy Skylark's EQ</button>
           )}
           <button className="btn small" onClick={() => setImporting(true)}>Import AutoEQ…</button>
           <button className="btn small" onClick={() => navigator.clipboard.writeText(toText(p)).then(() => toast("Copied as Equalizer APO / AutoEQ text"))}>Copy as text</button>

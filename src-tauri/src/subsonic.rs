@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const API_VERSION: &str = "1.16.1";
-const CLIENT: &str = "deckify";
+const CLIENT: &str = "skylark";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {

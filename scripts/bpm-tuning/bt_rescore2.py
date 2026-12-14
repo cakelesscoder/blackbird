@@ -11,7 +11,7 @@ DBL=["drum and bass","drum & bass","drum n bass","dnb","jungle","neurofunk"]
 def rule(b,g,cut=155,lo=78):
     if b<=0: return b
     while b<lo: b*=2
-    while b>=180: b/=2  # fold to 78..180 like Deckify
+    while b>=180: b/=2  # fold to 78..180 like Skylark
     if b>=cut and not any(x in g for x in FAST): b/=2
     elif b<100 and any(x in g for x in DBL): b*=2
     return b

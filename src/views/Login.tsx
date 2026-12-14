@@ -10,7 +10,7 @@ export function Login() {
   const [error, setError] = useState<string | null>(null);
 
   const done = (s: Awaited<ReturnType<typeof cmd.login>>) => {
-    localStorage.removeItem("deckify-local-only");
+    localStorage.removeItem("skylark-local-only");
     useApp.setState({ session: s, localOnly: false });
   };
   const submit = async (e: React.FormEvent) => {
@@ -29,7 +29,7 @@ export function Login() {
   return (
     <div className="login">
       <form className="panel login-card" onSubmit={submit}>
-        <div className="brand big"><span className="brand-dot" /> Deckify</div>
+        <div className="brand big"><span className="brand-dot" /> Skylark</div>
         <p className="dim">Connect to your Navidrome server.</p>
         <label>Server<input className="input" placeholder="http://navidrome.local:4533" value={url} onChange={(e) => setUrl(e.target.value)} autoFocus /></label>
         <label>Username<input className="input" value={user} onChange={(e) => setUser(e.target.value)} /></label>
@@ -38,7 +38,7 @@ export function Login() {
         <button className="btn accent wide" disabled={busy || !url || !user}>{busy ? "Connecting…" : "Connect"}</button>
         <div className="or"><span>or</span></div>
         <button type="button" className="btn wide" onClick={() => {
-          localStorage.setItem("deckify-local-only", "1");
+          localStorage.setItem("skylark-local-only", "1");
           useApp.setState({ localOnly: true, route: { name: "local" } });
         }}>Use music on this computer</button>
       </form>

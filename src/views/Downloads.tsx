@@ -497,7 +497,7 @@ export function Downloads({ open, q: initialQ }: { open?: string; q?: string }) 
           <span>
             {net.forced
               ? "Offline mode is on: everything here plays without a connection. The rest of your library is back when you turn it off."
-              : "Can't reach your server, so here's everything you've downloaded. Deckify reconnects on its own when it can."}
+              : "Can't reach your server, so here's everything you've downloaded. Skylark reconnects on its own when it can."}
           </span>
         </div>
       )}

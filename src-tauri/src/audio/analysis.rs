@@ -168,7 +168,7 @@ impl Analyzer {
             None if with_key && !partial => match super::beats::track(track) {
                 Ok(b) => tempo::from_beats(&onset, &b, genre),
                 Err(e) => {
-                    eprintln!("deckify: beat tracking failed: {e}");
+                    eprintln!("skylark: beat tracking failed: {e}");
                     None
                 }
             },

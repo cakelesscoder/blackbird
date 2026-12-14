@@ -23,8 +23,8 @@ pub fn spawn(core: Arc<Core>, hwnd: Option<usize>) -> Sender<Msg> {
         .name("media-controls".into())
         .spawn(move || {
             let config = PlatformConfig {
-                dbus_name: "deckify",
-                display_name: "Deckify",
+                dbus_name: "skylark",
+                display_name: "Skylark",
                 hwnd: hwnd.map(|h| h as *mut std::ffi::c_void),
             };
             let mut controls = match MediaControls::new(config) {

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { CastDevice, cmd, MaStatus } from "../lib/api";
 import { useApp } from "../lib/store";
 
-/** Other services Deckify works with. Each has its own page under Settings → Integrations. */
+/** Other services Skylark works with. Each has its own page under Settings → Integrations. */
 const INTEGRATIONS: { id: string; name: string; blurb: string }[] = [
   { id: "music-assistant", name: "Music Assistant", blurb: "Play the live mix on its speakers: AirPlay, Sonos, Snapcast, DLNA, squeezelite and more." },
 ];
@@ -33,7 +33,7 @@ export function IntegrationsCard() {
   return (
     <section className="set-card">
       <h2>Integrations</h2>
-      <p className="dim small">Connect Deckify to other apps and services.</p>
+      <p className="dim small">Connect Skylark to other apps and services.</p>
       <div className="integ-list">
         {INTEGRATIONS.map((i) => <IntegrationRow key={i.id} {...i} />)}
       </div>
@@ -89,7 +89,7 @@ function MusicAssistant() {
       <section className="set-card">
         <h2>Music Assistant</h2>
         <p className="dim small">
-          Music Assistant runs your speakers, often alongside Home Assistant. Once Deckify is signed in, its speakers show up under the Cast button
+          Music Assistant runs your speakers, often alongside Home Assistant. Once Skylark is signed in, its speakers show up under the Cast button
           and play the whole live mix (transitions, EQ and effects). Expect a few seconds' delay: each kind of speaker buffers in its own way.
         </p>
         {!st ? null : st.connected ? (
@@ -121,7 +121,7 @@ function MusicAssistant() {
               </>
             )}
             {err && <p className="hint err">{err}</p>}
-            <p className="dim small">Deckify keeps only a sign-in token (valid for a year), never a password.</p>
+            <p className="dim small">Skylark keeps only a sign-in token (valid for a year), never a password.</p>
           </form>
         )}
       </section>

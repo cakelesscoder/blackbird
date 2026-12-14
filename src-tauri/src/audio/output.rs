@@ -63,7 +63,7 @@ pub fn start(engine: Arc<Mutex<Engine>>) -> anyhow::Result<u32> {
 
 /// Hi-res output: let PipeWire run the sound card at the common music rates (it's normally
 /// held at 48 kHz, so everything is resampled to that), or put back what it allowed before.
-/// Runtime only: a PipeWire restart forgets it, and Deckify sets it again when it starts.
+/// Runtime only: a PipeWire restart forgets it, and Skylark sets it again when it starts.
 pub fn allow_rate_switching(on: bool) {
     #[cfg(target_os = "linux")]
     {

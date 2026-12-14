@@ -1,4 +1,4 @@
-//! Offline downloads: saved under ~/Music/Deckify/Artist/Album/, indexed by song id so
+//! Offline downloads: saved under ~/Music/Skylark/Artist/Album/, indexed by song id so
 //! playback prefers the local copy. Each is the original file or, to save space, the server's
 //! MP3 transcode at a chosen bitrate.
 //!
@@ -288,7 +288,7 @@ impl Downloads {
                 None => collections.push(Collection { key: "songs".into(), kind: "songs".into(), name: "Songs".into(), cover_art: None, song_ids: ids, quality: original(), sync: false, added: now() }),
             }
         }
-        // What was still to download when Deckify last closed (it starts once the server's known).
+        // What was still to download when Skylark last closed (it starts once the server's known).
         let queue_path = config::data_dir().join("downloads-queue.json");
         let saved: Vec<Job> = config::load(&queue_path).unwrap_or_default();
         let items = saved

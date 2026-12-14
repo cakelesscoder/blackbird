@@ -34,7 +34,7 @@ function NowPlaying() {
   const active = playingDecks === "true,false" ? 0 : playingDecks === "false,true" ? 1 : p?.active ?? 0;
   const playing = useEngine((s) => s.snap?.decks.some((d) => d.playing) ?? false);
   const viz = useViz();
-  const [side, setSide] = useState<"lyrics" | "queue" | null>(() => (localStorage.getItem("deckify-np-side") as "lyrics" | "queue" | null) || "lyrics");
+  const [side, setSide] = useState<"lyrics" | "queue" | null>(() => (localStorage.getItem("skylark-np-side") as "lyrics" | "queue" | null) || "lyrics");
   const [vizOpen, setVizOpen] = useState(false);
   const artWrap = useRef<HTMLDivElement>(null);
   // While it's open, menus, lyrics and buttons take the visualiser's colours (album art or
@@ -46,7 +46,7 @@ function NowPlaying() {
     setAccentOverride(accentPair);
   }, [accentKey]);
   useLayoutEffect(() => () => setAccentOverride(null), []);
-  useEffect(() => { localStorage.setItem("deckify-np-side", side ?? ""); }, [side]);
+  useEffect(() => { localStorage.setItem("skylark-np-side", side ?? ""); }, [side]);
 
   const root = useRef<HTMLDivElement>(null);
   const fly = useRef<HTMLDivElement>(null);
@@ -241,11 +241,11 @@ function NowPlaying() {
 // ---------------- lyrics ----------------
 
 function lyricOffsets(): Record<string, number> {
-  try { return JSON.parse(localStorage.getItem("deckify-lyric-offsets") ?? "{}"); } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem("skylark-lyric-offsets") ?? "{}"); } catch { return {}; }
 }
 
 function LyricsPane({ song, deck }: { song: Song | null; deck: number }) {
-  const [online, setOnline] = useState(() => localStorage.getItem("deckify-lyrics-online") !== "off");
+  const [online, setOnline] = useState(() => localStorage.getItem("skylark-lyrics-online") !== "off");
   const [ly, setLy] = useState<Lyrics | null>(null);
   const [loading, setLoading] = useState(false);
   const [cur, setCur] = useState(-1);
@@ -259,7 +259,7 @@ function LyricsPane({ song, deck }: { song: Song | null; deck: number }) {
     setOff(v);
     const all = lyricOffsets();
     if (v) all[song.id] = v; else delete all[song.id];
-    localStorage.setItem("deckify-lyric-offsets", JSON.stringify(all));
+    localStorage.setItem("skylark-lyric-offsets", JSON.stringify(all));
   };
   const offRef = useRef(0);
   offRef.current = off;
@@ -344,7 +344,7 @@ function LyricsPane({ song, deck }: { song: Song | null; deck: number }) {
   const toggleOnline = () => {
     const v = !online;
     setOnline(v);
-    localStorage.setItem("deckify-lyrics-online", v ? "on" : "off");
+    localStorage.setItem("skylark-lyrics-online", v ? "on" : "off");
   };
 
   let body: React.ReactNode;

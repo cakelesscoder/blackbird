@@ -60,11 +60,11 @@ export function useScratch(deck: number) {
 }
 
 // "Link": grabbing either deck scrubs both (Ctrl / ⌘ while grabbing does the same for one drag).
-let linked = localStorage.getItem("deckify-scrub-link") === "1";
+let linked = localStorage.getItem("skylark-scrub-link") === "1";
 const linkSubs = new Set<() => void>();
 export function setScrubLink(on: boolean) {
   linked = on;
-  localStorage.setItem("deckify-scrub-link", on ? "1" : "0");
+  localStorage.setItem("skylark-scrub-link", on ? "1" : "0");
   linkSubs.forEach((f) => f());
 }
 export function useScrubLink() {

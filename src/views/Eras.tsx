@@ -22,7 +22,7 @@ type Hemi = "north" | "south";
 /** Southern hemisphere time zones (seasons flip). */
 const SOUTH = /^(Australia|Antarctica|Pacific\/(Auckland|Chatham|Fiji|Tongatapu|Apia|Noumea|Efate)|America\/(Sao_Paulo|Argentina|Buenos_Aires|Santiago|Montevideo|Asuncion|La_Paz|Lima)|Africa\/(Johannesburg|Maputo|Harare|Lusaka|Windhoek|Gaborone|Maseru|Mbabane)|Indian\/(Mauritius|Reunion))/;
 const defaultHemi = (): Hemi => {
-  const saved = localStorage.getItem("deckify-hemisphere");
+  const saved = localStorage.getItem("skylark-hemisphere");
   if (saved === "north" || saved === "south") return saved;
   try { return SOUTH.test(Intl.DateTimeFormat().resolvedOptions().timeZone) ? "south" : "north"; } catch { return "north"; }
 };
@@ -117,7 +117,7 @@ export function Eras() {
   const [error, setError] = useState<string | null>(null);
   const [hemi, setHemi] = useState<Hemi>(defaultHemi);
   const [range, setRange] = useState<Range | null>(() => {
-    try { return JSON.parse(localStorage.getItem("deckify-era-range") ?? "null"); } catch { return null; }
+    try { return JSON.parse(localStorage.getItem("skylark-era-range") ?? "null"); } catch { return null; }
   });
   // The year whose months are shown.
   const [year, setYear] = useState<number | null>(() => (range ? yOf(range.to) : null));
@@ -133,10 +133,10 @@ export function Eras() {
     loadAlbums().then((d) => { cache = d; setData(d); }).catch((e) => setError(String(e)));
   };
   useEffect(() => reload(), []);
-  useEffect(() => { localStorage.setItem("deckify-hemisphere", hemi); }, [hemi]);
+  useEffect(() => { localStorage.setItem("skylark-hemisphere", hemi); }, [hemi]);
   useEffect(() => {
-    if (range) localStorage.setItem("deckify-era-range", JSON.stringify(range));
-    else localStorage.removeItem("deckify-era-range");
+    if (range) localStorage.setItem("skylark-era-range", JSON.stringify(range));
+    else localStorage.removeItem("skylark-era-range");
     setBrowse(null);
   }, [range]);
 

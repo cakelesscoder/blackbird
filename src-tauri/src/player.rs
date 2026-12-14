@@ -62,7 +62,7 @@ pub struct SourceInfo {
 const OFFLINE_SKIP: &str = "not downloaded (offline)";
 
 /// Marks a song radio added to the queue (kept in the song's extra fields).
-const RADIO_MARK: &str = "deckifyRadio";
+const RADIO_MARK: &str = "skylarkRadio";
 
 fn is_radio_pick(s: &Song) -> bool {
     s.extra.get(RADIO_MARK).and_then(Value::as_bool) == Some(true)
@@ -210,7 +210,7 @@ pub struct Player {
     mix_override: Option<MixOverride>,
     /// Restored decks: position and mixer settings to apply once enough has loaded.
     restore: [Option<DeckResume>; 2],
-    /// Separations that hadn't finished when Deckify last closed: (song id, asked for by you).
+    /// Separations that hadn't finished when Skylark last closed: (song id, asked for by you).
     /// They pick up again when those songs are back on a deck.
     resume_stems: Vec<(String, bool)>,
 }
@@ -1406,7 +1406,7 @@ impl Core {
                 p.deck_song[deck] = Some(song_for_ready);
                 p.deck_source[deck] = Some(src.clone());
                 // With Auto on, every track on a deck (the ones put back at startup too); and a
-                // separation that was still going when Deckify last closed carries on, as yours if
+                // separation that was still going when Skylark last closed carries on, as yours if
                 // you'd asked for it.
                 let id = p.deck_song[deck].as_ref().unwrap().id.clone();
                 let resumed = p.resume_stems.iter().position(|x| x.0 == id).map(|i| p.resume_stems.remove(i).1);
@@ -2746,8 +2746,8 @@ impl Core {
         let tx = self.media.lock().clone();
         if changed {
             let title = match &song {
-                Some(s) => format!("{} — {} · Deckify", s.title, s.artist.clone().unwrap_or_default()),
-                None => "Deckify".into(),
+                Some(s) => format!("{} — {} · Skylark", s.title, s.artist.clone().unwrap_or_default()),
+                None => "Skylark".into(),
             };
             if let Some(w) = self.app.get_webview_window("main") {
                 let _ = w.set_title(&title);
@@ -3220,9 +3220,9 @@ impl Core {
         d.playing.then(|| out_at - d.pos_secs())
     }
 
-    /// Test runs (DECKIFY_DEBUG_DIR): what the player and engine think, once a second.
+    /// Test runs (SKYLARK_DEBUG_DIR): what the player and engine think, once a second.
     fn debug_dump(&self) {
-        let Some(dir) = std::env::var_os("DECKIFY_DEBUG_DIR") else { return };
+        let Some(dir) = std::env::var_os("SKYLARK_DEBUG_DIR") else { return };
         let (view, extra) = {
             let p = self.player.lock();
             let plan = p.plan.as_ref().map(|(id, m)| format!("{id}: {m:?}"));
@@ -3996,8 +3996,8 @@ impl Core {
             let me = self.clone();
             tauri::async_runtime::spawn(async move { me.radio_fill(seed).await });
         }
-        // (DECKIFY_NO_SCROBBLE: test runs don't touch the server's play history.)
-        if !scrobbles.is_empty() && std::env::var_os("DECKIFY_NO_SCROBBLE").is_none() {
+        // (SKYLARK_NO_SCROBBLE: test runs don't touch the server's play history.)
+        if !scrobbles.is_empty() && std::env::var_os("SKYLARK_NO_SCROBBLE").is_none() {
             if let Some(api) = self.api.read().clone() {
                 tauri::async_runtime::spawn(async move {
                     for (id, submission) in scrobbles {

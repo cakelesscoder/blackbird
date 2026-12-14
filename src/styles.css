@@ -1,4 +1,4 @@
-/* Deckify — all colours come from theme.ts via CSS variables. */
+/* Skylark — all colours come from theme.ts via CSS variables. */
 :root {
   --bg: #0a0b0f; --panel: #14161d; --panel-solid: #14161d; --panel-2: #1b1d25; --panel-3: #23262f;
   --border: rgba(255,255,255,.08); --text: #e4e5ee; --text-dim: #9a9cab; --text-faint: #6b6d7a;
@@ -1232,7 +1232,7 @@ input[type="range"]:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(
 .grid > .card { content-visibility: auto; contain-intrinsic-block-size: auto 210px; }
 .artist-index { content-visibility: auto; contain-intrinsic-block-size: auto 240px; }
 
-/* ---------------- test runs (DECKIFY_DEBUG_FLAGS): hide parts to measure their cost ---------------- */
+/* ---------------- test runs (SKYLARK_DEBUG_FLAGS): hide parts to measure their cost ---------------- */
 body.dbg-nojog .jog { visibility: hidden; }
 body.dbg-nowave .dj-waves { display: none; }
 body.dbg-nooverview .overview { visibility: hidden; }
