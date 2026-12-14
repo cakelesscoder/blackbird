@@ -578,17 +578,21 @@ export function Visualizer({
           let g = 0;
           for (let k = from; k < to; k++) g += level[k];
           g /= to - from;
-          const rr = (0.045 + (b % 3) * 0.012 + g * 0.05) * LW;
-          bx[b] = lx[b] * LW; by[b] = ly[b] * LH; br2[b] = rr * rr; bsx[b] = 1;
+          // Size on screen (radius, in lamp pixels); the field reaches a bit further so neighbours
+          // reach out and merge.
+          const rr = (0.035 + (b % 3) * 0.01 + g * 0.035) * LW;
+          bx[b] = lx[b] * LW; by[b] = ly[b] * LH; br2[b] = (rr / 0.61) ** 2; bsx[b] = 1;
         }
         // The pool of wax at the bottom and a little at the top, wide and flat.
-        bx[NLAVA] = LW / 2; by[NLAVA] = LH * 1.1; br2[NLAVA] = (LW * (0.2 + bass * 0.04)) ** 2; bsx[NLAVA] = 0.35;
-        bx[NLAVA + 1] = LW / 2; by[NLAVA + 1] = -LH * 0.06; br2[NLAVA + 1] = (LW * 0.1) ** 2; bsx[NLAVA + 1] = 0.4;
+        const poolR = LH * (0.16 + bass * 0.03), capR = LH * 0.07;
+        bx[NLAVA] = LW / 2; by[NLAVA] = LH * 1.08; br2[NLAVA] = (poolR / 0.61) ** 2; bsx[NLAVA] = poolR / (LW * 0.6);
+        bx[NLAVA + 1] = LW / 2; by[NLAVA + 1] = -LH * 0.03; br2[NLAVA + 1] = (capR / 0.61) ** 2; bsx[NLAVA + 1] = capR / (LW * 0.3);
         // A lamp colourway: its wax, lit brighter in the middle, in its coloured liquid.
         const lamp = o.lamp ? LAMPS.find((l) => l[0] === o.lamp) : undefined;
         const waxRgb = lamp ? toRgb(lamp[1]) : null;
         const edge = waxRgb ?? toRgb(colorAt(t * 0.02 % 1) ?? ca);
-        const core: Rgb = waxRgb ? [Math.min(255, waxRgb[0] * 0.6 + 110), Math.min(255, waxRgb[1] * 0.6 + 100), Math.min(255, waxRgb[2] * 0.6 + 80)] : toRgb(colorAt((t * 0.02 + 0.15) % 1) ?? cb);
+        // Thick wax glows warmer and brighter where the bulb shines through it.
+        const core: Rgb = waxRgb ? [waxRgb[0] + (255 - waxRgb[0]) * 0.3, waxRgb[1] + (225 - waxRgb[1]) * 0.3, waxRgb[2] + (160 - waxRgb[2]) * 0.3] : toRgb(colorAt((t * 0.02 + 0.15) % 1) ?? cb);
         if (lamp) {
           // The liquid: brightest over the bulb at the bottom, darker up top.
           const liq = toRgb(lamp[2]);
@@ -602,20 +606,23 @@ export function Visualizer({
         const NB = NLAVA + 2;
         for (let y = 0, p = 0; y < LH; y++) {
           for (let x = 0; x < LW; x++, p += 4) {
+            // Each blob's pull fades to nothing at its reach ((1 - d²/R²)³), so blobs stay apart
+            // until they're close, then bridge and merge.
             let f = 0;
             for (let b = 0; b < NB; b++) {
-              const ddx = (x - bx[b]) * bsx[b], ddy = (y - by[b]) * 0.78; // a touch taller than wide
-              f += br2[b] / (ddx * ddx + ddy * ddy + 1);
+              const ddx = (x - bx[b]) * bsx[b], ddy = (y - by[b]) * 0.8; // a touch taller than wide
+              const q = (ddx * ddx + ddy * ddy) / br2[b];
+              if (q < 1) { const u = 1 - q; f += u * u * u; }
             }
-            if (f < 0.8) { d[p + 3] = 0; continue; }
-            const a = f >= 1 ? 1 : (f - 0.8) * 5;
-            const k = Math.min(1, (f - 1) / 3);
+            if (f < 0.2) { d[p + 3] = 0; continue; }
+            const a = f >= 0.26 ? 1 : (f - 0.2) / 0.06;
+            const k = Math.min(1, (f - 0.26) / 0.6);
             const m = k > 0 ? k : 0;
             // Lit from below and inside: the edges darker, the thick middle bright.
             const lift = 0.65 + 0.35 * (y / LH);
-            d[p] = (edge[0] + (core[0] - edge[0]) * m) * lift + 40 * m;
-            d[p + 1] = (edge[1] + (core[1] - edge[1]) * m) * lift + 40 * m;
-            d[p + 2] = (edge[2] + (core[2] - edge[2]) * m) * lift + 40 * m;
+            d[p] = (edge[0] + (core[0] - edge[0]) * m) * lift;
+            d[p + 1] = (edge[1] + (core[1] - edge[1]) * m) * lift;
+            d[p + 2] = (edge[2] + (core[2] - edge[2]) * m) * lift;
             d[p + 3] = a * 255;
           }
         }
