@@ -3,12 +3,13 @@
 //! MP3 transcode at a chosen bitrate.
 //!
 //! Downloads are grouped into collections (an album, a playlist, or single songs) so they can be
-//! managed together; playlists can stay in sync with the server. A lost connection doesn't fail
-//! a download: it waits and picks up again (originals resume where they stopped).
+//! managed together; playlists can stay in sync with the server. A lost or stalled connection
+//! doesn't fail a download: it waits and picks up again (originals resume where they stopped).
+//! What's still to download is saved, so quitting doesn't lose it.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -81,7 +82,7 @@ pub struct Progress {
     pub id: String,
     pub title: String,
     pub artist: Option<String>,
-    /// queued | downloading | waiting (for the connection) | done | error
+    /// queued | downloading | waiting (to try again) | done | error
     pub state: &'static str,
     pub received: u64,
     /// Bytes expected (the server's figure, or an estimate for a transcode).
@@ -89,30 +90,68 @@ pub struct Progress {
     pub error: Option<String>,
     pub quality: String,
     pub collection: Option<String>,
+    /// Waiting: seconds until it tries again.
+    pub retry_in: Option<u64>,
+    /// Waiting: what went wrong last time.
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
 pub struct Status {
     pub items: Vec<Progress>,
-    /// You paused downloading.
+    /// You paused downloading (or the disk filled up).
     pub paused: bool,
+    /// Paused because the disk is full.
+    pub disk_full: bool,
     /// Waiting for the server to be reachable (or offline mode).
     pub offline: bool,
     /// Bytes per second over the last few seconds.
     pub speed: f64,
     /// Bytes still to come for everything queued.
     pub remaining: u64,
-    /// This batch: finished / all of it (resets when the queue empties).
+    /// This batch: finished (or failed) / all of it (resets when everything's finished).
     pub done: usize,
     pub total: usize,
 }
 
-#[derive(Clone)]
+/// A song to download, as saved between runs.
+#[derive(Clone, Serialize, Deserialize)]
 struct Job {
     song: Song,
     /// None: the original file; Some: MP3 at this bitrate.
     kbps: Option<u32>,
+    collection: Option<String>,
+    /// It failed with this (kept so it can be retried after a restart).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed: Option<String>,
+}
+
+struct Item {
+    job: Job,
+    p: Progress,
+    /// Waiting: not before this.
+    due: Instant,
+    /// Tries in a row that got nothing.
     attempts: u32,
+    running: bool,
+    /// Set to stop it (cancelled).
+    cancel: Arc<AtomicBool>,
+}
+
+impl Item {
+    fn pending(&self) -> bool {
+        matches!(self.p.state, "queued" | "downloading" | "waiting")
+    }
+}
+
+#[derive(Default)]
+struct Queue {
+    /// In the order they were asked for (the UI lists them so).
+    items: Vec<Item>,
+    workers: usize,
+    ticking: bool,
+    /// The saved queue is out of date.
+    dirty: bool,
 }
 
 #[derive(Serialize)]
@@ -122,32 +161,45 @@ pub struct Storage {
     pub free: Option<u64>,
 }
 
+/// Why a download stopped.
+enum Fail {
+    Cancelled,
+    Paused,
+    /// Worth trying again (a dropped connection, a busy server); bytes it got this time.
+    Retry(String, u64),
+    /// Trying again won't help.
+    Fatal(String),
+    DiskFull,
+}
+
 pub struct Downloads {
     index: Mutex<HashMap<String, Entry>>,
     index_path: PathBuf,
     collections: Mutex<Vec<Collection>>,
     collections_path: PathBuf,
+    queue_path: PathBuf,
+    /// Writes of the files above, one at a time (they share a temp file each).
+    saving: Mutex<()>,
     pub root: PathBuf,
     covers: PathBuf,
-    queue: Mutex<VecDeque<Job>>,
-    active: Mutex<HashMap<String, Progress>>,
-    /// Order songs were queued in (the UI lists them in this order).
-    order: Mutex<Vec<String>>,
-    workers: Mutex<usize>,
-    paused: std::sync::atomic::AtomicBool,
-    /// Downloads to stop (cancelled while running).
-    cancelled: Mutex<HashSet<String>>,
-    batch: Mutex<(usize, usize)>,
-    /// Songs whose download failed, kept so they can be retried.
-    failed: Mutex<HashMap<String, Song>>,
+    client: reqwest::Client,
+    q: Mutex<Queue>,
+    paused: AtomicBool,
+    disk_full: AtomicBool,
+    /// The server won't give us originals with `download` (no permission): use `stream`.
+    no_download: AtomicBool,
     /// Bytes received by all downloads, for the speed readout.
     bytes: AtomicU64,
     speed: Mutex<(f64, u64, Instant)>,
 }
 
 const MAX_WORKERS: usize = 3;
-/// Tries before a download is given up on (a connection that drops often).
-const MAX_ATTEMPTS: u32 = 6;
+/// Tries in a row that get nothing before a download is given up on.
+const MAX_ATTEMPTS: u32 = 8;
+/// No data for this long: the connection is stuck; drop it and try again.
+const STALL: Duration = Duration::from_secs(20);
+/// The server must start answering within this (a transcode takes a moment to start).
+const ANSWER: Duration = Duration::from_secs(45);
 
 fn clean(s: &str) -> String {
     let s: String = s
@@ -175,6 +227,49 @@ pub fn expected_bytes(song: &Song, kbps: Option<u32>) -> u64 {
     }
 }
 
+/// Seconds to wait before trying again after `attempts` tries that got nothing.
+fn backoff(attempts: u32) -> u64 {
+    [2, 5, 10, 20, 30][(attempts.saturating_sub(1) as usize).min(4)]
+}
+
+fn is_disk_full(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::StorageFull || e.kind() == std::io::ErrorKind::QuotaExceeded || matches!(e.raw_os_error(), Some(28) | Some(112))
+}
+
+fn io_fail(e: std::io::Error) -> Fail {
+    if is_disk_full(&e) { Fail::DiskFull } else { Fail::Fatal(format!("Couldn't save the file: {e}")) }
+}
+
+/// A request that didn't get an answer.
+fn send_fail(e: reqwest::Error) -> Fail {
+    let e = anyhow::Error::new(e);
+    netstate::report_err(&e);
+    let r = e.downcast_ref::<reqwest::Error>().unwrap();
+    if r.is_timeout() {
+        Fail::Retry("The server took too long to answer".into(), 0)
+    } else if r.is_connect() || r.is_request() || r.is_body() {
+        Fail::Retry("Couldn't reach the server".into(), 0)
+    } else {
+        Fail::Fatal(format!("{e:#}"))
+    }
+}
+
+/// The server answered with an HTTP error.
+fn status_fail(s: reqwest::StatusCode) -> Fail {
+    match s.as_u16() {
+        408 | 429 | 500..=599 => Fail::Retry(format!("The server is busy ({})", s.as_u16()), 0),
+        404 | 410 => Fail::Fatal("Not on the server any more".into()),
+        401 | 403 => Fail::Fatal("The server refused (does your account have download permission?)".into()),
+        n => Fail::Fatal(format!("The server answered {n}")),
+    }
+}
+
+/// The message in a Subsonic error answer.
+fn subsonic_message(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    v.get("subsonic-response")?.get("error")?.get("message")?.as_str().map(str::to_string)
+}
+
 impl Downloads {
     pub fn new() -> Arc<Self> {
         let index_path = config::data_dir().join("downloads.json");
@@ -193,24 +288,62 @@ impl Downloads {
                 None => collections.push(Collection { key: "songs".into(), kind: "songs".into(), name: "Songs".into(), cover_art: None, song_ids: ids, quality: original(), sync: false, added: now() }),
             }
         }
+        // What was still to download when Deckify last closed (it starts once the server's known).
+        let queue_path = config::data_dir().join("downloads-queue.json");
+        let saved: Vec<Job> = config::load(&queue_path).unwrap_or_default();
+        let items = saved
+            .into_iter()
+            .filter(|j| index.get(&j.song.id).is_none_or(|e| e.quality != label(j.kbps)))
+            .map(|j| {
+                let mut it = Self::item(j.clone());
+                if let Some(e) = j.failed {
+                    it.p.state = "error";
+                    it.p.error = Some(e);
+                }
+                it
+            })
+            .collect();
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .tcp_keepalive(Duration::from_secs(15))
+            .pool_idle_timeout(Duration::from_secs(60))
+            .build()
+            .expect("http client");
         Arc::new(Self {
             index: Mutex::new(index),
             index_path,
             collections: Mutex::new(collections),
             collections_path,
+            queue_path,
+            saving: Mutex::new(()),
             root: config::music_dir(),
             covers: config::data_dir().join("covers"),
-            queue: Mutex::new(VecDeque::new()),
-            active: Mutex::new(HashMap::new()),
-            order: Mutex::new(Vec::new()),
-            workers: Mutex::new(0),
-            paused: Default::default(),
-            cancelled: Mutex::new(HashSet::new()),
-            batch: Mutex::new((0, 0)),
-            failed: Mutex::new(HashMap::new()),
+            client,
+            q: Mutex::new(Queue { items, ..Default::default() }),
+            paused: AtomicBool::new(false),
+            disk_full: AtomicBool::new(false),
+            no_download: AtomicBool::new(false),
             bytes: AtomicU64::new(0),
             speed: Mutex::new((0.0, 0, Instant::now())),
         })
+    }
+
+    fn item(job: Job) -> Item {
+        let s = &job.song;
+        let p = Progress {
+            id: s.id.clone(),
+            title: s.title.clone(),
+            artist: s.artist.clone(),
+            state: "queued",
+            received: 0,
+            total: expected_bytes(s, job.kbps),
+            error: None,
+            quality: label(job.kbps),
+            collection: job.collection.clone(),
+            retry_in: None,
+            reason: None,
+        };
+        Item { job, p, due: Instant::now(), attempts: 0, running: false, cancel: Arc::new(AtomicBool::new(false)) }
     }
 
     pub fn local_path(&self, id: &str) -> Option<PathBuf> {
@@ -254,13 +387,24 @@ impl Downloads {
     }
 
     pub fn status(&self) -> Status {
-        let order = self.order.lock();
-        let active = self.active.lock();
-        let items: Vec<Progress> = order.iter().filter_map(|id| active.get(id)).cloned().collect();
-        let remaining = items.iter().filter(|p| matches!(p.state, "queued" | "downloading" | "waiting")).map(|p| p.total.saturating_sub(p.received)).sum();
-        let (done, total) = *self.batch.lock();
+        let q = self.q.lock();
+        let at = Instant::now();
+        let items: Vec<Progress> = q
+            .items
+            .iter()
+            .map(|it| {
+                let mut p = it.p.clone();
+                if p.state == "waiting" {
+                    p.retry_in = Some(it.due.saturating_duration_since(at).as_secs_f64().ceil() as u64);
+                }
+                p
+            })
+            .collect();
+        let remaining = q.items.iter().filter(|i| i.pending()).map(|i| i.p.total.saturating_sub(i.p.received)).sum();
+        let done = q.items.iter().filter(|i| !i.pending()).count();
+        let total = q.items.len();
         let speed = self.speed.lock().0;
-        Status { items, paused: self.paused.load(Ordering::Relaxed), offline: netstate::is_offline(), speed, remaining, done, total }
+        Status { items, paused: self.paused.load(Ordering::Relaxed), disk_full: self.disk_full.load(Ordering::Relaxed), offline: netstate::is_offline(), speed, remaining, done, total }
     }
 
     fn emit(&self, app: &AppHandle) {
@@ -269,6 +413,7 @@ impl Downloads {
 
     fn save_index(&self) {
         let idx = self.index.lock().clone();
+        let _g = self.saving.lock();
         if let Err(e) = config::save(&self.index_path, &idx) {
             eprintln!("failed to save download index: {e}");
         }
@@ -276,8 +421,26 @@ impl Downloads {
 
     fn save_collections(&self) {
         let c = self.collections.lock().clone();
+        let _g = self.saving.lock();
         if let Err(e) = config::save(&self.collections_path, &c) {
             eprintln!("failed to save download collections: {e}");
+        }
+    }
+
+    /// Save what's still to download (and what failed), so it carries on after a restart.
+    fn save_queue(&self) {
+        let jobs: Vec<Job> = {
+            let mut q = self.q.lock();
+            q.dirty = false;
+            q.items
+                .iter()
+                .filter(|i| i.p.state != "done")
+                .map(|i| Job { failed: (i.p.state == "error").then(|| i.p.error.clone().unwrap_or_default()), ..i.job.clone() })
+                .collect()
+        };
+        let _g = self.saving.lock();
+        if let Err(e) = config::save(&self.queue_path, &jobs) {
+            eprintln!("failed to save download queue: {e}");
         }
     }
 
@@ -317,7 +480,8 @@ impl Downloads {
             let kept: HashSet<&String> = cs.iter().flat_map(|c| c.song_ids.iter()).collect();
             c.song_ids.into_iter().filter(|id| !kept.contains(id)).collect::<Vec<_>>()
         };
-        self.cancel_ids(&gone);
+        let set: HashSet<&String> = gone.iter().collect();
+        self.stop_where(|it| set.contains(&it.p.id) || it.job.collection.as_deref() == Some(key));
         for id in &gone {
             if let Some(e) = self.index.lock().remove(id) {
                 self.remove_file(&e.path);
@@ -325,70 +489,105 @@ impl Downloads {
         }
         self.save_index();
         self.save_collections();
+        self.save_queue();
         self.emit(app);
     }
 
-    fn cancel_ids(&self, ids: &[String]) {
+    /// Take downloads out of the queue (stopping any that are running). Finished ones stay.
+    /// Returns the ids taken out.
+    fn stop_where(&self, f: impl Fn(&Item) -> bool) -> Vec<String> {
+        let mut q = self.q.lock();
+        let mut ids = Vec::new();
+        q.items.retain(|it| {
+            if it.p.state != "done" && f(it) {
+                it.cancel.store(true, Ordering::Relaxed);
+                ids.push(it.p.id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        q.dirty = true;
+        ids
+    }
+
+    /// After songs were cancelled: ones that never downloaded leave Songs, and an album or
+    /// playlist with nothing downloaded (and nothing still coming) goes.
+    fn forget_undownloaded(&self, ids: &[String]) {
+        let coming: HashSet<String> = self.q.lock().items.iter().filter(|i| i.pending()).filter_map(|i| i.job.collection.clone()).collect();
+        let idx = self.index.lock();
         let set: HashSet<&String> = ids.iter().collect();
-        self.queue.lock().retain(|j| !set.contains(&j.song.id));
-        let mut active = self.active.lock();
-        let mut cancelled = self.cancelled.lock();
-        for id in ids {
-            if let Some(p) = active.get(id) {
-                if p.state == "downloading" {
-                    cancelled.insert(id.clone());
-                }
-            }
-            if active.remove(id).is_some() {
-                let mut b = self.batch.lock();
-                b.1 = b.1.saturating_sub(1);
-            }
+        let mut cs = self.collections.lock();
+        if let Some(c) = cs.iter_mut().find(|c| c.key == "songs") {
+            c.song_ids.retain(|id| !set.contains(id) || idx.contains_key(id));
         }
-        self.order.lock().retain(|id| active.contains_key(id));
+        cs.retain(|c| c.song_ids.iter().any(|id| idx.contains_key(id)) || coming.contains(&c.key));
     }
 
-    /// Stop downloading: everything (None) or one collection's songs.
-    pub fn cancel(&self, app: &AppHandle, key: Option<&str>) {
-        let ids: Vec<String> = match key {
-            None => self.active.lock().keys().cloned().collect(),
-            Some(k) => self.active.lock().values().filter(|p| p.collection.as_deref() == Some(k)).map(|p| p.id.clone()).collect(),
-        };
-        self.cancel_ids(&ids);
+    /// Stop downloading: everything (no key or id), one collection's songs, or one song.
+    /// Failed downloads are cleared too.
+    pub fn cancel(&self, app: &AppHandle, key: Option<&str>, id: Option<&str>) {
+        let ids = self.stop_where(|it| match (key, id) {
+            (_, Some(id)) => it.p.id == id,
+            (Some(k), None) => it.job.collection.as_deref() == Some(k),
+            (None, None) => true,
+        });
+        self.forget_undownloaded(&ids);
+        self.save_collections();
+        self.save_queue();
         self.emit(app);
+        let _ = app.emit("downloads-changed", ());
     }
 
-    pub fn set_paused(&self, app: &AppHandle, on: bool) {
+    /// Clear failed downloads from the list (all, or one).
+    pub fn dismiss(&self, app: &AppHandle, id: Option<&str>) {
+        let ids = self.stop_where(|it| it.p.state == "error" && id.is_none_or(|id| it.p.id == id));
+        self.forget_undownloaded(&ids);
+        self.save_collections();
+        self.save_queue();
+        self.emit(app);
+        let _ = app.emit("downloads-changed", ());
+    }
+
+    pub fn set_paused(self: &Arc<Self>, app: AppHandle, api: Option<Subsonic>, on: bool) {
         self.paused.store(on, Ordering::Relaxed);
-        self.emit(app);
-    }
-
-    /// Try failed downloads again.
-    pub fn retry(self: &Arc<Self>, app: AppHandle, api: Subsonic) {
-        let failed: Vec<(Song, Option<u32>, Option<String>)> = self
-            .active
-            .lock()
-            .values()
-            .filter(|p| p.state == "error")
-            .filter_map(|p| Some((self.failed_song(&p.id)?, p.quality.parse().ok(), p.collection.clone())))
-            .collect();
-        {
-            let mut a = self.active.lock();
-            for (s, _, _) in &failed {
-                a.remove(&s.id);
+        if !on {
+            self.disk_full.store(false, Ordering::Relaxed);
+            if let Some(api) = api {
+                self.start(app, api);
+                return;
             }
         }
-        let mut b = self.batch.lock();
-        b.1 = b.1.saturating_sub(failed.len());
-        drop(b);
-        for (song, kbps, col) in failed {
-            self.push(vec![(song, kbps)], col);
+        self.emit(&app);
+    }
+
+    /// Try failed downloads again (all, or one), and ones waiting to try again straight away.
+    pub fn retry(self: &Arc<Self>, app: AppHandle, api: Subsonic, id: Option<&str>) {
+        {
+            let mut q = self.q.lock();
+            for it in q.items.iter_mut().filter(|i| matches!(i.p.state, "error" | "waiting") && id.is_none_or(|id| i.p.id == id)) {
+                if it.p.state == "waiting" {
+                    it.due = Instant::now();
+                    continue;
+                }
+                it.p.state = "queued";
+                it.p.error = None;
+                it.p.received = 0;
+                it.attempts = 0;
+                it.due = Instant::now();
+            }
+            q.dirty = true;
         }
         self.start(app, api);
     }
 
-    /// Songs whose download failed are kept here so they can be retried.
-    fn failed_song(&self, id: &str) -> Option<Song> {
-        self.failed.lock().get(id).cloned()
+    /// Carry on with what was left to download last time (once the server's known).
+    pub fn resume(self: &Arc<Self>, app: AppHandle, api: Subsonic) {
+        if self.q.lock().items.iter().any(|i| i.pending()) {
+            self.start(app, api);
+        } else {
+            self.emit(&app);
+        }
     }
 
     fn target_path(&self, s: &Song, ext: &str) -> PathBuf {
@@ -404,7 +603,14 @@ impl Downloads {
             name.push_str(&format!("{t:02} - "));
         }
         name.push_str(&clean(&s.title));
-        self.root.join(clean(&artist)).join(clean(&album)).join(format!("{name}.{}", clean(ext)))
+        let dir = self.root.join(clean(&artist)).join(clean(&album));
+        let ext = clean(ext);
+        let path = dir.join(format!("{name}.{ext}"));
+        // Another song with the same name (a second take, a remaster) keeps its own file.
+        if self.index.lock().values().any(|e| e.path == path && e.song.id != s.id) {
+            return dir.join(format!("{name} [{}].{ext}", clean(&s.id).chars().take(8).collect::<String>()));
+        }
+        path
     }
 
     /// Download songs at `quality` ("original" or a bitrate), into a collection (an album or
@@ -447,60 +653,60 @@ impl Downloads {
             }
         }
         self.save_collections();
-        let jobs: Vec<(Song, Option<u32>)> = songs
+        let jobs: Vec<Job> = songs
             .into_iter()
             .filter(|s| !s.id.starts_with("lt-"))
             .map(|s| {
                 let kbps = netstate::resolve(quality, &s);
-                (s, kbps)
+                Job { song: s, kbps, collection: Some(key.clone()), failed: None }
             })
-            .filter(|(s, kbps)| self.index.lock().get(&s.id).is_none_or(|e| e.quality != label(*kbps)))
+            .filter(|j| self.index.lock().get(&j.song.id).is_none_or(|e| e.quality != label(j.kbps)))
             .collect();
-        self.push(jobs, Some(key));
+        self.push(jobs);
+        self.save_queue();
         self.start(app, api);
     }
 
-    fn push(&self, jobs: Vec<(Song, Option<u32>)>, collection: Option<String>) {
-        let mut q = self.queue.lock();
-        let mut active = self.active.lock();
-        let mut order = self.order.lock();
-        let mut batch = self.batch.lock();
-        for (s, kbps) in jobs {
-            if active.get(&s.id).is_some_and(|p| p.state != "error" && p.state != "done") {
-                continue;
+    fn push(&self, jobs: Vec<Job>) {
+        let mut q = self.q.lock();
+        for job in jobs {
+            if let Some(i) = q.items.iter().position(|i| i.p.id == job.song.id) {
+                let it = &mut q.items[i];
+                if it.running || it.p.state == "waiting" {
+                    continue;
+                }
+                // Not started yet: take the new quality, keep its place.
+                if it.p.state == "queued" {
+                    *it = Self::item(job);
+                    continue;
+                }
+                q.items.remove(i);
             }
-            if active.remove(&s.id).is_some() {
-                order.retain(|x| x != &s.id);
-            }
-            active.insert(
-                s.id.clone(),
-                Progress { id: s.id.clone(), title: s.title.clone(), artist: s.artist.clone(), state: "queued", received: 0, total: expected_bytes(&s, kbps), error: None, quality: label(kbps), collection: collection.clone() },
-            );
-            order.push(s.id.clone());
-            batch.1 += 1;
-            q.push_back(Job { song: s, kbps, attempts: 0 });
+            q.items.push(Self::item(job));
         }
+        q.dirty = true;
     }
 
     fn start(self: &Arc<Self>, app: AppHandle, api: Subsonic) {
         self.emit(&app);
-        let mut w = self.workers.lock();
-        let first = *w == 0;
-        while *w < MAX_WORKERS && *w < self.queue.lock().len().max(1) && !self.queue.lock().is_empty() {
-            *w += 1;
+        let mut q = self.q.lock();
+        let pending = q.items.iter().filter(|i| i.pending() && !i.running).count();
+        while q.workers < MAX_WORKERS && q.workers < pending {
+            q.workers += 1;
             let me = self.clone();
             let app = app.clone();
             let api = api.clone();
             tauri::async_runtime::spawn(async move { me.worker(app, api).await });
         }
-        if first && *w > 0 {
+        if q.workers > 0 && !q.ticking {
+            q.ticking = true;
             let me = self.clone();
             tauri::async_runtime::spawn(async move { me.ticker(app).await });
         }
     }
 
-    /// While downloads run: measure the speed (also the connection speed Auto quality goes by)
-    /// and keep the UI up to date.
+    /// While downloads run: measure the speed (also the connection speed Auto quality goes by),
+    /// save the queue, and keep the UI up to date.
     async fn ticker(self: Arc<Self>, app: AppHandle) {
         let mut last = self.bytes.load(Ordering::Relaxed);
         let mut at = Instant::now();
@@ -514,7 +720,7 @@ impl Downloads {
             {
                 let mut s = self.speed.lock();
                 let rate = got as f64 / secs;
-                s.0 = if s.0 == 0.0 { rate } else { s.0 * 0.7 + rate * 0.3 };
+                s.0 = if s.0 == 0.0 { rate } else { s.0 * 0.6 + rate * 0.4 };
                 s.1 += got;
                 // Feed the connection estimate every few seconds of transfer.
                 if s.2.elapsed() > Duration::from_secs(4) {
@@ -523,9 +729,20 @@ impl Downloads {
                     s.2 = Instant::now();
                 }
             }
+            if self.q.lock().dirty {
+                self.save_queue();
+            }
             self.emit(&app);
-            if *self.workers.lock() == 0 {
+            let stop = {
+                let mut q = self.q.lock();
+                if q.workers == 0 {
+                    q.ticking = false;
+                }
+                !q.ticking
+            };
+            if stop {
                 *self.speed.lock() = (0.0, 0, Instant::now());
+                self.save_queue();
                 self.emit(&app);
                 break;
             }
@@ -533,145 +750,271 @@ impl Downloads {
     }
 
     async fn worker(self: Arc<Self>, app: AppHandle, api: Subsonic) {
+        enum Next {
+            Go(Job, Arc<AtomicBool>),
+            Wait,
+            Exit,
+        }
         loop {
-            // Paused, or no connection: wait (the queue stays as it is).
-            while self.paused.load(Ordering::Relaxed) || netstate::is_offline() {
-                if self.queue.lock().is_empty() {
-                    break;
+            let next = {
+                let mut q = self.q.lock();
+                let at = Instant::now();
+                if !q.items.iter().any(|i| i.pending() && !i.running) {
+                    q.workers -= 1;
+                    // All finished: clear the finished ones from the list (failed ones stay).
+                    if q.workers == 0 && !q.items.iter().any(|i| i.pending()) {
+                        q.items.retain(|i| i.p.state == "error");
+                    }
+                    Next::Exit
+                } else if self.paused.load(Ordering::Relaxed) || netstate::is_offline() {
+                    Next::Wait
+                } else if let Some(it) = q.items.iter_mut().find(|i| i.pending() && !i.running && i.due <= at) {
+                    it.running = true;
+                    it.p.state = "downloading";
+                    it.p.error = None;
+                    Next::Go(it.job.clone(), it.cancel.clone())
+                } else {
+                    Next::Wait
                 }
-                tokio::time::sleep(Duration::from_millis(1000)).await;
-            }
-            let next = self.queue.lock().pop_front();
-            let Some(mut job) = next else { break };
-            let id = job.song.id.clone();
-            // Cancelled between being queued and now.
-            if !self.active.lock().contains_key(&id) {
-                continue;
-            }
-            self.set_state(&id, "downloading", None);
-            let result = self.fetch(&app, &api, &job).await;
-            let cancelled = self.cancelled.lock().remove(&id);
-            if cancelled {
-                continue;
-            }
-            match result {
-                Ok(()) => {
-                    self.failed.lock().remove(&id);
-                    self.set_state(&id, "done", None);
-                    self.batch.lock().0 += 1;
-                    let _ = app.emit("downloads-changed", ());
+            };
+            let (job, cancel) = match next {
+                Next::Exit => break,
+                Next::Wait => {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    continue;
                 }
-                // The connection went: try again once it's back.
-                Err(e) if job.attempts + 1 < MAX_ATTEMPTS && is_network(&e) => {
-                    netstate::suspect();
-                    eprintln!("download of {} interrupted ({e:#}); will retry", job.song.title);
-                    job.attempts += 1;
-                    let wait = Duration::from_secs(2 * job_backoff(job.attempts));
-                    self.set_state(&id, "waiting", None);
-                    self.queue.lock().push_front(job);
-                    tokio::time::sleep(wait).await;
-                }
-                Err(e) => {
-                    self.failed.lock().insert(id.clone(), job.song.clone());
-                    self.set_state(&id, "error", Some(format!("{e:#}")));
-                    self.batch.lock().0 += 1;
-                }
-            }
+                Next::Go(j, c) => (j, c),
+            };
             self.emit(&app);
-        }
-        let idle = {
-            let mut w = self.workers.lock();
-            *w -= 1;
-            *w == 0
-        };
-        // Clear finished entries once everything is idle.
-        if idle && self.queue.lock().is_empty() {
-            let mut a = self.active.lock();
-            a.retain(|_, p| p.state == "error");
-            let errors = a.len();
-            self.order.lock().retain(|id| a.contains_key(id));
-            *self.batch.lock() = (errors, errors);
-            drop(a);
+            let result = self.fetch(&api, &job, &cancel).await;
+            let finished = {
+                let mut q = self.q.lock();
+                q.dirty = true;
+                // Gone: cancelled (or replaced) while it ran.
+                let Some(it) = q.items.iter_mut().find(|i| Arc::ptr_eq(&i.cancel, &cancel)) else { continue };
+                it.running = false;
+                it.p.reason = None;
+                match result {
+                    Ok(()) => {
+                        it.p.state = "done";
+                        it.p.received = it.p.received.max(it.p.total);
+                        true
+                    }
+                    Err(Fail::Cancelled) => false,
+                    Err(Fail::Paused) => {
+                        it.p.state = "queued";
+                        // A transcode starts over; an original resumes.
+                        if job.kbps.is_some() {
+                            it.p.received = 0;
+                        }
+                        false
+                    }
+                    Err(Fail::Retry(why, got)) => {
+                        if got > 0 {
+                            it.attempts = 0;
+                        }
+                        it.attempts += 1;
+                        if it.attempts < MAX_ATTEMPTS {
+                            eprintln!("download of {} interrupted ({why}); will retry", job.song.title);
+                            it.p.state = "waiting";
+                            it.p.reason = Some(why);
+                            it.due = Instant::now() + Duration::from_secs(backoff(it.attempts));
+                            if job.kbps.is_some() {
+                                it.p.received = 0;
+                            }
+                            netstate::suspect();
+                        } else {
+                            it.p.state = "error";
+                            it.p.error = Some(why);
+                        }
+                        false
+                    }
+                    Err(Fail::Fatal(why)) => {
+                        eprintln!("download of {} failed: {why}", job.song.title);
+                        it.p.state = "error";
+                        it.p.error = Some(why);
+                        false
+                    }
+                    Err(Fail::DiskFull) => {
+                        // Put it back and stop everything: the others would fail too.
+                        it.p.state = "queued";
+                        it.p.received = 0;
+                        self.paused.store(true, Ordering::Relaxed);
+                        self.disk_full.store(true, Ordering::Relaxed);
+                        false
+                    }
+                }
+            };
+            if finished {
+                let _ = app.emit("downloads-changed", ());
+            }
             self.emit(&app);
         }
     }
 
-    fn set_state(&self, id: &str, state: &'static str, error: Option<String>) {
-        if let Some(p) = self.active.lock().get_mut(id) {
-            p.state = state;
-            if error.is_some() {
-                p.error = error;
+    /// Send a request, giving up if it's cancelled or paused, or the server doesn't answer.
+    async fn send(&self, req: reqwest::RequestBuilder, cancel: &AtomicBool) -> Result<reqwest::Response, Fail> {
+        let mut fut = std::pin::pin!(req.send());
+        let start = Instant::now();
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Fail::Cancelled);
+            }
+            if self.paused.load(Ordering::Relaxed) {
+                return Err(Fail::Paused);
+            }
+            if start.elapsed() > ANSWER {
+                return Err(Fail::Retry("The server took too long to answer".into(), 0));
+            }
+            if let Ok(r) = tokio::time::timeout(Duration::from_millis(250), fut.as_mut()).await {
+                return r.map_err(send_fail);
             }
         }
     }
 
-    async fn fetch(&self, app: &AppHandle, api: &Subsonic, job: &Job) -> anyhow::Result<()> {
+    async fn fetch(&self, api: &Subsonic, job: &Job, cancel: &AtomicBool) -> Result<(), Fail> {
         let song = &job.song;
-        let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(30)).build()?;
         // The original resumes from a partial file; a transcode starts over.
         let part = self.root.join(".partial").join(format!("{}.{}", clean(&song.id), label(job.kbps)));
-        tokio::fs::create_dir_all(part.parent().unwrap()).await?;
-        let have = if job.kbps.is_none() { tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0) } else { 0 };
-        let url = match job.kbps {
-            None => api.download_url(&song.id),
-            Some(k) => api.stream_url_at(&song.id, Some(k)),
+        tokio::fs::create_dir_all(part.parent().unwrap()).await.map_err(io_fail)?;
+        let mut have = if job.kbps.is_none() { tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0) } else { 0 };
+        // Originals: `download`, or `stream` as-is when the server won't let us download.
+        let urls: Vec<String> = match job.kbps {
+            None if self.no_download.load(Ordering::Relaxed) => vec![api.stream_url_at(&song.id, None)],
+            None => vec![api.download_url(&song.id), api.stream_url_at(&song.id, None)],
+            Some(k) => vec![api.stream_url_at(&song.id, Some(k))],
         };
-        let mut req = client.get(url);
-        if have > 0 {
-            req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
+        let mut refused: Option<String> = None;
+        let mut answer = None;
+        for (n, url) in urls.iter().enumerate() {
+            let mut req = self.client.get(url);
+            if have > 0 {
+                req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
+            }
+            let resp = self.send(req, cancel).await?;
+            netstate::report_ok();
+            let status = resp.status();
+            // The partial file is no good (already whole, or the file changed): start over.
+            if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                let _ = tokio::fs::remove_file(&part).await;
+                have = 0;
+                let resp = self.send(self.client.get(url), cancel).await?;
+                if !resp.status().is_success() {
+                    return Err(status_fail(resp.status()));
+                }
+                answer = Some(resp);
+                break;
+            }
+            if !status.is_success() {
+                return Err(status_fail(status));
+            }
+            let ct = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            if ct.contains("json") || ct.contains("xml") {
+                // The server said no (in a Subsonic error): try the next way.
+                let body = resp.text().await.unwrap_or_default();
+                refused = Some(subsonic_message(&body).unwrap_or_else(|| "the server wouldn't send it".into()));
+                if n == 0 && job.kbps.is_none() {
+                    self.no_download.store(true, Ordering::Relaxed);
+                }
+                continue;
+            }
+            answer = Some(resp);
+            break;
         }
-        let resp = req.send().await?.error_for_status()?;
-        netstate::report_ok();
+        let Some(resp) = answer else {
+            return Err(Fail::Fatal(format!("The server refused: {}", refused.unwrap_or_default())));
+        };
         let ct = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-        if ct.contains("json") || ct.contains("xml") {
-            anyhow::bail!("server refused download (is downloading enabled for your user?)");
-        }
         let resumed = have > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
         let mut received = if resumed { have } else { 0 };
-        let total = match resp.content_length() {
-            Some(n) => n + received,
-            None => expected_bytes(song, job.kbps),
-        };
+        let length = resp.content_length().map(|n| n + received);
+        let total = length.unwrap_or_else(|| expected_bytes(song, job.kbps));
         // A server that can't transcode sends the original: keep it as that.
         let kbps = job.kbps.filter(|_| ct.contains("mpeg") || ct.is_empty());
         let ext = match kbps {
             Some(_) => "mp3".to_string(),
             None => song.suffix.clone().unwrap_or_else(|| "mp3".into()),
         };
-        let mut file = if resumed {
-            tokio::fs::OpenOptions::new().append(true).open(&part).await?
+        let file = if resumed {
+            tokio::fs::OpenOptions::new().append(true).open(&part).await
         } else {
-            tokio::fs::File::create(&part).await?
-        };
+            tokio::fs::File::create(&part).await
+        }
+        .map_err(io_fail)?;
+        let mut file = tokio::io::BufWriter::with_capacity(256 * 1024, file);
+        self.set_progress(cancel, received, total);
         let mut stream = resp.bytes_stream();
+        let mut last_byte = Instant::now();
         let mut last_update = Instant::now();
-        while let Some(chunk) = stream.next().await {
-            if self.cancelled.lock().contains(&song.id) {
+        let mut got = 0u64;
+        // Keep what came for an original (it resumes); a transcode's is no use.
+        let keep = job.kbps.is_none();
+        let stop = |file: tokio::io::BufWriter<tokio::fs::File>, fail: Fail| {
+            let part = part.clone();
+            async move {
+                let mut file = file;
+                let _ = file.flush().await;
                 drop(file);
-                let _ = tokio::fs::remove_file(&part).await;
-                anyhow::bail!("cancelled");
+                if !keep || matches!(fail, Fail::Cancelled) {
+                    let _ = tokio::fs::remove_file(&part).await;
+                }
+                Err(fail)
             }
-            let chunk = chunk?;
-            file.write_all(&chunk).await?;
-            received += chunk.len() as u64;
-            self.bytes.fetch_add(chunk.len() as u64, Ordering::Relaxed);
-            if last_update.elapsed().as_millis() > 200 {
-                last_update = Instant::now();
-                if let Some(p) = self.active.lock().get_mut(&song.id) {
-                    p.received = received;
-                    p.total = total.max(received);
+        };
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return stop(file, Fail::Cancelled).await;
+            }
+            if self.paused.load(Ordering::Relaxed) {
+                return stop(file, Fail::Paused).await;
+            }
+            match tokio::time::timeout(Duration::from_millis(250), stream.next()).await {
+                Err(_) => {
+                    if last_byte.elapsed() > STALL {
+                        return stop(file, Fail::Retry("The connection stalled".into(), got)).await;
+                    }
+                }
+                Ok(None) => break,
+                Ok(Some(Err(_))) => return stop(file, Fail::Retry("The connection dropped".into(), got)).await,
+                Ok(Some(Ok(chunk))) => {
+                    if let Err(e) = file.write_all(&chunk).await {
+                        return stop(file, io_fail(e)).await;
+                    }
+                    received += chunk.len() as u64;
+                    got += chunk.len() as u64;
+                    self.bytes.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+                    last_byte = Instant::now();
+                    if last_update.elapsed() > Duration::from_millis(200) {
+                        last_update = Instant::now();
+                        self.set_progress(cancel, received, total.max(received));
+                    }
                 }
             }
         }
-        file.flush().await?;
+        if let Err(e) = file.flush().await {
+            return stop(file, io_fail(e)).await;
+        }
         drop(file);
-        // A transcode that came back as the original (the server couldn't transcode) is kept,
-        // under the original's name.
+        // The connection closed before it was all there.
+        if length.is_some_and(|n| received < n) {
+            if !keep {
+                let _ = tokio::fs::remove_file(&part).await;
+            }
+            return Err(Fail::Retry("The download ended early".into(), got));
+        }
+        if received == 0 {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(Fail::Retry("The server sent an empty file".into(), 0));
+        }
+        if cancel.load(Ordering::Relaxed) {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(Fail::Cancelled);
+        }
         let path = self.target_path(song, &ext);
         if let Some(dir) = path.parent() {
-            tokio::fs::create_dir_all(dir).await?;
+            tokio::fs::create_dir_all(dir).await.map_err(io_fail)?;
         }
-        tokio::fs::rename(&part, &path).await?;
+        tokio::fs::rename(&part, &path).await.map_err(io_fail)?;
         let old = self.index.lock().insert(song.id.clone(), Entry { path: path.clone(), size: received, song: song.clone(), quality: label(kbps) });
         if let Some(old) = old.filter(|o| o.path != path) {
             self.remove_file(&old.path);
@@ -679,22 +1022,29 @@ impl Downloads {
         self.save_index();
         // The album art, for browsing downloads offline.
         if let Some(cover) = song.extra.get("coverArt").and_then(Value::as_str) {
-            self.cache_cover(&client, api, cover).await;
+            let _ = tokio::time::timeout(Duration::from_secs(15), self.cache_cover(api, cover)).await;
         }
-        let _ = app;
         Ok(())
+    }
+
+    fn set_progress(&self, cancel: &AtomicBool, received: u64, total: u64) {
+        let mut q = self.q.lock();
+        if let Some(it) = q.items.iter_mut().find(|i| std::ptr::eq(Arc::as_ptr(&i.cancel), cancel)) {
+            it.p.received = received;
+            it.p.total = total;
+        }
     }
 
     fn cover_path(&self, id: &str) -> PathBuf {
         self.covers.join(format!("{}.jpg", clean(id)))
     }
 
-    async fn cache_cover(&self, client: &reqwest::Client, api: &Subsonic, id: &str) {
+    async fn cache_cover(&self, api: &Subsonic, id: &str) {
         let path = self.cover_path(id);
         if path.exists() {
             return;
         }
-        let Ok(resp) = client.get(api.cover_url(id, 600)).send().await else { return };
+        let Ok(resp) = self.client.get(api.cover_url(id, 600)).send().await else { return };
         if !resp.status().is_success() || resp.headers().get(reqwest::header::CONTENT_TYPE).is_some_and(|v| v.to_str().unwrap_or("").contains("json")) {
             return;
         }
@@ -723,31 +1073,45 @@ impl Downloads {
         self.save_collections();
     }
 
-    /// Download a collection again at another quality (replacing what's there).
-    pub fn set_quality(self: &Arc<Self>, app: AppHandle, api: Subsonic, key: &str, quality: &str) {
-        let Some(c) = self.collections.lock().iter().find(|c| c.key == key).cloned() else { return };
-        let songs: Vec<Song> = {
-            let idx = self.index.lock();
-            c.song_ids.iter().filter_map(|id| idx.get(id).map(|e| e.song.clone())).collect()
-        };
+    /// Download a collection again at another quality (replacing what's there), or the rest of
+    /// it at its own. Songs it has that aren't downloaded are looked up on the server.
+    /// Returns how many songs are to download.
+    pub async fn set_quality(self: &Arc<Self>, app: AppHandle, api: Subsonic, key: &str, quality: &str) -> anyhow::Result<usize> {
+        let Some(c) = self.collections.lock().iter().find(|c| c.key == key).cloned() else { return Ok(0) };
+        let mut known: HashMap<String, Song> = self.index.lock().iter().map(|(id, e)| (id.clone(), e.song.clone())).collect();
+        known.extend(self.q.lock().items.iter().map(|i| (i.p.id.clone(), i.job.song.clone())));
+        let (kind, id) = c.key.split_once(':').unwrap_or((&c.kind, ""));
+        if c.song_ids.iter().any(|id| !known.contains_key(id)) {
+            let listed: Vec<Song> = match kind {
+                "album" => api.get("getAlbum", &[("id".into(), id.into())]).await.ok().and_then(|r| serde_json::from_value(r.get("album")?.get("song")?.clone()).ok()).unwrap_or_default(),
+                "playlist" => api.get("getPlaylist", &[("id".into(), id.into())]).await.ok().and_then(|r| serde_json::from_value(r.get("playlist")?.get("entry")?.clone()).ok()).unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            known.extend(listed.into_iter().map(|s| (s.id.clone(), s)));
+            for sid in c.song_ids.iter().filter(|id| !known.contains_key(*id)).cloned().collect::<Vec<_>>() {
+                match api.get("getSong", &[("id".into(), sid.clone())]).await {
+                    Ok(r) => {
+                        if let Some(s) = r.get("song").and_then(|s| serde_json::from_value::<Song>(s.clone()).ok()) {
+                            known.insert(sid, s);
+                        }
+                    }
+                    Err(e) if netstate::is_unreachable(&e) => return Err(e),
+                    Err(_) => {}
+                }
+            }
+        }
+        let songs: Vec<Song> = c.song_ids.iter().filter_map(|id| known.get(id).cloned()).collect();
+        let todo = songs.iter().filter(|s| self.index.lock().get(&s.id).is_none_or(|e| e.quality != label(netstate::resolve(quality, s)))).count();
         if c.key == "songs" {
             if let Some(c) = self.collections.lock().iter_mut().find(|c| c.key == key) {
                 c.quality = quality.into();
             }
             self.enqueue(app, api, songs, quality, None);
         } else {
-            let (kind, id) = c.key.split_once(':').unwrap_or((&c.kind, ""));
             let target = Target { kind: kind.into(), id: Some(id.into()), name: c.name.clone(), cover_art: c.cover_art.clone() };
-            // Songs that never downloaded stay in the collection.
-            let mut all = songs;
-            let missing: Vec<&String> = c.song_ids.iter().filter(|id| !all.iter().any(|s| &s.id == *id)).collect();
-            let keep_ids: Vec<String> = c.song_ids.clone();
-            let failed = self.failed.lock();
-            all.extend(missing.into_iter().filter_map(|id| failed.get(id).cloned()));
-            drop(failed);
-            all.sort_by_key(|s| keep_ids.iter().position(|k| k == &s.id));
-            self.enqueue(app, api, all, quality, Some(target));
+            self.enqueue(app, api, songs, quality, Some(target));
         }
+        Ok(todo)
     }
 
     /// Bring playlists kept in sync up to date with the server (and finish albums whose
@@ -769,9 +1133,10 @@ impl Downloads {
             // Taken off the playlist: delete unless something else has it.
             let dropped: Vec<String> = c.song_ids.iter().filter(|s| !ids.contains(s)).cloned().collect();
             let others: HashSet<String> = self.collections.lock().iter().filter(|o| o.key != c.key).flat_map(|o| o.song_ids.clone()).collect();
-            for d in dropped.iter().filter(|d| !others.contains(*d)) {
-                self.cancel_ids(std::slice::from_ref(d));
-                if let Some(e) = self.index.lock().remove(d) {
+            let gone: HashSet<&String> = dropped.iter().filter(|d| !others.contains(*d)).collect();
+            self.stop_where(|it| gone.contains(&it.p.id));
+            for d in &gone {
+                if let Some(e) = self.index.lock().remove(*d) {
                     self.remove_file(&e.path);
                 }
             }
@@ -785,18 +1150,4 @@ impl Downloads {
         let _ = app.emit("downloads-changed", ());
         Ok(added)
     }
-}
-
-/// Seconds to wait (x2) before trying a dropped download again.
-fn job_backoff(attempts: u32) -> u64 {
-    (attempts as u64).min(5)
-}
-
-/// A dropped or unreachable connection (worth retrying), not the server saying no.
-fn is_network(e: &anyhow::Error) -> bool {
-    netstate::is_unreachable(e)
-        || e.chain().any(|c| {
-            c.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_body() || r.is_timeout() || r.is_request() || r.is_decode())
-                || c.downcast_ref::<std::io::Error>().is_some_and(|io| matches!(io.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::BrokenPipe))
-        })
 }

@@ -652,26 +652,35 @@ pub fn remove_download_collection(core: S<'_>, app: tauri::AppHandle, key: Strin
 
 #[tauri::command]
 pub fn downloads_pause(core: S<'_>, app: tauri::AppHandle, on: bool) {
-    core.downloads.set_paused(&app, on)
+    let api = core.api.read().clone();
+    core.downloads.set_paused(app, api, on)
 }
 
 #[tauri::command]
-pub fn downloads_cancel(core: S<'_>, app: tauri::AppHandle, key: Option<String>) {
-    core.downloads.cancel(&app, key.as_deref())
+/// Stop downloads: all of them, one collection's (`key`), or one song (`id`).
+pub fn downloads_cancel(core: S<'_>, app: tauri::AppHandle, key: Option<String>, id: Option<String>) {
+    core.downloads.cancel(&app, key.as_deref(), id.as_deref())
+}
+
+/// Clear failed downloads from the list (all, or one).
+#[tauri::command]
+pub fn downloads_dismiss(core: S<'_>, app: tauri::AppHandle, id: Option<String>) {
+    core.downloads.dismiss(&app, id.as_deref())
 }
 
 #[tauri::command]
-pub fn downloads_retry(core: S<'_>, app: tauri::AppHandle) -> R<()> {
+pub fn downloads_retry(core: S<'_>, app: tauri::AppHandle, id: Option<String>) -> R<()> {
     let api = core.api.read().clone().ok_or("not connected")?;
-    core.downloads.retry(app, api);
+    core.downloads.retry(app, api, id.as_deref());
     Ok(())
 }
 
 #[tauri::command]
-pub fn download_collection_quality(core: S<'_>, app: tauri::AppHandle, key: String, quality: String) -> R<()> {
+/// Returns how many songs are to download.
+pub async fn download_collection_quality(core: S<'_>, app: tauri::AppHandle, key: String, quality: String) -> R<usize> {
     let api = core.api.read().clone().ok_or("not connected")?;
-    core.downloads.set_quality(app, api, &key, &quality);
-    Ok(())
+    let dl = core.downloads.clone();
+    dl.set_quality(app, api, &key, &quality).await.map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -1115,6 +1124,18 @@ pub fn analyse_songs(core: S<'_>, songs: Vec<Song>) {
 #[tauri::command]
 pub fn analyse_cancel(core: S<'_>) {
     core.analyse_cancel()
+}
+
+/// How many cached BPM / key results came from an older detector.
+#[tauri::command]
+pub fn analysis_outdated(core: S<'_>) -> usize {
+    core.outdated_analysis()
+}
+
+/// Analyse those again with the current detector (in the background; you start it).
+#[tauri::command]
+pub fn update_library_analysis(core: S<'_>) {
+    core.upgrade_library_analysis()
 }
 
 /// Adjust (or with null, reset) the next Auto DJ transition.

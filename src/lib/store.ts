@@ -128,7 +128,7 @@ export const useApp = create<AppState>((set, get) => ({
   queueOpen: false,
   eqOpen: false,
   downloads: new Map(),
-  dl: { items: [], paused: false, offline: false, speed: 0, remaining: 0, done: 0, total: 0 },
+  dl: { items: [], paused: false, disk_full: false, offline: false, speed: 0, remaining: 0, done: 0, total: 0 },
   collections: [],
   savedCovers: new Set(),
   net: { offline: false, forced: false, kbps: null },
@@ -258,7 +258,20 @@ export async function initStore() {
     useApp.setState({ cast: e.payload });
     if (e.payload.state === "error" && prev?.state !== "error") useApp.getState().toast(`Casting stopped: ${e.payload.error}`);
   });
-  await listen<DownloadStatus>("downloads", (e) => useApp.setState({ dl: e.payload }));
+  await listen<DownloadStatus>("downloads", (e) => {
+    const was = useApp.getState().dl;
+    useApp.setState({ dl: e.payload });
+    const going = (d: DownloadStatus) => d.items.filter((p) => p.state === "queued" || p.state === "downloading" || p.state === "waiting").length;
+    const toast = useApp.getState().toast;
+    if (going(was) > 0 && going(e.payload) === 0) {
+      // Finished (not cancelled: then nothing's left in the list either).
+      const failed = e.payload.items.filter((p) => p.state === "error").length;
+      const done = was.total - (was.items.filter((p) => p.state === "error").length);
+      if (failed) toast(`Downloads finished · ${failed} failed`, { label: "See why", run: () => useApp.getState().go({ name: "downloads" }) });
+      else if (was.done + 1 >= was.total && done > 0) toast(done === 1 ? "Download finished" : `${done} downloads finished`);
+    }
+    if (e.payload.disk_full && !was.disk_full) toast("Downloads paused: the disk is full", { label: "Downloads", run: () => useApp.getState().go({ name: "downloads" }) });
+  });
   await listen<NetState>("network", (e) => {
     const was = useApp.getState().net;
     useApp.setState({ net: e.payload });

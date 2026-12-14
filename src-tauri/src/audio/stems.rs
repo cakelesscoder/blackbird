@@ -300,6 +300,39 @@ pub fn cpu_workers() -> usize {
 /// never notice.
 pub const BACKGROUND_THREADS: usize = 3;
 
+/// Threads for Auto's background work: fewer on a small machine, where three of eight
+/// threads busy for minutes makes everything else stutter.
+pub fn background_threads() -> usize {
+    if cpus() <= 8 { 2 } else { BACKGROUND_THREADS }
+}
+
+/// Running on battery (a laptop that's unplugged)? Desktops and unknown: no.
+pub fn on_battery() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(dir) = std::fs::read_dir("/sys/class/power_supply") else { return false };
+        let mut mains = None;
+        let mut battery = false;
+        for e in dir.flatten() {
+            let p = e.path();
+            let kind = std::fs::read_to_string(p.join("type")).unwrap_or_default();
+            match kind.trim() {
+                "Mains" => {
+                    let on = std::fs::read_to_string(p.join("online")).map(|s| s.trim() == "1").unwrap_or(true);
+                    mains = Some(mains.unwrap_or(false) || on);
+                }
+                "Battery" if p.join("scope").exists().then(|| std::fs::read_to_string(p.join("scope")).unwrap_or_default().trim() != "Device").unwrap_or(true) => battery = true,
+                _ => {}
+            }
+        }
+        battery && mains == Some(false)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// Threads for a separation you asked for, when `workers` run at once: together they use the
 /// CPU minus two cores (kept for audio and the UI), never oversubscribing it.
 pub fn urgent_threads(workers: usize) -> usize {
@@ -478,8 +511,9 @@ pub fn separate(
     let mut done_chunks = 0usize;
     // How long a chunk takes, in frames of playback: a moving deck is aimed that far ahead.
     let mut chunk_frames = 0usize;
+    let opts = ort::session::RunOptions::new().map_err(|e| fail(anyhow!("{e}")))?;
     let mut input = vec![0f32; 2 * CHUNK];
-    loop {
+    let mut work = || -> anyhow::Result<()> { loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(fail(anyhow!("cancelled")));
         }
@@ -499,7 +533,11 @@ pub fn separate(
         input[..len].copy_from_slice(&inl[start..start + len]);
         input[CHUNK..CHUNK + len].copy_from_slice(&inr[start..start + len]);
         let tensor = Tensor::from_array(([1usize, 2, CHUNK], input.clone().into_boxed_slice())).map_err(|e| fail(anyhow!("{e}")))?;
-        let outputs = sep.session.run(ort::inputs![input_name.as_str() => tensor]).map_err(|e| fail(anyhow!("separation failed: {e}")))?;
+        let outputs = match sep.session.run_with_options(ort::inputs![input_name.as_str() => tensor], &opts) {
+            Ok(o) => o,
+            Err(_) if cancel.load(Ordering::Relaxed) => return Err(fail(anyhow!("cancelled"))),
+            Err(e) => return Err(fail(anyhow!("separation failed: {e}"))),
+        };
         let (_, stems) = outputs[0].try_extract_tensor::<f32>().map_err(|e| fail(anyhow!("{e}")))?;
         // stems: [1, 4, 2, CHUNK]; kept: vocals, drums, bass (x 2 channels).
         const KEEP: [usize; 3] = [OUT_VOCALS, OUT_DRUMS, OUT_BASS];
@@ -513,7 +551,24 @@ pub fn separate(
         let frac = done_chunks as f32 / chunks as f32;
         let el = started.elapsed().as_secs_f64();
         progress(frac, Some(el / frac as f64 - el));
-    }
+    } Ok(()) };
+    // Cancelling stops the chunk being worked on (one takes up to a minute on a small CPU),
+    // not just the next one.
+    let finished = AtomicBool::new(false);
+    std::thread::scope(|sc| {
+        sc.spawn(|| {
+            while !finished.load(Ordering::Relaxed) {
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = opts.terminate();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        });
+        let r = work();
+        finished.store(true, Ordering::Relaxed);
+        r
+    })?;
     wmap.flush()?;
     drop(wmap);
     std::fs::rename(&tmp, &path)?;

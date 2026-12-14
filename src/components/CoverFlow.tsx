@@ -14,12 +14,34 @@ import { albumMenu } from "../views/Library";
  * make it taller or shorter; the covers scale with it.
  */
 
+/** Height the shelf squeezes down to as you scroll (px). */
+const MIN_SHOWN = 110;
+
 /** Angle of the fanned-out albums (degrees). */
 const ANGLE = 76;
 
 export function AlbumShelf({ onClose, ...props }: Props & { onClose: () => void }) {
   const [height, setHeight] = useState(() => Number(localStorage.getItem("deckify-albums-shelf-h")) || 300);
   useEffect(() => { localStorage.setItem("deckify-albums-shelf-h", String(height)); }, [height]);
+  // Scrolling down squeezes the shelf up to a strip at the top (the grid moves up with it, not
+  // under it); it opens out again as you scroll back to the top.
+  const ref = useRef<HTMLElement>(null);
+  const [scrolled, setScrolled] = useState(0);
+  useEffect(() => {
+    let el: HTMLElement | null = ref.current?.parentElement ?? null;
+    while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
+    if (!el) return;
+    const box = el;
+    let frame = 0;
+    const on = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; setScrolled(box.scrollTop); });
+    };
+    on();
+    box.addEventListener("scroll", on, { passive: true });
+    return () => { box.removeEventListener("scroll", on); cancelAnimationFrame(frame); };
+  }, []);
+  const shown = Math.round(Math.max(Math.min(MIN_SHOWN, height), height - scrolled));
   const onResize = (e: React.PointerEvent) => {
     e.preventDefault();
     const sy = e.clientY, start = height;
@@ -34,7 +56,7 @@ export function AlbumShelf({ onClose, ...props }: Props & { onClose: () => void 
     window.addEventListener("pointerup", up);
   };
   return (
-    <section className="album-shelf" style={{ height }}>
+    <section ref={ref} className={`album-shelf ${shown < height ? "squeezed" : ""}`} style={{ height: shown, marginBottom: shown - height }}>
       <button className="icon-btn album-shelf-close" title="Hide the shelf (bring it back with the button next to the sort)" onClick={onClose}><IClose size={14} /></button>
       <CoverFlow {...props} />
       <div className="album-shelf-resize" title="Drag to resize" onPointerDown={onResize} />

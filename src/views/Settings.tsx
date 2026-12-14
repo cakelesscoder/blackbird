@@ -23,6 +23,8 @@ export function Settings() {
   const ambientViz = useApp((s) => s.ambientViz);
   const [machine, setMachine] = useState<StemsMachine | null>(null);
   const [tempoCheck, setTempoCheck] = useState(false);
+  const [outdated, setOutdated] = useState(0);
+  useEffect(() => { cmd.analysisOutdated().then(setOutdated).catch(() => {}); }, []);
   useEffect(() => {
     cmd.stemsMachine().then(setMachine).catch(() => {});
   }, [player?.stems_parallel, player?.use_gpu]);
@@ -231,6 +233,13 @@ export function Settings() {
             <button className="btn" onClick={() => setTempoCheck(true)}>Check tempos by ear…</button>
           </div>
           {tempoCheck && <TempoCheckDialog onClose={() => setTempoCheck(false)} />}
+          {outdated > 0 && (
+            <div className="set-row">
+              <span>Re-analyse library</span>
+              <span className="dim small">{outdated.toLocaleString()} songs have BPM / key from an older detector. They still work; each one is redone when it's loaded on a deck. Redoing them all at once is heavy, so it only runs when you start it (cancel from the progress pill).</span>
+              <button className="btn" onClick={() => { cmd.updateLibraryAnalysis(); setOutdated(0); }}>Re-analyse {outdated.toLocaleString()}</button>
+            </div>
+          )}
           <div className="set-row">
             <span title="Full decks, or a simple mixer for transitions and mashups">DJ view</span>
             <div className="seg">

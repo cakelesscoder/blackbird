@@ -309,11 +309,17 @@ export interface DownloadProgress {
   error?: string;
   quality: string;
   collection?: string;
+  /** Waiting: seconds until it tries again. */
+  retry_in?: number | null;
+  /** Waiting: what went wrong last time. */
+  reason?: string | null;
 }
 
 export interface DownloadStatus {
   items: DownloadProgress[];
   paused: boolean;
+  /** Paused because the disk filled up. */
+  disk_full: boolean;
   offline: boolean;
   /** Bytes per second. */
   speed: number;
@@ -442,6 +448,8 @@ export const cmd = {
   clearEraFocus: () => invoke("clear_era_focus"),
   analyseSongs: (songs: Song[]) => invoke("analyse_songs", { songs }),
   analyseCancel: () => invoke("analyse_cancel"),
+  analysisOutdated: () => invoke<number>("analysis_outdated"),
+  updateLibraryAnalysis: () => invoke("update_library_analysis"),
   automixOverride: (o: { to_song: string; out_at: number | null; in_at: number; bars: number; style: string } | null) => invoke("automix_override", { o }),
   trackInfo: (ids: string[]) => invoke<Record<string, { bpm: number | null; key: [number, boolean] | null }>>("track_info", { ids }),
   setMediaBehaviour: (otherMedia: string, pauseOthers: boolean, inhibitIdle: boolean) =>
@@ -500,9 +508,14 @@ export const cmd = {
   deleteDownload: (id: string) => invoke("delete_download", { id }),
   removeDownloadCollection: (key: string) => invoke("remove_download_collection", { key }),
   downloadsPause: (on: boolean) => invoke("downloads_pause", { on }),
-  downloadsCancel: (key?: string) => invoke("downloads_cancel", { key: key ?? null }),
-  downloadsRetry: () => invoke("downloads_retry"),
-  downloadCollectionQuality: (key: string, quality: string) => invoke("download_collection_quality", { key, quality }),
+  /** Stop downloads: all, one collection's (`key`), or one song (`id`). */
+  downloadsCancel: (key?: string, id?: string) => invoke("downloads_cancel", { key: key ?? null, id: id ?? null }),
+  /** Try failed downloads again (all, or one); ones waiting to retry go straight away. */
+  downloadsRetry: (id?: string) => invoke("downloads_retry", { id: id ?? null }),
+  /** Clear failed downloads from the list (all, or one). */
+  downloadsDismiss: (id?: string) => invoke("downloads_dismiss", { id: id ?? null }),
+  /** Returns how many songs are to download. */
+  downloadCollectionQuality: (key: string, quality: string) => invoke<number>("download_collection_quality", { key, quality }),
   downloadCollectionSync: (key: string, on: boolean) => invoke("download_collection_sync", { key, on }),
   downloadsSync: () => invoke<number>("downloads_sync"),
   downloadsStorage: () => invoke<{ dir: string; used: number; free: number | null }>("downloads_storage"),

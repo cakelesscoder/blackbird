@@ -24,9 +24,12 @@ pub struct InfoSync {
     running: AtomicBool,
 }
 
-/// `deckify-trackinfo <v>` then `id,bpm,offset,key;` per song (key `9m` / `0M`; blanks for unknown).
+/// `deckify-trackinfo <v>` then `id,bpm,offset,key;` per song (key `9m` / `0M`; blanks for
+/// unknown). Results from an older detector are kept too, with their version as a fifth field
+/// (`id,bpm,offset,key,v;`), so a machine that hasn't re-analysed still hands its BPM / key on.
+/// Readers that know only four fields skip those.
 pub fn encode(info: &HashMap<String, TrackInfo>) -> String {
-    let mut ids: Vec<&String> = info.iter().filter(|(id, t)| t.v == TRACK_INFO_VERSION && shareable(id)).map(|(id, _)| id).collect();
+    let mut ids: Vec<&String> = info.iter().filter(|(id, _)| shareable(id)).map(|(id, _)| id).collect();
     ids.sort();
     let mut s = format!("{HEADER} {TRACK_INFO_VERSION}\n");
     for id in ids {
@@ -34,22 +37,44 @@ pub fn encode(info: &HashMap<String, TrackInfo>) -> String {
         let bpm = t.bpm.map(|b| format!("{}", (b * 10_000.0).round() / 10_000.0)).unwrap_or_default();
         let off = (t.offset * 10_000.0).round() / 10_000.0;
         let key = t.key.map(|(k, minor)| format!("{k}{}", if minor { 'm' } else { 'M' })).unwrap_or_default();
-        s.push_str(&format!("{id},{bpm},{off},{key};"));
+        if t.v == TRACK_INFO_VERSION {
+            s.push_str(&format!("{id},{bpm},{off},{key};"));
+        } else {
+            s.push_str(&format!("{id},{bpm},{off},{key},{};", t.v));
+        }
     }
     s
 }
 
-/// Entries from a comment written by `encode`. Another detector version's results are skipped.
+/// Is `remote` worth taking over what this machine has? Newer detector results win; any
+/// result beats none.
+pub fn better(remote: &TrackInfo, local: Option<&TrackInfo>) -> bool {
+    match local {
+        None => true,
+        Some(l) => remote.v > l.v && l.v != TRACK_INFO_VERSION,
+    }
+}
+
+/// Entries from a comment written by `encode`, from any detector version (each entry says
+/// which; an older one is used until the song is analysed again).
 pub fn decode(s: &str) -> HashMap<String, TrackInfo> {
     let mut out = HashMap::new();
     let Some((head, body)) = s.split_once('\n') else { return out };
     let mut h = head.split_whitespace();
-    if h.next() != Some(HEADER) || h.next().and_then(|v| v.parse::<u32>().ok()) != Some(TRACK_INFO_VERSION) {
+    if h.next() != Some(HEADER) {
         return out;
     }
+    let Some(head_v) = h.next().and_then(|v| v.parse::<u32>().ok()) else { return out };
     for rec in body.split(';') {
         let f: Vec<&str> = rec.trim().split(',').collect();
-        let [id, bpm, off, key] = f[..] else { continue };
+        let (id, bpm, off, key, v) = match f[..] {
+            [id, bpm, off, key] => (id, bpm, off, key, head_v),
+            [id, bpm, off, key, v] => match v.parse::<u32>() {
+                Ok(v) => (id, bpm, off, key, v),
+                Err(_) => continue,
+            },
+            _ => continue,
+        };
         if id.is_empty() {
             continue;
         }
@@ -61,7 +86,7 @@ pub fn decode(s: &str) -> HashMap<String, TrackInfo> {
                 Some((n.parse::<u8>().ok().filter(|n| *n < 12)?, m == "m"))
             })
             .flatten();
-        out.insert(id.to_string(), TrackInfo { v: TRACK_INFO_VERSION, bpm, offset, key });
+        out.insert(id.to_string(), TrackInfo { v, bpm, offset, key });
     }
     out
 }
@@ -107,17 +132,19 @@ impl Core {
             None => HashMap::new(),
         };
 
-        // Take in what the server knows and this machine doesn't (or knows from an older detector).
+        // Take in what the server knows and this machine doesn't (or knows from an older
+        // detector). Another machine's older results count too: they're good enough to list
+        // and mix with until a song is analysed again, which is far better than nothing.
         let (added, local_extra, body) = {
             let mut info = self.track_info.lock();
             let mut added = 0;
             for (id, t) in remote.iter() {
-                if info.get(id).map_or(true, |l| l.v != TRACK_INFO_VERSION) {
+                if better(t, info.get(id)) {
                     info.insert(id.clone(), t.clone());
                     added += 1;
                 }
             }
-            let local_extra = info.iter().filter(|(id, t)| t.v == TRACK_INFO_VERSION && shareable(id) && !remote.contains_key(*id)).count();
+            let local_extra = info.iter().filter(|(id, t)| shareable(id) && better(t, remote.get(*id))).count();
             (added, local_extra, (local_extra > 0).then(|| encode(&info)))
         };
         if added > 0 {
@@ -161,9 +188,11 @@ mod tests {
         m.insert("abc".to_string(), TrackInfo { v: TRACK_INFO_VERSION, bpm: Some(128.00004), offset: 0.12345, key: Some((9, true)) });
         m.insert("def".to_string(), TrackInfo { v: TRACK_INFO_VERSION, bpm: None, offset: 0.0, key: None });
         m.insert("lt-local".to_string(), TrackInfo { v: TRACK_INFO_VERSION, bpm: Some(90.0), offset: 0.0, key: None });
-        m.insert("old".to_string(), TrackInfo { v: 0, bpm: Some(90.0), offset: 0.0, key: None });
+        m.insert("old".to_string(), TrackInfo { v: 1, bpm: Some(90.0), offset: 0.0, key: None });
         let d = decode(&encode(&m));
-        assert_eq!(d.len(), 2);
+        assert_eq!(d.len(), 3);
+        assert_eq!(d["old"].v, 1);
+        assert_eq!(d["abc"].v, TRACK_INFO_VERSION);
         let a = &d["abc"];
         assert_eq!(a.bpm, Some(128.0));
         assert!((a.offset - 0.1235).abs() < 1e-9);
@@ -171,5 +200,17 @@ mod tests {
         assert_eq!(d["def"].bpm, None);
         assert_eq!(d["def"].key, None);
         assert!(decode("something else\nabc,1,2,3M;").is_empty());
+        // A blob written by an older version: its entries keep that version.
+        assert_eq!(decode("deckify-trackinfo 1\nabc,120,0.5,3M;")["abc"].v, 1);
+    }
+
+    #[test]
+    fn newer_wins() {
+        let t = |v| TrackInfo { v, bpm: Some(120.0), offset: 0.0, key: None };
+        assert!(better(&t(1), None));
+        assert!(better(&t(TRACK_INFO_VERSION), Some(&t(1))));
+        assert!(!better(&t(1), Some(&t(TRACK_INFO_VERSION))));
+        assert!(!better(&t(1), Some(&t(1))));
+        assert!(!better(&t(TRACK_INFO_VERSION), Some(&t(TRACK_INFO_VERSION))));
     }
 }
