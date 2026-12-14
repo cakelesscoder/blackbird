@@ -56,7 +56,7 @@ export function AlbumShelf({ onClose, ...props }: Props & { onClose: () => void 
     window.addEventListener("pointerup", up);
   };
   return (
-    <section ref={ref} className={`album-shelf ${shown < height ? "squeezed" : ""}`} style={{ height: shown, marginBottom: shown - height }}>
+    <section ref={ref} className={`album-shelf ${shown < height ? "squeezed" : ""}`} style={{ height: shown, marginBottom: height - shown }}>
       <button className="icon-btn album-shelf-close" title="Hide the shelf (bring it back with the button next to the sort)" onClick={onClose}><IClose size={14} /></button>
       <CoverFlow {...props} />
       <div className="album-shelf-resize" title="Drag to resize" onPointerDown={onResize} />
