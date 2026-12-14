@@ -756,6 +756,10 @@ body.np-covered .shell { visibility: hidden; }
 .chip-btn.on { background: var(--accent); color: var(--accent-text); border-color: transparent; }
 .pop-title.sub { font-size: .85em; color: var(--text-dim); margin-bottom: -4px; }
 .viz-pal { align-self: flex-start; }
+.viz-lamps { display: flex; flex-wrap: wrap; gap: 6px; }
+.viz-lamp { width: 26px; height: 40px; border-radius: 10px 10px 6px 6px; border: 2px solid transparent; display: grid; place-items: center; background: var(--panel-3); }
+.viz-lamp i { width: 9px; height: 13px; border-radius: 50%; display: block; box-shadow: 0 0 6px rgba(0,0,0,.3); }
+.viz-lamp.on { border-color: var(--text); }
 .viz-colors { justify-content: flex-start !important; gap: 8px; }
 .viz-colors input { width: 40px; height: 26px; border: none; background: none; padding: 0; cursor: pointer; }
 .viz-ticks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; font-size: .92em; }

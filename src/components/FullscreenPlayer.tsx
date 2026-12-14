@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { cmd, Lyrics, Song } from "../lib/api";
 import { livePos, useApp, useEngine } from "../lib/store";
 import { coverUrl } from "../lib/util";
-import { ALL_STYLES, CLASSIC, CLASSIC_STYLES, extractArtColors, useArtColors, useViz, VIZ_STYLES, VizCfg, VizStyle } from "../lib/viz";
+import { ALL_STYLES, CLASSIC, CLASSIC_STYLES, extractArtColors, LAMPS, useArtColors, useViz, VIZ_STYLES, VizCfg, VizStyle } from "../lib/viz";
 import { setAccentOverride } from "../lib/theme";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { bassLevel, Visualizer } from "./Visualizer";
@@ -176,7 +176,7 @@ function NowPlaying() {
 
   const next = p && p.index != null ? p.queue[p.index + 1] : undefined;
   const centred = !full && CENTRED.has(viz.style);
-  const opts = { palette: viz.palette, c1: viz.c1, c2: viz.c2, sensitivity: viz.sensitivity, smoothing: viz.smoothing, peaks: viz.peaks, glow: viz.glow };
+  const opts = { palette: viz.palette, c1: viz.c1, c2: viz.c2, sensitivity: viz.sensitivity, smoothing: viz.smoothing, peaks: viz.peaks, glow: viz.glow, lamp: viz.lamp };
   const close = () => useApp.getState().closeNowPlaying();
 
   return (
@@ -467,6 +467,18 @@ function VizSettings({ onClose, full, toggleFull }: { onClose: () => void; full:
           <button key={k} className={v.palette === k ? "on" : ""} onClick={() => v.set({ palette: k })}>{n}</button>
         ))}
       </div>
+      {v.style === "lava" && (
+        <>
+          <div className="pop-title sub">Lamp</div>
+          <div className="viz-lamps">
+            <button className={`viz-lamp ${!v.lamp ? "on" : ""}`} title="Follow the colours above" onClick={() => v.set({ lamp: "" })}><span className="dim small">Aa</span></button>
+            {LAMPS.map(([name, wax, liquid]) => (
+              <button key={name} className={`viz-lamp ${v.lamp === name ? "on" : ""}`} title={`${name} (wax / liquid)`} onClick={() => v.set({ lamp: name })}
+                style={{ background: `linear-gradient(${liquid}88, ${liquid})` }}><i style={{ background: wax }} /></button>
+            ))}
+          </div>
+        </>
+      )}
       {v.palette === "custom" && (
         <div className="row viz-colors">
           <input type="color" value={v.c1} onChange={(e) => v.set({ c1: e.target.value })} />
