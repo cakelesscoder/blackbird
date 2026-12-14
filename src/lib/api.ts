@@ -21,6 +21,8 @@ export interface Song {
   bitDepth?: number;
   channelCount?: number;
   starred?: string;
+  /** 1–5 stars, absent when unrated. */
+  userRating?: number;
   genre?: string;
   [k: string]: unknown;
 }
@@ -438,6 +440,7 @@ export const cmd = {
   setStemsAuto: (on: boolean) => invoke("set_stems_auto", { on }),
   setUseGpu: (on: boolean) => invoke("set_use_gpu", { on }),
   setHiresOut: (on: boolean) => invoke("set_hires_out", { on }),
+  uiDemand: (visible: boolean, viz: boolean) => invoke("ui_demand", { visible, viz }),
   setStemsParallel: (n: number) => invoke("set_stems_parallel", { n }),
   /** Genre name -> [tree sort key, family]. */
   genreInfo: (genres: string[]) => invoke<Record<string, [string, string | null, string | null]>>("genre_info", { genres }),

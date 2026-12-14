@@ -13,6 +13,7 @@ import {
   IMix, IMute, INext, IPause, IPlay, IPrev, IQueue, IRepeat, IShuffle, ISliders, IVolume,
 } from "./Icons";
 import { AlbumLink, ArtistLink } from "./Links";
+import { Stars } from "./Stars";
 
 export function PlayerBar() {
   const dj = useApp((s) => s.player?.dj_mode ?? false);
@@ -43,7 +44,7 @@ function ListenBar() {
 
   return (
     <div className="playerbar" data-drop="play">
-      {ambient && <Visualizer style="mirror" className="pb-ambient" bands={64} opacity={0.13} />}
+      {ambient && <Visualizer style="mirror" className="pb-ambient" bands={64} opacity={0.13} fps={24} />}
       <div className="pb-now">
         <button className="pb-art-btn" title="Now playing: lyrics and visualiser (V)" onClick={(e) => useApp.getState().openNowPlaying(e.currentTarget.querySelector<HTMLElement>(".pb-art") ?? e.currentTarget)}>
           {song?.coverArt ? <img className="pb-art" src={coverUrl(song.coverArt, 128)} alt="" /> : <div className="pb-art empty" />}
@@ -53,6 +54,7 @@ function ListenBar() {
             <div className="pb-title" title={song?.title}>{song?.title ?? "Nothing playing"}</div>
             {song && tk?.bpm != null && <span className={`pb-bpm ${tk.partial ? "provisional" : ""}`} title="BPM">{tk.bpm.toFixed(0)}</span>}
             {song && tk?.tonic != null && <KeyChip k={{ tonic: tk.tonic, minor: tk.minor }} />}
+            {song && <Stars song={song} className="pb-stars" />}
           </div>
           <div className="pb-artist">
             <ArtistLink id={song?.artistId} name={song?.artist} />
@@ -227,7 +229,7 @@ function DjBar() {
   const ambient = useApp((s) => s.ambientViz);
   return (
     <div className="playerbar djbar" data-drop="play">
-      {ambient && <Visualizer style="mirror" className="pb-ambient" bands={64} opacity={0.1} />}
+      {ambient && <Visualizer style="mirror" className="pb-ambient" bands={64} opacity={0.1} fps={24} />}
       <MiniDeck deck={0} />
       <div className="djb-mid">
         <MiniMixer auto={auto} />

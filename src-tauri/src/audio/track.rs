@@ -19,6 +19,24 @@ pub struct TrackBuffer {
     pub cancelled: std::sync::Arc<AtomicBool>,
 }
 
+/// A zeroed slice whose pages only become real memory once written: the buffer is sized
+/// generously up front (songs of unknown length get 20 minutes), and filling it with zeros
+/// by hand would make all of it resident even when the song is three minutes long.
+fn zeroed(len: usize) -> Box<[AtomicI16]> {
+    if len == 0 {
+        return Box::new([]);
+    }
+    let layout = std::alloc::Layout::array::<AtomicI16>(len).expect("track buffer too large");
+    // SAFETY: AtomicI16 is valid when all-zero, and the layout matches what Box frees with.
+    unsafe {
+        let p = std::alloc::alloc_zeroed(layout) as *mut AtomicI16;
+        if p.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, len))
+    }
+}
+
 impl TrackBuffer {
     pub fn new(
         sample_rate: u32,
@@ -26,12 +44,9 @@ impl TrackBuffer {
         expected_frames: usize,
         cancelled: std::sync::Arc<AtomicBool>,
     ) -> Self {
-        let data: Vec<AtomicI16> = std::iter::repeat_with(|| AtomicI16::new(0))
-            .take(capacity_frames * 2)
-            .collect();
         Self {
             sample_rate,
-            data: data.into_boxed_slice(),
+            data: zeroed(capacity_frames * 2),
             capacity_frames,
             decoded: AtomicUsize::new(0),
             done: AtomicBool::new(false),

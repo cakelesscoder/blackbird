@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { npCovered, useEngine } from "../lib/store";
 import { themeVar } from "../lib/theme";
 import { LAMPS, useArtColors, VizCfg, VizStyle } from "../lib/viz";
+import { wantViz } from "../lib/demand";
 
 export type { VizStyle } from "../lib/viz";
 
@@ -61,6 +62,7 @@ export function Visualizer({
   anchor,
   scale = 2,
   opts = {},
+  fps,
 }: {
   style?: VizStyle;
   className?: string;
@@ -73,6 +75,8 @@ export function Visualizer({
   anchor?: React.RefObject<HTMLElement | null>;
   scale?: number;
   opts?: Opts;
+  /** Frame-rate cap (the subtle ambient one doesn't need 60). */
+  fps?: number;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const optsRef = useRef(opts);
@@ -83,6 +87,8 @@ export function Visualizer({
     const c = ref.current!;
     const ctx = c.getContext("2d")!;
     const underNp = !c.closest(".npv-view");
+    const minFrame = fps ? 1000 / fps - 2 : MIN_FRAME_MS;
+    const unwant = wantViz();
     const level = new Float32Array(bands);
     const peak = new Float32Array(bands);
     const wave = new Float32Array(256);
@@ -127,7 +133,7 @@ export function Visualizer({
 
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
-      if (now - last < MIN_FRAME_MS) return;
+      if (now - last < minFrame) return;
       if (underNp && npCovered()) { last = now; return; }
       const o = optsRef.current;
       const dt = Math.min(0.1, (now - last) / 1000);
@@ -839,7 +845,7 @@ export function Visualizer({
       }
     };
     raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
-  }, [style, bands, opacity, innerRadius, anchor]);
+    return () => { cancelAnimationFrame(raf); unwant(); };
+  }, [style, bands, opacity, innerRadius, anchor, fps]);
   return <canvas ref={ref} className={`viz ${className}`} />;
 }

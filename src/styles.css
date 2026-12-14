@@ -1609,3 +1609,16 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .cf-play:hover { filter: brightness(1.1); color: var(--accent-text); }
 .cf-scrub { flex: none; width: min(460px, 60%); margin-top: 4px; opacity: .45; transition: opacity .15s; }
 .album-shelf:hover .cf-scrub { opacity: 1; }
+
+/* Star ratings */
+.stars { display: inline-flex; align-items: center; gap: 1px; flex: none; }
+.stars button { all: unset; cursor: pointer; display: inline-grid; padding: 1px; color: var(--text-faint); line-height: 0; }
+.stars button svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.stars button.on { color: var(--accent); }
+.stars button.on svg { fill: currentColor; }
+.tr .ratecol .stars:not(.rated) { opacity: 0; transition: opacity .12s; }
+.tr:hover .ratecol .stars, .tr.sel .ratecol .stars { opacity: 1; }
+.tr .ratecol { display: flex; align-items: center; }
+.pb-stars:not(.rated) { opacity: .45; }
+.pb-stars:not(.rated):hover { opacity: 1; }
+.ctx-rating { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; font-size: .9em; color: var(--text-dim); }

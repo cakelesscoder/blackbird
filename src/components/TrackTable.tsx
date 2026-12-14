@@ -7,6 +7,8 @@ import { beginDrag, consumeDragClick } from "../lib/dnd";
 import { fmtTime } from "../lib/util";
 import { ICheck, IPlay } from "./Icons";
 import { AlbumLink, ArtistLink } from "./Links";
+import { Stars } from "./Stars";
+import { ratingOf, useRatings } from "../lib/ratings";
 
 interface Props {
   songs: Song[];
@@ -23,7 +25,7 @@ interface Props {
 const ROW_H = 34;
 
 /** Virtualised, compact track list. Double-click plays, right-click for the menu. */
-type SortCol = "title" | "artist" | "album" | "genre" | "bpm" | "key" | "time" | "num";
+type SortCol = "title" | "artist" | "album" | "genre" | "bpm" | "key" | "time" | "num" | "rating";
 
 export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wantAlbum = true, showArtist: wantArtist = true, numbered = "index", discs, playlistId }: Props) {
   let showAlbum = wantAlbum;
@@ -56,6 +58,7 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
   });
   // Click a header to sort; again to reverse; a third time for the original order.
   const [sort, setSort] = useState<{ col: SortCol; dir: 1 | -1 } | null>(null);
+  const rated = useRatings((s) => s.r);
   // Sorting by genre follows the genre tree (relatives sit together): keys for the genres here.
   const [gkeys, setGkeys] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -96,11 +99,12 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
       bpm: (a, b) => { const x = bpmOf(a), y = bpmOf(b); return x == null ? (y == null ? 0 : 1) : y == null ? -1 : (x - y) * sort.dir; },
       key: (a, b) => { const x = keyRank(a), y = keyRank(b); return x >= 1e6 ? (y >= 1e6 ? 0 : 1) : y >= 1e6 ? -1 : (x - y) * sort.dir; },
       time: (a, b) => (a.duration ?? 0) - (b.duration ?? 0),
+      rating: (a, b) => ratingOf(a, rated) - ratingOf(b, rated),
     };
     const f = cmp[sort.col];
     const signed = sort.col === "bpm" || sort.col === "key" || sort.col === "genre";
     return idx.sort((i, j) => (signed ? f(input[i], input[j]) : f(input[i], input[j]) * sort.dir) || i - j);
-  }, [input, sort, info, nowKey, gkeys]);
+  }, [input, sort, info, nowKey, gkeys, sort?.col === "rating" ? rated : null]);
   const songs = useMemo(() => order.map((i) => input[i]), [order, input]);
   // BPM / key sorting needs every row's info; otherwise only the rows in view are looked up (below).
   const sortNeedsAll = sort?.col === "bpm" || sort?.col === "key";
@@ -212,7 +216,7 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
       songs: sel.has(i) ? [...sel].sort((a, b) => a - b).map((k) => songs[k]) : [songs[i]],
     }));
 
-  const cols = `36px minmax(160px, 2fr) ${showArtist ? "minmax(100px, 1.2fr)" : ""} ${showAlbum ? "minmax(100px, 1.2fr)" : ""} ${showGenre ? "minmax(80px, 0.8fr)" : ""} ${dj ? "46px 40px" : ""} 22px 54px`;
+  const cols = `36px minmax(160px, 2fr) ${showArtist ? "minmax(100px, 1.2fr)" : ""} ${showAlbum ? "minmax(100px, 1.2fr)" : ""} ${showGenre ? "minmax(80px, 0.8fr)" : ""} ${dj ? "46px 40px" : ""} 74px 22px 54px`;
   const keyOf = (s: Song) => info[s.id]?.key;
   const nk = nowKey ? { tonic: +nowKey.split(",")[0], minor: nowKey.endsWith("true") } : null;
   const [a, b] = range;
@@ -226,6 +230,7 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
         {showGenre && head("genre", "Genre")}
         {dj && head("bpm", "BPM", "bpmcol")}
         {dj && head("key", "Key")}
+        {head("rating", "Rating", "ratecol")}
         <span />
         {head("time", "Time", "dur")}
       </div>
@@ -285,6 +290,7 @@ export const TrackTable = memo(function TrackTable({ songs: input, showAlbum: wa
                 if (!k) return <span className="dim">–</span>;
                 return <span><KeyChip k={{ tonic: k[0], minor: k[1] }} against={nk} /></span>;
               })()}
+              <span className="ratecol"><Stars song={s} /></span>
               <span className="dl">{downloads.has(s.id) && <ICheck size={12} />}</span>
               <span className="dur dim">{fmtTime(s.duration)}</span>
             </div>
