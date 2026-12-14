@@ -46,6 +46,7 @@ pub fn migrate_from_deckify() {
         mv(join(base.clone(), "dev.deckify.app"), join(base, "dev.skylark.app"));
     }
     let music = dirs::audio_dir().or_else(|| dirs::home_dir().map(|h| h.join("Music")));
+    mv(join(music.clone(), "Deckify Recordings"), join(music.clone(), "Skylark Recordings"));
     let (old_music, new_music) = (join(music.clone(), "Deckify"), join(music, "Skylark"));
     if mv(old_music.clone(), new_music.clone()) {
         // The download index holds full paths: point them at the new folder.
