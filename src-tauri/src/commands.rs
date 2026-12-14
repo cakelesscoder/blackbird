@@ -1144,6 +1144,15 @@ pub fn automix_override(core: S<'_>, o: Option<crate::player::MixOverride>) {
     core.set_mix_override(o)
 }
 
+/// The UI reports whether its window is visible and a visualiser is showing, so the
+/// engine updates (and the spectrum work) can slow down or stop when nobody's looking.
+#[tauri::command]
+pub fn ui_demand(visible: bool, viz: bool) {
+    use std::sync::atomic::Ordering;
+    crate::player::UI_VISIBLE.store(visible, Ordering::Relaxed);
+    crate::player::UI_VIZ.store(viz, Ordering::Relaxed);
+}
+
 #[tauri::command]
 pub fn set_hires_out(core: S<'_>, on: bool) {
     core.set_hires_out(on)

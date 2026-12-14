@@ -706,6 +706,10 @@ fn bulk_failure_reason(e: &anyhow::Error) -> String {
     }
 }
 
+/// What the UI shows (see `ui_demand`): is the window visible, is a visualiser on screen.
+pub static UI_VISIBLE: AtomicBool = AtomicBool::new(true);
+pub static UI_VIZ: AtomicBool = AtomicBool::new(true);
+
 /// Background stem separation: one song at a time, newest request first.
 #[derive(Default)]
 pub struct StemJobs {
@@ -1079,7 +1083,7 @@ impl Core {
             // No recent measurement: start on the original and time the first second of it; if
             // it arrives too slowly to stay ahead of playback, switch to a transcode.
             let r = net::open(&api.stream_url_at(&song.id, None), cancel.clone())?;
-            let need = netstate::song_kbps(song) as f64 * 3.0;
+            let need = netstate::song_kbps(song) as f64 * netstate::headroom(song);
             let rate = r.probe_kbps((need * 125.0) as u64, Duration::from_millis(1500));
             match rate.and_then(|k| {
                 netstate::note_probe(k);
@@ -1789,6 +1793,7 @@ impl Core {
     /// Hi-res output on or off (see `Settings::hires_out`).
     pub fn set_hires_out(&self, on: bool) {
         self.player.lock().settings.hires_out = on;
+        netstate::PREFER_HIRES.store(on, Ordering::Relaxed);
         crate::audio::output::allow_rate_switching(on);
         if !on {
             self.engine.lock().want_rate = None;
@@ -3511,17 +3516,21 @@ impl Core {
                     let dt = (now - last).as_secs_f64();
                     last = now;
                     let busy = me.tick(dt);
-                    let interval = if busy { 33 } else { 250 };
+                    // Hidden window: a few updates a second keep it current without the UI
+                    // working for nobody. Spectrum only goes out while a visualiser is on screen.
+                    let visible = UI_VISIBLE.load(Ordering::Relaxed);
+                    let viz = busy && visible && UI_VIZ.load(Ordering::Relaxed);
+                    let interval = if !busy { 250 } else if !visible { 500 } else { 33 };
                     if last_emit.elapsed() >= Duration::from_millis(interval) {
                         last_emit = Instant::now();
                         let (mut snap, rate) = {
                             let e = me.engine.lock();
-                            if busy {
+                            if viz {
                                 e.viz_samples(&mut viz_buf);
                             }
                             (e.snapshot(), e.out_rate)
                         };
-                        if busy {
+                        if viz {
                             if spectrum.as_ref().map_or(true, |(r, _)| *r != rate) {
                                 spectrum = Some((rate, crate::audio::spectrum::Spectrum::new(rate)));
                             }

@@ -147,6 +147,7 @@ pub fn run() {
             core.load_pads();
             if core.player.lock().settings.hires_out {
                 audio::output::allow_rate_switching(true);
+                netstate::PREFER_HIRES.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             midi::spawn(core.clone(), core.midi.clone());
             core.restore_session();
@@ -364,6 +365,7 @@ pub fn run() {
             commands::analyse_cancel,
             commands::analysis_outdated,
             commands::set_hires_out,
+            commands::ui_demand,
             commands::update_library_analysis,
             commands::automix_override,
             commands::set_stems_auto,

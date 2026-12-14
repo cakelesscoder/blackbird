@@ -177,11 +177,30 @@ pub fn resolve(setting: &str, song: &crate::player::Song) -> Option<u32> {
     worth_transcoding(song, want).then_some(want)
 }
 
+/// With hi-res output on, hi-res files (above 48 kHz or 16 bits) stream as the original
+/// whenever the link fetches 1.5x faster than playback (rather than 3x): an MP3 of them would
+/// throw away exactly what that setting is for.
+pub static PREFER_HIRES: AtomicBool = AtomicBool::new(false);
+
+pub fn is_hires(song: &crate::player::Song) -> bool {
+    let n = |k: &str| song.extra.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+    n("samplingRate") > 48_000 || n("bitDepth") > 16
+}
+
+/// How much faster than playback the link must fetch for Auto to stream the original.
+pub fn headroom(song: &crate::player::Song) -> f64 {
+    if PREFER_HIRES.load(Ordering::Relaxed) && is_hires(song) {
+        1.5
+    } else {
+        3.0
+    }
+}
+
 /// Auto quality for a measured speed: the original when the link fetches it at least 3x faster
 /// than it plays (the whole song loads ahead, and the next one preloads, without stalling);
 /// otherwise the best MP3 step the link fetches at 3x; the lowest one as a last resort.
 pub fn auto_kbps(song: &crate::player::Song, link_kbps: f64) -> Option<u32> {
-    if link_kbps >= song_kbps(song) as f64 * 3.0 {
+    if link_kbps >= song_kbps(song) as f64 * headroom(song) {
         return None;
     }
     Some(TIERS.iter().copied().find(|&t| link_kbps >= t as f64 * 3.0).unwrap_or(TIERS[TIERS.len() - 1]))

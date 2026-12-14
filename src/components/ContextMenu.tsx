@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cmd, playShuffled, Song, startRadio as startRadioFrom, sub } from "../lib/api";
+import { Stars } from "./Stars";
 import { Menu, mixIntoQueue, useApp } from "../lib/store";
 import { getAlbum, getArtist, isLocal } from "../lib/source";
 import { confirmBox, playlists, promptText } from "../lib/playlists";
@@ -199,6 +200,9 @@ export function ContextMenu() {
       ) : (
         <Item icon={<ITrash size={14} />} onClick={act(async () => { for (const s of songs) await cmd.deleteDownload(s.id); useApp.getState().refreshDownloads(); })}>Remove download</Item>
       ))}
+      {one && serverSongs && !m.album && (
+        <div className="ctx-rating"><span>Rating</span><Stars song={one} size={14} /></div>
+      )}
       {one && serverSongs && !m.album && (
         <Item icon={starredSong ? <IHeartFill size={14} /> : <IHeart size={14} />} onClick={act(() => sub(starredSong ? "unstar" : "star", { id: one.id }).then(() => toast(starredSong ? "Removed from favourites" : "Added to favourites")))}>
           {starredSong ? "Unfavourite" : "Favourite"}
