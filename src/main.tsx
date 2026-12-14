@@ -1,3 +1,4 @@
+import "./lib/migrate";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -15,7 +16,7 @@ window.addEventListener("dragstart", (e) => {
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => e.preventDefault());
 if (import.meta.env.DEV) {
-  // Test hook driven by DECKIFY_CTL (debug builds only).
+  // Test hook driven by SKYLARK_CTL (debug builds only).
   Promise.all([import("@tauri-apps/api/event"), import("./lib/api"), import("./lib/store"), import("./lib/theme"), import("./lib/layout"), import("./lib/viz")]).then(
     async ([ev, api, store, theme, layout, viz]) => {
       const { invoke } = await import("@tauri-apps/api/core");

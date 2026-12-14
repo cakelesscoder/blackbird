@@ -9,19 +9,19 @@ const DECKS = ["A", "B"];
 
 // ---------------- bank on screen (shared by both decks' pad sections) ----------------
 
-let bank = Math.min(PAD_BANKS - 1, Math.max(0, Number(localStorage.getItem("deckify-pad-bank") ?? 0) || 0));
+let bank = Math.min(PAD_BANKS - 1, Math.max(0, Number(localStorage.getItem("skylark-pad-bank") ?? 0) || 0));
 const bankSubs = new Set<() => void>();
 let bankSent = false;
 function setBank(b: number) {
   bank = b;
-  localStorage.setItem("deckify-pad-bank", String(b));
+  localStorage.setItem("skylark-pad-bank", String(b));
   cmd.padBank(b);
   bankSubs.forEach((f) => f());
 }
 // Quantise choice, remembered here (the engine starts with it off).
-const savedQuant = Number(localStorage.getItem("deckify-pad-quant") ?? 0) || 0;
+const savedQuant = Number(localStorage.getItem("skylark-pad-quant") ?? 0) || 0;
 function setQuant(q: number) {
-  localStorage.setItem("deckify-pad-quant", String(q));
+  localStorage.setItem("skylark-pad-quant", String(q));
   cmd.padQuant(q);
 }
 function useBank(): number {

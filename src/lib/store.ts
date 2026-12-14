@@ -137,7 +137,7 @@ export const useApp = create<AppState>((set, get) => ({
   playlists: [],
   stemJobs: [],
   keyWheel: false,
-  djLayout: (localStorage.getItem("deckify-dj-layout") as "full" | "simple" | null) ?? "full",
+  djLayout: (localStorage.getItem("skylark-dj-layout") as "full" | "simple" | null) ?? "full",
   analysing: null,
   infoSynced: 0,
   stemModel: null,
@@ -145,7 +145,7 @@ export const useApp = create<AppState>((set, get) => ({
   prompt: null,
   update: null,
   updateProgress: null,
-  localOnly: localStorage.getItem("deckify-local-only") === "1",
+  localOnly: localStorage.getItem("skylark-local-only") === "1",
   localStatus: null,
   localVersion: 0,
   fullscreen: false,
@@ -156,7 +156,7 @@ export const useApp = create<AppState>((set, get) => ({
   shareOpen: false,
   cast: null,
   shortcuts: false,
-  ambientViz: localStorage.getItem("deckify-ambient") !== "off",
+  ambientViz: localStorage.getItem("skylark-ambient") !== "off",
 
   go: (r, opts) => {
     const cur = get().route;
@@ -282,10 +282,10 @@ export async function initStore() {
   await listen<import("./api").UpdateStatus>("update-available", (e) => {
     const had = useApp.getState().update;
     useApp.setState({ update: e.payload });
-    if (!had && e.payload.latest) useApp.getState().toast(`Deckify ${e.payload.latest.version} is available`, { label: "See what's new", run: () => useApp.getState().go({ name: "settings" }) });
+    if (!had && e.payload.latest) useApp.getState().toast(`Skylark ${e.payload.latest.version} is available`, { label: "See what's new", run: () => useApp.getState().go({ name: "settings" }) });
   });
   await listen<[number, number]>("update-progress", (e) => useApp.setState({ updateProgress: e.payload }));
-  await listen<string>("update-installed", (e) => useApp.getState().toast(`Installed Deckify ${e.payload}. Restarting…`));
+  await listen<string>("update-installed", (e) => useApp.getState().toast(`Installed Skylark ${e.payload}. Restarting…`));
   const { local } = await import("./source");
   const refreshLocal = () => local.status().then((localStatus) => useApp.setState({ localStatus }));
   refreshLocal();

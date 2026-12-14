@@ -2,7 +2,7 @@
 //!
 //! The window is created with an RGBA surface; `set_window_color` keeps it opaque in the
 //! theme's colour, or clears it (alpha 00) for See-through. Blur behind the window is the
-//! compositor's: on niri the app keeps its own file (~/.config/niri/deckify.kdl), included once
+//! compositor's: on niri the app keeps its own file (~/.config/niri/skylark.kdl), included once
 //! from config.kdl, and checks every change with `niri validate`, undoing it if rejected.
 
 use std::path::PathBuf;
@@ -24,8 +24,8 @@ pub fn set_window_color(window: tauri::WebviewWindow, color: String) -> Result<(
     window.set_background_color(Some(c)).map_err(|e| e.to_string())
 }
 
-const NIRI_FILE: &str = "deckify.kdl";
-const INCLUDE: &str = "include \"deckify.kdl\"";
+const NIRI_FILE: &str = "skylark.kdl";
+const INCLUDE: &str = "include \"skylark.kdl\"";
 
 fn niri_dir() -> Option<PathBuf> {
     std::env::var_os("NIRI_SOCKET")?;
@@ -49,7 +49,7 @@ fn niri_text(mode: &str, strength: Option<u8>) -> String {
         _ => "background-effect { blur false; }",
     };
     let mut s = format!(
-        "// Written by Deckify (Settings → Appearance → Transparency). Changes here are replaced.\nwindow-rule {{\n    match app-id=\"^deckify$\"\n    {effect}\n}}\n"
+        "// Written by Skylark (Settings → Appearance → Transparency). Changes here are replaced.\nwindow-rule {{\n    match app-id=\"^skylark$\"\n    {effect}\n}}\n"
     );
     if let Some(n) = strength {
         // niri's blur strength is global: it applies to every blurred window.
@@ -75,11 +75,16 @@ pub fn set_niri_blur(mode: String, strength: Option<u8>) -> Result<String, Strin
     let cfg_before = std::fs::read_to_string(&cfg_path).map_err(|e| e.to_string())?;
     let file_before = std::fs::read_to_string(&file_path).ok();
     let mut cfg = cfg_before.clone();
+    // From when Skylark was Deckify: its include becomes Skylark's.
+    if cfg.contains("include \"deckify.kdl\"") {
+        cfg = cfg.replace("include \"deckify.kdl\"", INCLUDE).replace("// Deckify's own settings", "// Skylark's own settings");
+        let _ = std::fs::remove_file(dir.join("deckify.kdl"));
+    }
     if !cfg.contains(INCLUDE) {
         if !cfg.ends_with('\n') {
             cfg.push('\n');
         }
-        cfg += &format!("\n// Deckify's own settings (blur behind its window).\n{INCLUDE}\n");
+        cfg += &format!("\n// Skylark's own settings (blur behind its window).\n{INCLUDE}\n");
     }
     let restore = |why: String| {
         let _ = std::fs::write(&cfg_path, &cfg_before);
@@ -94,7 +99,7 @@ pub fn set_niri_blur(mode: String, strength: Option<u8>) -> Result<String, Strin
         why
     };
     if cfg != cfg_before {
-        let backup = dir.join(format!("config.kdl.bak-deckify-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+        let backup = dir.join(format!("config.kdl.bak-skylark-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));
         std::fs::write(&backup, &cfg_before).map_err(|e| e.to_string())?;
     }
     std::fs::write(&file_path, niri_text(&mode, strength)).map_err(|e| e.to_string())?;
@@ -139,7 +144,7 @@ mod tests {
         super::set_niri_blur("wallpaper".into(), None).unwrap();
         super::set_niri_blur("windows".into(), None).unwrap();
         let cfg = std::fs::read_to_string(niri.join("config.kdl")).unwrap();
-        assert_eq!(cfg.matches("include \"deckify.kdl\"").count(), 1);
+        assert_eq!(cfg.matches("include \"skylark.kdl\"").count(), 1);
         assert_eq!(super::niri_blur_state()["mode"], "windows");
     }
 

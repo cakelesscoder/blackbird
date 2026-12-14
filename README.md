@@ -1,8 +1,8 @@
-# Deckify
+# Skylark
 
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-cakelesscoder-FFDD00?logo=buymeacoffee&logoColor=000)](https://buymeacoffee.com/cakelesscoder)
 
-Deckify is a desktop music player for your Navidrome (or other Subsonic) server and for
+Skylark is a desktop music player for your Navidrome (or other Subsonic) server and for
 music folders on your computer. It has a built-in two-deck DJ mode, so you can learn to mix
 with your own library: beat and bar sync, an Auto DJ that mixes your queue on the beat,
 stem separation that runs on your own machine, a sampler, MIDI controllers, and a phone
@@ -21,7 +21,7 @@ interface is React in a Tauri webview.
   (EBU R128 loudness, per track or per album, with a master limiter).
 - Albums, songs, artists, playlists, favourites and search, in the same shapes for your
   server and your local folders.
-- Offline downloads: originals are saved under `~/Music/Deckify/Artist/Album/` and played
+- Offline downloads: originals are saved under `~/Music/Skylark/Artist/Album/` and played
   from disk afterwards.
 - Lyrics, synced where possible, in a full-screen player with a visualiser.
 - Media keys and desktop now-playing widgets (MPRIS on Linux, System Media Transport Controls
@@ -34,7 +34,7 @@ interface is React in a Tauri webview.
 - USB DAC EQ: tune the parametric EQ built into dongles with a WalkPlay DSP (tested on the
   EPZ TP35 Pro): drag bands on a response graph and hear it live, save it to the DAC so it
   follows the dongle to any computer or phone, import AutoEQ / Equalizer APO presets, copy
-  Deckify's own EQ across, and set the DAC's gain and digital filter. No driver needed on
+  Skylark's own EQ across, and set the DAC's gain and digital filter. No driver needed on
   Windows or macOS; on Linux, "Allow access" installs a one-line udev rule (asks once for
   your password).
 
@@ -54,7 +54,7 @@ interface is React in a Tauri webview.
 - "Mix A ▸ / Mix B ▸" blends across over a chosen number of bars, starting on the bar.
 - A simple mixer view for transitions and mashups, as an alternative to the full decks.
 - Coach mode: live tips while you learn to mix.
-- Record the master output to WAV (saved in a `Deckify Recordings` folder next to your
+- Record the master output to WAV (saved in a `Skylark Recordings` folder next to your
   music folder).
 - MIDI controllers: hot-plugged, with built-in presets for the Pioneer DDJ-FLX4 and the
   Hercules DJControl Inpulse 200, and MIDI Learn for anything else.
@@ -124,7 +124,7 @@ interface is React in a Tauri webview.
 - **Fix metadata** on an album looks it up on MusicBrainz and shows what it would change:
   genre, first release date, album artist, titles, artists, track and disc numbers, and a
   missing or low-resolution cover from the Cover Art Archive. Tick the changes you want.
-- Deckify writes them into the music files (point it at the folder your server scans, on
+- Skylark writes them into the music files (point it at the folder your server scans, on
   the same computer or a mounted share) and asks Navidrome to rescan (needs an admin account).
 - **Find albums to fix** lists albums with no genre, year or cover, and albums split in two
   by inconsistent tags.
@@ -132,7 +132,7 @@ interface is React in a Tauri webview.
 
 ### Updates
 
-- Deckify checks GitHub for a new release at start and every six hours (you can turn this
+- Skylark checks GitHub for a new release at start and every six hours (you can turn this
   off), and shows an Update button when one is out.
 - Install downloads the build for your system, checks it against the SHA-256 GitHub
   publishes, installs it and restarts. Nothing installs without asking you.
@@ -150,27 +150,27 @@ interface is React in a Tauri webview.
 Downloads are on the [releases page](https://github.com/cakelesscoder/deckify/releases).
 None of the builds are signed.
 
-**Linux (x86_64):** `deckify-X.Y.Z-linux-x86_64.tar.gz`
+**Linux (x86_64):** `skylark-X.Y.Z-linux-x86_64.tar.gz`
 
 Needs WebKitGTK 4.1 (`webkit2gtk-4.1`, or `libwebkit2gtk-4.1-0` on Debian and Ubuntu) and
-ALSA or PipeWire. Unpack it and run `./install.sh` (installs to `~/Programs/Deckify` and adds
-a launcher entry), or just run `./deckify`.
+ALSA or PipeWire. Unpack it and run `./install.sh` (installs to `~/Programs/Skylark` and adds
+a launcher entry), or just run `./skylark`.
 
-**Windows (x64):** `Deckify_X.Y.Z_x64_en-US.msi`
+**Windows (x64):** `Skylark_X.Y.Z_x64_en-US.msi`
 
 Needs the [Microsoft Visual C++ 2015-2022 Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
 (x64) and WebView2, which Windows 10 and 11 normally already have. Windows SmartScreen may
 warn about an unknown publisher.
 
-**macOS (Apple Silicon):** `Deckify_X.Y.Z_aarch64.dmg`
+**macOS (Apple Silicon):** `Skylark_X.Y.Z_aarch64.dmg`
 
 The app isn't signed or notarised. On first launch, right-click it and choose Open, or run
-`xattr -dr com.apple.quarantine /Applications/Deckify.app`.
+`xattr -dr com.apple.quarantine /Applications/Skylark.app`.
 
 ## Requirements
 
 - A [Navidrome](https://www.navidrome.org/) server, or another Subsonic-compatible server
-  (Deckify uses OpenSubsonic extensions such as lyrics when the server has them). Or no
+  (Skylark uses OpenSubsonic extensions such as lyrics when the server has them). Or no
   server at all: choose "Use music on this computer" at the login screen, and add folders
   under Local Files. Local tracks work everywhere, including DJ mode.
 - Stem separation runs on the CPU and needs about 1 GB of free memory per separation.
@@ -193,7 +193,7 @@ The `ort` crate downloads a prebuilt ONNX Runtime during the first build.
 Packaging notes:
 
 - **Linux:** `npm run tauri build -- --no-bundle`, then `scripts/install-linux.sh` installs the
-  build to `~/Programs/Deckify` with a desktop entry and icons.
+  build to `~/Programs/Skylark` with a desktop entry and icons.
 - **Windows:** cross-compiled from Linux with `cargo-xwin`; the MSI is built with `wixl`. See
   [scripts/windows/README.md](scripts/windows/README.md).
 - **macOS:** Macs can't be cross-built from Linux, so
@@ -202,7 +202,7 @@ Packaging notes:
 
 Development tooling:
 
-- `DECKIFY_CTL=<file>`: each line appended to the file is run as JavaScript in the page (only
+- `SKYLARK_CTL=<file>`: each line appended to the file is run as JavaScript in the page (only
   when the page is served by the dev server).
 - `src-tauri/examples/`: `probe.rs` (decode and analyse one file or URL), `bench.rs` (BPM
   analysis over a directory), `stemtest.rs`, and others.
@@ -235,17 +235,17 @@ through Tauri commands and events.
 
 ## Privacy and network use
 
-Deckify has no accounts, analytics or telemetry. Here is every network connection it makes:
+Skylark has no accounts, analytics or telemetry. Here is every network connection it makes:
 
 - **Your server.** Browsing, streaming, cover art, downloads, favourites, playlists, lyrics
   (when the server has them), similar artists for radio, and scrobbles (play counts) all go
   to the Subsonic server you log in to. Your password isn't stored: the app keeps the server
   address, your username and a salted token in `session.json` in its config folder
-  (`~/.config/deckify` on Linux).
-- **BPM and key sync.** So a library is only analysed once, Deckify stores song ids with
+  (`~/.config/skylark` on Linux).
+- **BPM and key sync.** So a library is only analysed once, Skylark stores song ids with
   their BPM, beat offset and key in the comment of one private playlist on your own server
   (`deckify-trackinfo`, hidden in the app). Nothing else is put there.
-- **LRCLIB.** When a song has no lyrics locally or on your server, Deckify looks them up on
+- **LRCLIB.** When a song has no lyrics locally or on your server, Skylark looks them up on
   [lrclib.net](https://lrclib.net) by artist, title, album and duration. This is on by
   default; untick the online lookup in the lyrics view to turn it off. Results are cached.
 - **Hugging Face.** The stem model is downloaded once from huggingface.co, only when you
@@ -263,7 +263,7 @@ app's data and config folders on your computer.
 
 ## Support
 
-Deckify is free. If it's become part of how you listen or mix, you can
+Skylark is free. If it's become part of how you listen or mix, you can
 [buy me a coffee](https://buymeacoffee.com/cakelesscoder). Bug reports and feature ideas in
 [Issues](https://github.com/cakelesscoder/deckify/issues) help just as much.
 

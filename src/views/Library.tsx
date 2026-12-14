@@ -170,8 +170,8 @@ export function Albums() {
   const busy = useRef(false);
   const loaded = useRef(0);
   const sentinel = useRef<HTMLDivElement>(null);
-  const [shelf, setShelf] = useState(() => localStorage.getItem("deckify-albums-shelf") !== "off");
-  useEffect(() => { localStorage.setItem("deckify-albums-shelf", shelf ? "on" : "off"); }, [shelf]);
+  const [shelf, setShelf] = useState(() => localStorage.getItem("skylark-albums-shelf") !== "off");
+  useEffect(() => { localStorage.setItem("skylark-albums-shelf", shelf ? "on" : "off"); }, [shelf]);
 
   const load = async (reset = false) => {
     if (busy.current) return;
@@ -242,12 +242,12 @@ export function Artists() {
     [],
   );
   const [filter, setFilter] = useState("");
-  const [sort, setSort] = useState<"az" | "albums">(() => (localStorage.getItem("deckify-artists-sort") as "albums" | null) ?? "az");
-  const [view, setView] = useState<"cards" | "list">(() => (localStorage.getItem("deckify-artists-view") as "list" | null) ?? "cards");
-  const [size, setSize] = useState(() => Number(localStorage.getItem("deckify-artists-size")) || 130);
-  useEffect(() => { localStorage.setItem("deckify-artists-sort", sort); }, [sort]);
-  useEffect(() => { localStorage.setItem("deckify-artists-view", view); }, [view]);
-  useEffect(() => { localStorage.setItem("deckify-artists-size", String(size)); }, [size]);
+  const [sort, setSort] = useState<"az" | "albums">(() => (localStorage.getItem("skylark-artists-sort") as "albums" | null) ?? "az");
+  const [view, setView] = useState<"cards" | "list">(() => (localStorage.getItem("skylark-artists-view") as "list" | null) ?? "cards");
+  const [size, setSize] = useState(() => Number(localStorage.getItem("skylark-artists-size")) || 130);
+  useEffect(() => { localStorage.setItem("skylark-artists-sort", sort); }, [sort]);
+  useEffect(() => { localStorage.setItem("skylark-artists-view", view); }, [view]);
+  useEffect(() => { localStorage.setItem("skylark-artists-size", String(size)); }, [size]);
   // Big libraries: typing stays instant, the list catches up. (Hooks stay above the early return.)
   const f = useDeferredValue(filter).toLowerCase();
   if (!data) return <div className="page"><Loading error={error} /></div>;
@@ -424,10 +424,10 @@ export function ArtistView({ id }: { id: string }) {
     () => (data && !isLocal(id) ? sub("getTopSongs", { artist: data.name, count: 10 }).then((r) => (r.topSongs?.song ?? []) as Song[]) : Promise.resolve([] as Song[])),
     [data?.name],
   );
-  const [mode, setMode] = useState<"discography" | "grid">(() => (localStorage.getItem("deckify-artist-view") as "grid" | null) ?? "discography");
-  const [newest, setNewest] = useState(() => localStorage.getItem("deckify-artist-order") === "newest");
-  useEffect(() => { localStorage.setItem("deckify-artist-view", mode); }, [mode]);
-  useEffect(() => { localStorage.setItem("deckify-artist-order", newest ? "newest" : "oldest"); }, [newest]);
+  const [mode, setMode] = useState<"discography" | "grid">(() => (localStorage.getItem("skylark-artist-view") as "grid" | null) ?? "discography");
+  const [newest, setNewest] = useState(() => localStorage.getItem("skylark-artist-order") === "newest");
+  useEffect(() => { localStorage.setItem("skylark-artist-view", mode); }, [mode]);
+  useEffect(() => { localStorage.setItem("skylark-artist-order", newest ? "newest" : "oldest"); }, [newest]);
   // Every album's tracks, for the discography view and Play all.
   const full = useAsync(
     () => (data ? Promise.all((data.album ?? []).map((a) => getAlbum(a.id))) : Promise.resolve([] as Album[])),
@@ -662,10 +662,10 @@ export function Songs() {
   const [all, setAll] = useState<Song[]>([]);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sort, setSort] = useState<SongSort>(() => (localStorage.getItem("deckify-songs-sort") as SongSort) ?? "added");
+  const [sort, setSort] = useState<SongSort>(() => (localStorage.getItem("skylark-songs-sort") as SongSort) ?? "added");
   const [filter, setFilter] = useState("");
   const bpms = useApp((s) => s.player?.track_info);
-  useEffect(() => { localStorage.setItem("deckify-songs-sort", sort); }, [sort]);
+  useEffect(() => { localStorage.setItem("skylark-songs-sort", sort); }, [sort]);
   // Genre order follows the genre tree: fetch keys for the genres seen so far.
   const [gkeys, setGkeys] = useState<Record<string, string> | null>(null);
   useEffect(() => {

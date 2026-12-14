@@ -342,8 +342,8 @@ function MiniDeck({ deck }: { deck: number }) {
 }
 
 const mixPrefs = () => ({
-  bars: Number(localStorage.getItem("deckify-mix-bars") ?? 16),
-  style: (localStorage.getItem("deckify-mix-style2") as MixStyleName) ?? "auto",
+  bars: Number(localStorage.getItem("skylark-mix-bars") ?? 16),
+  style: (localStorage.getItem("skylark-mix-style2") as MixStyleName) ?? "auto",
 });
 
 function MiniMixer({ auto }: { auto: boolean }) {

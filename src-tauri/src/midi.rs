@@ -221,12 +221,12 @@ pub fn spawn(core: Arc<Core>, state: Shared) {
 }
 
 fn scan(core: &Arc<Core>, state: &Shared, conns: &mut HashMap<String, midir::MidiInputConnection<()>>) {
-    let Ok(probe) = midir::MidiInput::new("Deckify probe") else { return };
+    let Ok(probe) = midir::MidiInput::new("Skylark probe") else { return };
     let names: Vec<(String, midir::MidiInputPort)> = probe
         .ports()
         .into_iter()
         .filter_map(|p| probe.port_name(&p).ok().map(|n| (n, p)))
-        .filter(|(n, _)| !n.to_lowercase().contains("through") && !n.starts_with("Deckify"))
+        .filter(|(n, _)| !n.to_lowercase().contains("through") && !n.starts_with("Skylark"))
         .collect();
     // Drop unplugged devices.
     conns.retain(|n, _| names.iter().any(|(m, _)| m == n));
@@ -234,11 +234,11 @@ fn scan(core: &Arc<Core>, state: &Shared, conns: &mut HashMap<String, midir::Mid
         if conns.contains_key(&name) {
             continue;
         }
-        let Ok(input) = midir::MidiInput::new("Deckify") else { continue };
+        let Ok(input) = midir::MidiInput::new("Skylark") else { continue };
         let preset = preset_for(&name);
         let preset_map = preset.as_ref().map(|p| p.1.clone()).unwrap_or_default();
         let (c, st) = (core.clone(), state.clone());
-        match input.connect(&port, "deckify-in", move |_t, msg, _| handle(&c, &st, &preset_map, msg), ()) {
+        match input.connect(&port, "skylark-in", move |_t, msg, _| handle(&c, &st, &preset_map, msg), ()) {
             Ok(conn) => {
                 let label = preset.as_ref().map(|p| p.0.to_string()).unwrap_or_else(|| name.clone());
                 eprintln!("MIDI connected: {name} -> {label}");

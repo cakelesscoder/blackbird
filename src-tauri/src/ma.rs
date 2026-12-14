@@ -1,7 +1,7 @@
 //! Music Assistant: play the live mix on its speakers.
 //!
 //! Music Assistant (music-assistant.io, often alongside Home Assistant) drives speakers of every
-//! kind: AirPlay, Sonos, Chromecast, Snapcast, DLNA, squeezelite and more. Deckify signs in once
+//! kind: AirPlay, Sonos, Chromecast, Snapcast, DLNA, squeezelite and more. Skylark signs in once
 //! (username and password are swapped for a long-lived token, which is all that's kept), lists
 //! its players, and asks one to play our live stream (`/live.mp3`) as a URL. The speaker then
 //! plays the exact mix (transitions, EQ, effects), like a Cast speaker does.
@@ -177,12 +177,12 @@ pub fn login_browser(url: &str) -> anyhow::Result<MaStatus> {
     let port = server.server_addr().to_ip().map(|a| a.port()).context("no port")?;
     let back = format!("http://127.0.0.1:{port}/signed-in");
     let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
-    let device = format!("Deckify ({})", crate::cast::hostname());
+    let device = format!("Skylark ({})", crate::cast::hostname());
     open_in_browser(&format!("{url}/login?return_url={}&device_name={}", enc(&back), enc(&device)))?;
     BROWSER_CANCEL.store(false, Ordering::Release);
     let end = Instant::now() + Duration::from_secs(300);
     let page = |msg: &str| {
-        let html = format!("<!doctype html><meta charset=utf-8><title>Deckify</title><body style=\"font:16px system-ui;background:#111;color:#eee;display:grid;place-items:center;height:90vh\"><div>{msg}</div>");
+        let html = format!("<!doctype html><meta charset=utf-8><title>Skylark</title><body style=\"font:16px system-ui;background:#111;color:#eee;display:grid;place-items:center;height:90vh\"><div>{msg}</div>");
         tiny_http::Response::from_string(html).with_header("Content-Type: text/html; charset=utf-8".parse::<tiny_http::Header>().unwrap())
     };
     let (req, code) = loop {
@@ -225,8 +225,8 @@ pub fn login_browser(url: &str) -> anyhow::Result<MaStatus> {
     });
     // Tell the browser tab how it went.
     let _ = req.respond(match &long {
-        Ok(_) => page("Deckify is signed in to Music Assistant. You can close this tab."),
-        Err(e) => page(&format!("Deckify couldn't finish signing in: {e:#}")),
+        Ok(_) => page("Skylark is signed in to Music Assistant. You can close this tab."),
+        Err(e) => page(&format!("Skylark couldn't finish signing in: {e:#}")),
     });
     let token = long?;
     // The browser's session token isn't needed any more.
@@ -243,7 +243,7 @@ pub fn login(url: &str, username: &str, password: &str) -> anyhow::Result<MaStat
     let server_id = info(&url)?["server_id"].as_str().ok_or_else(|| anyhow!("that isn't a Music Assistant server"))?.to_string();
     let r: Value = http()
         .post(format!("{url}/auth/login"))
-        .json(&json!({ "credentials": { "username": username, "password": password }, "device_name": "Deckify" }))
+        .json(&json!({ "credentials": { "username": username, "password": password }, "device_name": "Skylark" }))
         .send()
         .context("couldn't reach Music Assistant")?
         .json()
@@ -253,7 +253,7 @@ pub fn login(url: &str, username: &str, password: &str) -> anyhow::Result<MaStat
         _ => bail!("{}", r["error"].as_str().unwrap_or("wrong username or password")),
     };
     let tmp = Saved { url: url.clone(), server_id: server_id.clone(), token: short };
-    let long = call(&tmp, "auth/token/create", json!({ "name": format!("Deckify ({})", crate::cast::hostname()) }))?;
+    let long = call(&tmp, "auth/token/create", json!({ "name": format!("Skylark ({})", crate::cast::hostname()) }))?;
     let token = long.as_str().or_else(|| long["token"].as_str()).ok_or_else(|| anyhow!("Music Assistant didn't give a token"))?.to_string();
     save(&Saved { url, server_id, token })?;
     *LAST_ERROR.lock() = None;

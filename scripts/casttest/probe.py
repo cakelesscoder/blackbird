@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Measure how far behind live a Cast device plays a real-time stream, per format.
-Serves silence at exactly real time (like Deckify's /live stream) and asks the device
+Serves silence at exactly real time (like Skylark's /live stream) and asks the device
 where it's up to. Usage: probe.py DEVICE_IP MY_IP test[,test...]"""
 import json, socket, ssl, struct, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -165,7 +165,7 @@ def main():
             t_load = time.monotonic()
             ch.send(NS_MEDIA, transport, {'type': 'LOAD', 'requestId': ch.nid(), 'sessionId': session, 'autoplay': True,
                 'media': {'contentId': url, 'contentType': ctype, 'streamType': stype,
-                          'metadata': {'metadataType': 3, 'title': f'Deckify delay test: {name}', 'artist': 'silent'}}})
+                          'metadata': {'metadataType': 3, 'title': f'Skylark delay test: {name}', 'artist': 'silent'}}})
             msid = None; t_play = None; lags = []; states = []; last_poll = last_ping = time.monotonic()
             while time.monotonic() - t_load < secs:
                 now = time.monotonic()

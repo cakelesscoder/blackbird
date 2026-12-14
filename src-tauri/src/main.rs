@@ -6,16 +6,16 @@
 mod dawn {
     include!(concat!(env!("OUT_DIR"), "/dawn_syms.rs"));
     #[no_mangle]
-    static mut DECKIFY_DAWN_TAB: [usize; DAWN_SYMS.len()] = [0; DAWN_SYMS.len()];
+    static mut SKYLARK_DAWN_TAB: [usize; DAWN_SYMS.len()] = [0; DAWN_SYMS.len()];
     std::arch::global_asm!(include_str!(concat!(env!("OUT_DIR"), "/dawn_tramp.s")));
 
     pub fn table() -> *mut usize {
-        &raw mut DECKIFY_DAWN_TAB as *mut usize
+        &raw mut SKYLARK_DAWN_TAB as *mut usize
     }
 }
 
 fn main() {
     #[cfg(all(target_os = "linux", target_arch = "x86_64", dawn_embedded))]
-    deckify_lib::gpu::set_dawn_table(dawn::table());
-    deckify_lib::run()
+    skylark_lib::gpu::set_dawn_table(dawn::table());
+    skylark_lib::run()
 }

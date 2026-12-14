@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#101014">
-<title>Deckify · {{HOST}}</title>
+<title>Skylark · {{HOST}}</title>
 <link rel="icon" href="/icon.png">
 <style>
 :root { --bg:#0e0e12; --panel:#17171d; --panel2:#1f1f27; --line:#2a2a34; --fg:#ececf1; --dim:#8d8d9c; --accent:#8b7cff; --accent2:#4fd1c5; --warn:#f6ad55; --r:14px; }
@@ -165,9 +165,9 @@ svg { width:22px; height:22px; fill:currentColor; }
 </style>
 </head>
 <body>
-<div class="gate" id="gate"><div><img src="/icon.png" width="64" height="64" style="border-radius:14px"><h2>Deckify</h2><p id="gatemsg" style="color:var(--dim)">Scan the QR code on the host's screen to join.</p></div></div>
+<div class="gate" id="gate"><div><img src="/icon.png" width="64" height="64" style="border-radius:14px"><h2>Skylark</h2><p id="gatemsg" style="color:var(--dim)">Scan the QR code on the host's screen to join.</p></div></div>
 
-<div class="top"><img src="/icon.png" alt=""><span class="t">Deckify</span><span class="host"><span class="dot" id="dot"></span>{{HOST}}</span></div>
+<div class="top"><img src="/icon.png" alt=""><span class="t">Skylark</span><span class="host"><span class="dot" id="dot"></span>{{HOST}}</span></div>
 
 <div class="safari" id="safari" hidden><span id="safaritext">Works best in Safari (audio keeps playing, add to Home Screen).</span><a id="safarigo" href="#">Open in Safari</a><button class="x" id="safarix" aria-label="Dismiss">✕</button></div>
 
@@ -248,8 +248,8 @@ svg { width:22px; height:22px; fill:currentColor; }
 <audio id="audio" preload="none"></audio>
 
 <script>
-const KEY = new URLSearchParams(location.search).get("k") || sessionStorage.getItem("deckify-k") || "";
-if (KEY) sessionStorage.setItem("deckify-k", KEY);
+const KEY = new URLSearchParams(location.search).get("k") || sessionStorage.getItem("skylark-k") || "";
+if (KEY) sessionStorage.setItem("skylark-k", KEY);
 const $ = (id) => document.getElementById(id);
 
 // On an iPhone / iPad, other browsers and in-app viewers (Chrome, Firefox, the Google app,
@@ -265,8 +265,8 @@ const $ = (id) => document.getElementById(id);
       // iOS only has a hand-off link for https pages ("x-safari-https://...").
       const safari = "x-safari-" + page;
       $("safarigo").href = safari;
-      if (!sessionStorage.getItem("deckify-safari-tried")) {
-        sessionStorage.setItem("deckify-safari-tried", "1");
+      if (!sessionStorage.getItem("skylark-safari-tried")) {
+        sessionStorage.setItem("skylark-safari-tried", "1");
         location.href = safari;
       }
     } else {
@@ -295,8 +295,8 @@ const $ = (id) => document.getElementById(id);
         else prompt("Copy this link into Safari:", page);
       };
     }
-    if (!sessionStorage.getItem("deckify-safari-hide")) $("safari").hidden = false;
-    $("safarix").onclick = () => { $("safari").hidden = true; sessionStorage.setItem("deckify-safari-hide", "1"); };
+    if (!sessionStorage.getItem("skylark-safari-hide")) $("safari").hidden = false;
+    $("safarix").onclick = () => { $("safari").hidden = true; sessionStorage.setItem("skylark-safari-hide", "1"); };
   }
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);

@@ -4,8 +4,8 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use deckify_lib::audio::analysis::{self, WAVE_BINS_PER_SEC};
-use deckify_lib::audio::decode;
+use skylark_lib::audio::analysis::{self, WAVE_BINS_PER_SEC};
+use skylark_lib::audio::decode;
 
 fn main() -> anyhow::Result<()> {
     let dir = std::env::args().nth(1).expect("dir");

@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
-use deckify_lib::audio::{analysis, decode};
+use skylark_lib::audio::{analysis, decode};
 
 fn main() -> anyhow::Result<()> {
     let dir = std::env::args().nth(1).expect("dir");

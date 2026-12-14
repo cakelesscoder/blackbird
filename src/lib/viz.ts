@@ -87,8 +87,8 @@ const DEFAULT: VizCfg = {
 
 function load(): VizCfg {
   try {
-    const old = localStorage.getItem("deckify-viz"); // older builds stored just the style
-    const saved = JSON.parse(localStorage.getItem("deckify-viz-cfg") ?? "null");
+    const old = localStorage.getItem("skylark-viz"); // older builds stored just the style
+    const saved = JSON.parse(localStorage.getItem("skylark-viz-cfg") ?? "null");
     return { ...DEFAULT, ...(old && !saved ? { style: old as VizStyle } : {}), ...(saved ?? {}) };
   } catch {
     return DEFAULT;
@@ -100,11 +100,11 @@ export const useViz = create<VizCfg & { set: (p: Partial<VizCfg>) => void; reset
   set: (p) => {
     set(p);
     const { set: _s, reset: _r, ...cfg } = get();
-    localStorage.setItem("deckify-viz-cfg", JSON.stringify(cfg));
+    localStorage.setItem("skylark-viz-cfg", JSON.stringify(cfg));
   },
   reset: () => {
     set(DEFAULT);
-    localStorage.removeItem("deckify-viz-cfg");
+    localStorage.removeItem("skylark-viz-cfg");
   },
 }));
 

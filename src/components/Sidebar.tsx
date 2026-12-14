@@ -8,7 +8,7 @@ import { IAlbum, IArtist, ICalendar, IDeck, IDownload, IFolder, IHeadphones, IHe
 
 /** The library pages in the sidebar, in their default order (drag to reorder; saved). */
 const NAV_DEFAULT = ["home", "albums", "songs", "genres", "eras", "artists", "playlists", "favorites", "downloads", "local", "dj"];
-const NAV_KEY = "deckify-nav-order";
+const NAV_KEY = "skylark-nav-order";
 function savedOrder(): string[] {
   try {
     const v = JSON.parse(localStorage.getItem(NAV_KEY) ?? "null") as string[] | null;
@@ -19,7 +19,7 @@ function savedOrder(): string[] {
 /** Back to the default sidebar order (Settings → Layout → Reset layout). */
 export function resetNavOrder() {
   localStorage.removeItem(NAV_KEY);
-  window.dispatchEvent(new Event("deckify-nav-order"));
+  window.dispatchEvent(new Event("skylark-nav-order"));
 }
 
 export function Sidebar() {
@@ -54,8 +54,8 @@ export function Sidebar() {
   const justDragged = useRef(false);
   useEffect(() => {
     const f = () => setOrder(savedOrder());
-    window.addEventListener("deckify-nav-order", f);
-    return () => window.removeEventListener("deckify-nav-order", f);
+    window.addEventListener("skylark-nav-order", f);
+    return () => window.removeEventListener("skylark-nav-order", f);
   }, []);
   const onDown = (key: string) => (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -120,7 +120,7 @@ export function Sidebar() {
     <nav className="sidebar">
       <div className="brand">
         <span className="brand-dot" />
-        <span className="brand-name">Deckify</span>
+        <span className="brand-name">Skylark</span>
         <button className="rail-toggle" title="Collapse / expand the sidebar (right-click: automatic)"
           onClick={(e) => {
             const isRail = (e.currentTarget.closest(".region") as HTMLElement | null)?.classList.contains("rail");

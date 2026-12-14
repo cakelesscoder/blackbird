@@ -163,7 +163,7 @@ function NetPill() {
   if (net.offline)
     return (
       <button className={`net-pill ${net.forced ? "forced" : ""}`} onClick={() => go({ name: "downloads" })}
-        title={net.forced ? "Offline mode: only downloads play. Turn it off on the Downloads page" : "Can't reach your server: playing downloads only. Deckify reconnects by itself"}>
+        title={net.forced ? "Offline mode: only downloads play. Turn it off on the Downloads page" : "Can't reach your server: playing downloads only. Skylark reconnects by itself"}>
         {net.forced ? <IPlane size={13} /> : <IWifiOff size={13} />} {net.forced ? "Offline mode" : "Offline"}
       </button>
     );
@@ -176,7 +176,7 @@ function UpdatePill() {
   const update = useApp((s) => s.update);
   if (!update?.available || !update.latest) return null;
   return (
-    <button className="update-pill" title="A new version of Deckify is ready to install" onClick={() => {
+    <button className="update-pill" title="A new version of Skylark is ready to install" onClick={() => {
       useApp.getState().go({ name: "settings" });
       setTimeout(() => document.getElementById("updates")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
     }}>Update to {update.latest.version}</button>

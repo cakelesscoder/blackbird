@@ -165,10 +165,10 @@ pub fn queue_clear(core: S<'_>) {
     core.queue_clear()
 }
 
-/// Test runs: parts of the interface to hide (DECKIFY_DEBUG_FLAGS=nojog,nowave…), for measuring what costs what.
+/// Test runs: parts of the interface to hide (SKYLARK_DEBUG_FLAGS=nojog,nowave…), for measuring what costs what.
 #[tauri::command]
 pub fn debug_flags() -> Vec<String> {
-    std::env::var("DECKIFY_DEBUG_FLAGS").map(|v| v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect()).unwrap_or_default()
+    std::env::var("SKYLARK_DEBUG_FLAGS").map(|v| v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect()).unwrap_or_default()
 }
 
 /// Mix songs into the rest of the queue, spread through it. Returns how many were added.
@@ -839,10 +839,10 @@ pub fn pywal_wallpaper() -> R<tauri::ipc::Response> {
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// Lets the dev control hook (DECKIFY_CTL) report back into the log.
+/// Lets the dev control hook (SKYLARK_CTL) report back into the log.
 #[tauri::command]
 pub fn dev_log(msg: String) {
-    if cfg!(debug_assertions) || std::env::var_os("DECKIFY_CTL").is_some() {
+    if cfg!(debug_assertions) || std::env::var_os("SKYLARK_CTL").is_some() {
         eprintln!("[ui] {msg}");
     }
 }
@@ -886,21 +886,21 @@ pub async fn cast_discover(core: S<'_>) -> R<Vec<crate::cast::Device>> {
         .map_err(|e| format!("{e:#}"))
 }
 
-/// Test runs only (DECKIFY_DEBUG_DIR set): run the Sendspin server without a Cast device.
+/// Test runs only (SKYLARK_DEBUG_DIR set): run the Sendspin server without a Cast device.
 /// Returns its URL (what the receiver is told to connect to).
 #[tauri::command]
 pub fn debug_sendspin(core: S<'_>, on: bool, lead: Option<f32>) -> R<Option<String>> {
-    if std::env::var_os("DECKIFY_DEBUG_DIR").is_none() {
+    if std::env::var_os("SKYLARK_DEBUG_DIR").is_none() {
         return Err("only in test runs".into());
     }
     crate::sendspin::debug(core.inner(), on, lead).map_err(|e| format!("{e:#}"))
 }
 
-/// Test runs only (DECKIFY_DEBUG_DIR set): run the cast video without a TV. Returns the
+/// Test runs only (SKYLARK_DEBUG_DIR set): run the cast video without a TV. Returns the
 /// playlist URL.
 #[tauri::command]
 pub fn debug_cast_video(core: S<'_>, on: bool) -> R<Option<String>> {
-    if std::env::var_os("DECKIFY_DEBUG_DIR").is_none() {
+    if std::env::var_os("SKYLARK_DEBUG_DIR").is_none() {
         return Err("only in test runs".into());
     }
     static V: parking_lot::Mutex<Option<crate::castvideo::Video>> = parking_lot::Mutex::new(None);

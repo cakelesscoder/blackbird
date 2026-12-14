@@ -28,7 +28,7 @@ const WINDOWS = navigator.userAgent.includes("Windows");
 export function coverUrl(id: string | undefined, size = 300): string | undefined {
   if (id?.startsWith("la-")) {
     // Local album art via the app's custom protocol (Windows webviews use http://<scheme>.localhost).
-    return WINDOWS ? `http://deckify-cover.localhost/${id}` : `deckify-cover://localhost/${id}`;
+    return WINDOWS ? `http://skylark-cover.localhost/${id}` : `skylark-cover://localhost/${id}`;
   }
   const st = useApp.getState();
   const s = st.session;
@@ -36,7 +36,7 @@ export function coverUrl(id: string | undefined, size = 300): string | undefined
   // Saved with a download: from disk (works offline, and is quicker).
   if (st.savedCovers.has(id.replace(/[/\\:*?"<>|]/g, "_"))) {
     const path = `dl/${encodeURIComponent(id)}`;
-    return WINDOWS ? `http://deckify-cover.localhost/${path}` : `deckify-cover://localhost/${path}`;
+    return WINDOWS ? `http://skylark-cover.localhost/${path}` : `skylark-cover://localhost/${path}`;
   }
   if (st.net.offline) return undefined;
   return `${s.url}/rest/getCoverArt?id=${encodeURIComponent(id)}&size=${size}&${s.auth}`;

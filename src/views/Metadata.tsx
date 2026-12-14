@@ -82,7 +82,7 @@ export function Metadata() {
         <button className="btn" onClick={() => cmd.serverRescan().then(() => useApp.getState().toast("Navidrome is rescanning"), (e) => useApp.getState().toast(String(e)))}>Rescan server</button>
       </div>
       <p className="dim">
-        Albums on your server with missing or messy tags. Open one to compare it with MusicBrainz, choose what to change, and Deckify writes the fixes into the files and has Navidrome rescan.
+        Albums on your server with missing or messy tags. Open one to compare it with MusicBrainz, choose what to change, and Skylark writes the fixes into the files and has Navidrome rescan.
       </p>
       {folder === null && (
         <div className="metafix-note">

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Set up the tempo-tuning corpus folder: Python envs and reference models.
-# Usage: scripts/bpm-tuning/setup.sh [corpus dir]   (default ~/.cache/deckify-build/bpmcorpus)
+# Usage: scripts/bpm-tuning/setup.sh [corpus dir]   (default ~/.cache/skylark-build/bpmcorpus)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-dir="${1:-$HOME/.cache/deckify-build/bpmcorpus}"
+dir="${1:-$HOME/.cache/skylark-build/bpmcorpus}"
 mkdir -p "$dir" && cd "$dir"
 # A small venv just to get uv; the system Python can be too new for essentia.
 [ -x uvenv/bin/uv ] || { python3 -m venv uvenv && uvenv/bin/pip install -q uv numpy; }

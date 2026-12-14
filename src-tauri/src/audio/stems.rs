@@ -78,7 +78,7 @@ pub fn download_model(mut progress: impl FnMut(u64, u64)) -> anyhow::Result<()> 
     let path = model_path();
     std::fs::create_dir_all(path.parent().unwrap())?;
     let tmp = path.with_extension("part");
-    let client = reqwest::blocking::Client::builder().timeout(None).user_agent(concat!("Deckify/", env!("CARGO_PKG_VERSION"))).build()?;
+    let client = reqwest::blocking::Client::builder().timeout(None).user_agent(concat!("Skylark/", env!("CARGO_PKG_VERSION"))).build()?;
     let mut resp = client.get(MODEL_URL).send()?.error_for_status().context("couldn't download the stem model")?;
     let mut out = BufWriter::new(std::fs::File::create(&tmp)?);
     let mut hasher = Sha256::new();
@@ -281,7 +281,7 @@ pub(crate) fn environment() -> ort::Result<ort::environment::Environment> {
     if let Some(e) = env.as_ref() {
         return Ok(e.clone());
     }
-    let e = ort::init().with_name("deckify-stems").build()?;
+    let e = ort::init().with_name("skylark-stems").build()?;
     *env = Some(e.clone());
     Ok(e)
 }
@@ -781,7 +781,7 @@ mod tests {
     }
 
     fn tempfile() -> std::fs::File {
-        let p = std::env::temp_dir().join(format!("deckify-stems-test-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let p = std::env::temp_dir().join(format!("skylark-stems-test-{}-{:?}", std::process::id(), std::thread::current().id()));
         let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&p).unwrap();
         let _ = std::fs::remove_file(&p);
         f

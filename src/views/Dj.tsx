@@ -36,7 +36,7 @@ function sameSig(a: unknown[] | null, b: unknown[]) {
 }
 
 export function setDjLayout(l: "full" | "simple") {
-  localStorage.setItem("deckify-dj-layout", l);
+  localStorage.setItem("skylark-dj-layout", l);
   useApp.setState({ djLayout: l });
 }
 
@@ -73,9 +73,9 @@ function useFitConsole(on: boolean) {
 export function DjView() {
   const auto = useApp((s) => s.player?.auto ?? false);
   const layout = useApp((s) => s.djLayout);
-  const [coach, setCoach] = useState(() => localStorage.getItem("deckify-coach") !== "off");
+  const [coach, setCoach] = useState(() => localStorage.getItem("skylark-coach") !== "off");
   const toggleCoach = () => {
-    localStorage.setItem("deckify-coach", coach ? "off" : "on");
+    localStorage.setItem("skylark-coach", coach ? "off" : "on");
     setCoach(!coach);
   };
   const fitRef = useFitConsole(layout === "full");
@@ -107,13 +107,13 @@ export function DjView() {
 }
 
 /** The cue number "Cue mix" switches on with (the last one used). */
-const lastCueMix = () => Number(localStorage.getItem("deckify-cue-mix") ?? "2") || 2;
+const lastCueMix = () => Number(localStorage.getItem("skylark-cue-mix") ?? "2") || 2;
 
 /** Mix on hot cues: on/off, and which cue number marks each song's way in and out. */
 export function CueMixSwitch() {
   const n = useApp((s) => s.player?.mix_cue ?? 0);
   const set = (v: number) => {
-    if (v > 0) localStorage.setItem("deckify-cue-mix", String(v));
+    if (v > 0) localStorage.setItem("skylark-cue-mix", String(v));
     cmd.setMixCue(v);
   };
   return (
@@ -967,8 +967,8 @@ type PadMode = "cues" | "loop" | "sampler";
 
 /** Performance pads with modes, like a controller: hot cues, loops, sampler. */
 function PadSection({ deck }: { deck: number }) {
-  const [mode, setMode] = useState<PadMode>(() => (localStorage.getItem(`deckify-padmode-${deck}`) as PadMode) ?? "cues");
-  useEffect(() => localStorage.setItem(`deckify-padmode-${deck}`, mode), [deck, mode]);
+  const [mode, setMode] = useState<PadMode>(() => (localStorage.getItem(`skylark-padmode-${deck}`) as PadMode) ?? "cues");
+  useEffect(() => localStorage.setItem(`skylark-padmode-${deck}`, mode), [deck, mode]);
   const looping = useEngine((s) => s.snap?.decks[deck].loop_start != null);
   const samplerOn = useEngine((s) => s.snap?.pads.some((p) => p.playing) ?? false);
   return (
@@ -1112,7 +1112,7 @@ function Meter({ deck }: { deck: number }) {
 }
 
 function Mixer({ auto }: { auto: boolean }) {
-  const [more, setMore] = useState(() => localStorage.getItem("deckify-mx-more") === "1");
+  const [more, setMore] = useState(() => localStorage.getItem("skylark-mx-more") === "1");
   const x = useEngine((s) => s.snap?.crossfader ?? -1);
   const transitioning = useEngine((s) => s.snap?.transitioning ?? false);
   return (
@@ -1121,7 +1121,7 @@ function Mixer({ auto }: { auto: boolean }) {
         <Channel deck={0} />
         <Channel deck={1} />
       </div>
-      <button className={`mx-more ${more ? "on" : ""}`} onClick={() => { localStorage.setItem("deckify-mx-more", more ? "0" : "1"); setMore(!more); }}>FX & cue {more ? "▴" : "▾"}</button>
+      <button className={`mx-more ${more ? "on" : ""}`} onClick={() => { localStorage.setItem("skylark-mx-more", more ? "0" : "1"); setMore(!more); }}>FX & cue {more ? "▴" : "▾"}</button>
       <div className={`mx-extra ${more ? "open" : ""}`}>
         <FxRow />
         <CueRow />
@@ -1196,7 +1196,7 @@ function RecordButton() {
     }
   };
   return (
-    <button className={`rec-btn ${secs != null ? "on" : ""}`} onClick={toggle} title={secs != null ? "Stop recording" : "Record your mix (master output) to a WAV file in Music/Deckify Recordings"}>
+    <button className={`rec-btn ${secs != null ? "on" : ""}`} onClick={toggle} title={secs != null ? "Stop recording" : "Record your mix (master output) to a WAV file in Music/Skylark Recordings"}>
       <i /> {secs != null ? fmtTime(secs) : "REC"}
     </button>
   );
@@ -1217,9 +1217,9 @@ function MixButton() {
     playing0: st.snap.decks[0].playing, playing1: st.snap.decks[1].playing, loaded0: st.snap.decks[0].loaded, loaded1: st.snap.decks[1].loaded,
     xfRight: st.snap.crossfader > 0, mixTo: st.snap.mix_progress?.to ?? null, progress: st.snap.mix_progress ? Math.round(st.snap.mix_progress.progress * 500) / 500 : 0,
   } : null)));
-  const [bars, setBars] = useState(() => Number(localStorage.getItem("deckify-mix-bars") ?? 16));
-  const [style, setStyle] = useState<MixStyleUi>(() => (localStorage.getItem("deckify-mix-style2") as MixStyleUi) ?? "auto");
-  useEffect(() => { localStorage.setItem("deckify-mix-bars", String(bars)); localStorage.setItem("deckify-mix-style2", style); }, [bars, style]);
+  const [bars, setBars] = useState(() => Number(localStorage.getItem("skylark-mix-bars") ?? 16));
+  const [style, setStyle] = useState<MixStyleUi>(() => (localStorage.getItem("skylark-mix-style2") as MixStyleUi) ?? "auto");
+  useEffect(() => { localStorage.setItem("skylark-mix-bars", String(bars)); localStorage.setItem("skylark-mix-style2", style); }, [bars, style]);
   if (!s) return null;
   const live = s.playing0 && !(s.playing1 && s.xfRight) ? 0 : s.playing1 ? 1 : null;
   const to = live == null ? null : 1 - live;

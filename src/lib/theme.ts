@@ -32,7 +32,7 @@ export interface ThemeSettings {
   wallBlur: number;
   wallDim: number;
   panelAlpha: number;
-  /** See-through window: the real desktop behind Deckify, under a tint of the background colour. */
+  /** See-through window: the real desktop behind Skylark, under a tint of the background colour. */
   seeThrough: boolean;
   tint: number;
   /** niri's blur strength 1–5 (global in niri), or null to leave it to the niri config. */
@@ -87,7 +87,7 @@ export const useTheme = create<ThemeState>()(
       reset: () => set(DEFAULTS),
     }),
     {
-      name: "deckify-theme",
+      name: "skylark-theme",
       partialize: (s) => {
         const { wal, walError, wallpaperUrl, set, reset, ...rest } = s;
         void wal, walError, wallpaperUrl, set, reset;

@@ -125,7 +125,7 @@ function CastPop({ up }: { up: boolean }) {
   const [devices, setDevices] = useState<CastDevice[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [mute, setMute] = useState(() => localStorage.getItem("deckify-cast-mute") !== "off");
+  const [mute, setMute] = useState(() => localStorage.getItem("skylark-cast-mute") !== "off");
   const [vol, setVol] = useState(cast?.volume ?? 0.5);
   useEffect(() => setVol(cast?.volume ?? 0.5), [cast?.volume]);
   const search = () => {
@@ -174,7 +174,7 @@ function CastPop({ up }: { up: boolean }) {
       <MaSignIn />
       {err && <div className="hint err">{err}</div>}
       <label className="row check">
-        <input type="checkbox" checked={mute} onChange={(e) => { setMute(e.target.checked); localStorage.setItem("deckify-cast-mute", e.target.checked ? "on" : "off"); cmd.castMuteLocal(e.target.checked); }} />
+        <input type="checkbox" checked={mute} onChange={(e) => { setMute(e.target.checked); localStorage.setItem("skylark-cast-mute", e.target.checked ? "on" : "off"); cmd.castMuteLocal(e.target.checked); }} />
         <span>Mute this computer while casting</span>
       </label>
       <div className="row">

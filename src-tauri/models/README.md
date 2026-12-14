@@ -1,6 +1,6 @@
 # Built-in models
 
-`beat_this_small0.onnx` and `beat_this_mel.f32` are compiled into Deckify (`src/audio/beats.rs`).
+`beat_this_small0.onnx` and `beat_this_mel.f32` are compiled into Skylark (`src/audio/beats.rs`).
 
 - **Beat This!** (`small0` checkpoint): Foscarin, Schlüter & Widmer, *Beat this! Accurate beat
   tracking without DBN postprocessing*, ISMIR 2024. Code and weights from

@@ -2,16 +2,18 @@ import { Playlist, Song, sub } from "./api";
 import { useApp } from "./store";
 
 /** Must match PLAYLIST_NAME in src-tauri/src/infosync.rs. */
-const SYNC_PLAYLIST = "Deckify · BPM & key data";
+const SYNC_PLAYLIST = "Skylark · BPM & key data";
+/** Its name from when Skylark was Deckify. */
+const OLD_SYNC_PLAYLIST = "Deckify · BPM & key data";
 
 /** Server playlists (Subsonic). Local-only tracks can't go into them. */
 export const playlists = {
   async refresh() {
     if (!useApp.getState().session) return;
     const r = await sub("getPlaylists");
-    // Deckify's own BPM / key store (shared between machines) isn't a playlist to show.
+    // Skylark's own BPM / key store (shared between machines) isn't a playlist to show.
     const all = (r.playlists?.playlist ?? []) as Playlist[];
-    useApp.setState({ playlists: all.filter((p) => p.name !== SYNC_PLAYLIST) });
+    useApp.setState({ playlists: all.filter((p) => p.name !== SYNC_PLAYLIST && p.name !== OLD_SYNC_PLAYLIST) });
   },
   async create(name: string, songs: Song[] = []) {
     const r = await sub("createPlaylist", { name, songId: serverIds(songs) });

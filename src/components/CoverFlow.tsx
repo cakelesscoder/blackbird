@@ -21,8 +21,8 @@ const MIN_SHOWN = 110;
 const ANGLE = 76;
 
 export function AlbumShelf({ onClose, ...props }: Props & { onClose: () => void }) {
-  const [height, setHeight] = useState(() => Number(localStorage.getItem("deckify-albums-shelf-h")) || 300);
-  useEffect(() => { localStorage.setItem("deckify-albums-shelf-h", String(height)); }, [height]);
+  const [height, setHeight] = useState(() => Number(localStorage.getItem("skylark-albums-shelf-h")) || 300);
+  useEffect(() => { localStorage.setItem("skylark-albums-shelf-h", String(height)); }, [height]);
   // Scrolling down squeezes the shelf up to a strip at the top (the grid moves up with it, not
   // under it); it opens out again as you scroll back to the top.
   const ref = useRef<HTMLElement>(null);

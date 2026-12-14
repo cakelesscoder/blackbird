@@ -14,7 +14,7 @@ export function candidates(bpm: number): { bpm: number; label: string }[] {
   const all = [
     { bpm: bpm / 2, label: "half" },
     { bpm: (bpm * 2) / 3, label: "×⅔" },
-    { bpm, label: "Deckify's reading" },
+    { bpm, label: "Skylark's reading" },
     { bpm: (bpm * 3) / 2, label: "×1½" },
     { bpm: bpm * 2, label: "double" },
   ];

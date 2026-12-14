@@ -96,7 +96,7 @@ export function LocalView() {
       {empty ? (
         <section className="set-card">
           <h2>Play music from this computer</h2>
-          <p className="dim">Add the folders where your music lives. Deckify reads the tags and cover art and keeps the index up to date when you rescan. Everything works the same as with your server, including DJ mode.</p>
+          <p className="dim">Add the folders where your music lives. Skylark reads the tags and cover art and keeps the index up to date when you rescan. Everything works the same as with your server, including DJ mode.</p>
           <LocalFolders />
         </section>
       ) : (

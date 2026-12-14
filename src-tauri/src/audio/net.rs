@@ -112,7 +112,7 @@ pub fn open(url: &str, cancelled: Arc<AtomicBool>) -> anyhow::Result<NetReader> 
             }
             writer.cond.notify_all();
         })?;
-    Ok(NetReader { info: NetInfo { content_type, started }, buf, pos: 0, trace: std::env::var_os("DECKIFY_TRACE").map(|_| std::time::Instant::now()) })
+    Ok(NetReader { info: NetInfo { content_type, started }, buf, pos: 0, trace: std::env::var_os("SKYLARK_TRACE").map(|_| std::time::Instant::now()) })
 }
 
 impl NetReader {

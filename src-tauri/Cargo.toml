@@ -1,10 +1,10 @@
 [package]
-name = "deckify"
+name = "skylark"
 version = "0.3.51"
 edition = "2021"
 
 [lib]
-name = "deckify_lib"
+name = "skylark_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

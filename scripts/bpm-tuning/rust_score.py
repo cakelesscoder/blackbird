@@ -8,7 +8,7 @@ for l in open(f):
 ids=list(rs); tune=[i for i in ids if i not in test]; tst=[i for i in ids if i in test]
 print('songs',len(ids))
 print('Rust beat tracker   tuning %.1f%% test %.1f%% (n=%d)'%(score(rs,tune)[0],score(rs,tst)[0],score(rs,tst)[1]))
-print('Deckify 0.3.27 same tuning %.1f%% test %.1f%%'%(score(dk,tune)[0],score(dk,tst)[0]))
+print('Skylark 0.3.27 same tuning %.1f%% test %.1f%%'%(score(dk,tune)[0],score(dk,tst)[0]))
 errs=[]
 for i in rs:
     if i not in rows: continue

@@ -36,12 +36,12 @@ use tauri::Manager;
 use audio::engine::Engine;
 use player::Core;
 
-/// Dev-only test hook: if DECKIFY_CTL points at a file, each line appended to it
+/// Dev-only test hook: if SKYLARK_CTL points at a file, each line appended to it
 /// is sent to the webview as JS to evaluate (see `window.__dd` in main.tsx). The page only
 /// listens when served by the dev server, so in a packaged app this does nothing.
 fn dev_ctl(app: tauri::AppHandle) {
     use tauri::Emitter;
-    let Some(path) = std::env::var_os("DECKIFY_CTL") else { return };
+    let Some(path) = std::env::var_os("SKYLARK_CTL") else { return };
     std::thread::spawn(move || {
         let mut seen = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         loop {
@@ -78,6 +78,7 @@ fn percent_decode(s: &str) -> String {
 }
 
 pub fn run() {
+    config::migrate_from_deckify();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         // The window only ever shows the app: a picture or link dropped on it (or anything else
@@ -87,7 +88,7 @@ pub fn run() {
                 .on_navigation(|_, url| {
                     // The app's own origin: tauri://localhost (Linux, macOS), http://tauri.localhost
                     // (Windows), the dev server; never a picture's own address (covers come from the
-                    // server, or deckify-cover:// for local albums).
+                    // server, or skylark-cover:// for local albums).
                     let ours = matches!(url.scheme(), "tauri" | "about")
                         || matches!(url.scheme(), "http" | "https") && matches!(url.host_str(), Some("tauri.localhost" | "localhost" | "127.0.0.1"));
                     if !ours {
@@ -97,9 +98,9 @@ pub fn run() {
                 })
                 .build(),
         )
-        // Local album art: deckify-cover://localhost/<album id>; covers saved with downloads:
-        // deckify-cover://localhost/dl/<cover id>
-        .register_asynchronous_uri_scheme_protocol("deckify-cover", |ctx, request, responder| {
+        // Local album art: skylark-cover://localhost/<album id>; covers saved with downloads:
+        // skylark-cover://localhost/dl/<cover id>
+        .register_asynchronous_uri_scheme_protocol("skylark-cover", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let id = request.uri().path().trim_start_matches('/').to_string();
             std::thread::spawn(move || {
@@ -126,11 +127,11 @@ pub fn run() {
                 if std::env::var_os("PIPEWIRE_PROPS").is_none() {
                     std::env::set_var(
                         "PIPEWIRE_PROPS",
-                        r#"{ application.name = "Deckify" application.icon-name = "deckify" media.role = "Music" media.name = "Deckify" node.name = "Deckify" }"#,
+                        r#"{ application.name = "Skylark" application.icon-name = "skylark" media.role = "Music" media.name = "Skylark" node.name = "Skylark" }"#,
                     );
                 }
                 if std::env::var_os("PULSE_PROP").is_none() {
-                    std::env::set_var("PULSE_PROP", "application.name=Deckify application.icon_name=deckify media.role=music");
+                    std::env::set_var("PULSE_PROP", "application.name=Skylark application.icon_name=skylark media.role=music");
                 }
             }
             let engine = Arc::new(Mutex::new(Engine::new(48000)));

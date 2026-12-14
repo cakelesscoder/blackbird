@@ -1,6 +1,6 @@
 //! Linux desktop media etiquette over D-Bus:
 //!  - watch other MPRIS players: pause (or duck) when they start playing,
-//!    and pause them when Deckify starts;
+//!    and pause them when Skylark starts;
 //!  - hold a logind idle inhibitor while music plays;
 //!  - keep the screen on while the sound goes out through a display (HDMI / DisplayPort audio
 //!    on a monitor or TV): when that screen powers off, its speakers go with it;
@@ -24,7 +24,7 @@ const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 const TIMEOUT: Duration = Duration::from_millis(800);
 
 pub enum BusCmd {
-    /// Deckify started/stopped playing.
+    /// Skylark started/stopped playing.
     Playing(bool),
 }
 
@@ -44,14 +44,14 @@ struct Player {
     acted: bool,
 }
 
-/// Another player must keep playing this long before Deckify gets out of the way: a browser
+/// Another player must keep playing this long before Skylark gets out of the way: a browser
 /// tab's preview, a notification or a stray autoplay doesn't count.
 const OTHER_PLAYS_FOR: Duration = Duration::from_secs(3);
 
 /// Names we must never react to: ourselves, and playerctld (which mirrors whoever is active).
 fn ignored(name: &str) -> bool {
     let n = name.to_lowercase();
-    n.contains("deckify") || n.contains("playerctld")
+    n.contains("skylark") || n.contains("playerctld")
 }
 
 fn pretty(name: &str) -> String {
@@ -183,7 +183,7 @@ fn run(core: Arc<Core>, rx: Receiver<BusCmd>) -> Result<(), dbus::Error> {
             let want = we_playing && core.player.lock().settings.inhibit_idle && plays_through_display();
             let saver = || session.with_proxy("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", TIMEOUT);
             match (want, screen_cookie) {
-                (true, None) => match saver().method_call::<(u32,), _, _, _>("org.freedesktop.ScreenSaver", "Inhibit", ("Deckify", "Playing music through this display")) {
+                (true, None) => match saver().method_call::<(u32,), _, _, _>("org.freedesktop.ScreenSaver", "Inhibit", ("Skylark", "Playing music through this display")) {
                     Ok((c,)) => {
                         eprintln!("keeping the screen on: playing through a display");
                         screen_cookie = Some(c);
@@ -353,7 +353,7 @@ fn sink_is_display(s: &serde_json::Value) -> bool {
 fn take_inhibitor(system: Option<&Connection>) -> Option<OwnedFd> {
     let sys = system?;
     let p = sys.with_proxy("org.freedesktop.login1", "/org/freedesktop/login1", TIMEOUT);
-    match p.method_call::<(OwnedFd,), _, _, _>("org.freedesktop.login1.Manager", "Inhibit", ("idle", "Deckify", "Playing music", "block")) {
+    match p.method_call::<(OwnedFd,), _, _, _>("org.freedesktop.login1.Manager", "Inhibit", ("idle", "Skylark", "Playing music", "block")) {
         Ok((fd,)) => Some(fd),
         Err(e) => {
             eprintln!("idle inhibit failed: {e}");
@@ -364,11 +364,11 @@ fn take_inhibitor(system: Option<&Connection>) -> Option<OwnedFd> {
 
 #[cfg(test)]
 mod tests {
-    /// Which sink a running Deckify plays to: DECKIFY_PID=<pid> cargo test -- --ignored display_sink
+    /// Which sink a running Skylark plays to: SKYLARK_PID=<pid> cargo test -- --ignored display_sink
     #[test]
     #[ignore]
     fn display_sink() {
-        let pid = std::env::var("DECKIFY_PID").expect("DECKIFY_PID");
+        let pid = std::env::var("SKYLARK_PID").expect("SKYLARK_PID");
         eprintln!("through a display: {}", super::plays_through_display_pid(&pid));
         let out = std::process::Command::new("pactl").args(["-f", "json", "list", "sinks"]).output().unwrap();
         let sinks: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();

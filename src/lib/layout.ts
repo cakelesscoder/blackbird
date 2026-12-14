@@ -101,7 +101,7 @@ export const useLayout = create<LayoutState>()(
       reset: () => set({ panels: clone(DEFAULT_PANELS), regions: { ...DEFAULT_REGIONS }, z: [] }),
     }),
     {
-      name: "deckify-layout",
+      name: "skylark-layout",
       version: 1,
       merge: (persisted, current) => {
         // Tolerate new panels appearing in later versions.

@@ -107,7 +107,7 @@ export function Settings() {
         </div>
         {!isMac && <Transparency slider={slider} />}
         <label className="set-row check">
-          <input type="checkbox" checked={ambientViz} onChange={(e) => { localStorage.setItem("deckify-ambient", e.target.checked ? "on" : "off"); useApp.setState({ ambientViz: e.target.checked }); }} />
+          <input type="checkbox" checked={ambientViz} onChange={(e) => { localStorage.setItem("skylark-ambient", e.target.checked ? "on" : "off"); useApp.setState({ ambientViz: e.target.checked }); }} />
           <span>Ambient visualiser behind the player bar</span>
         </label>
         {slider("Panel gaps", t.gap, 0, 20, 1, (v) => t.set({ gap: v }), (v) => `${v}px`)}
@@ -228,7 +228,7 @@ export function Settings() {
               {(machine.stems_on || machine.beats_on) && (
                 <p className="dim small set-note">
                   {[machine.stems_on && `Stems last ran on: ${machine.stems_on}.`, machine.beats_on && `Beat detection runs on: ${machine.beats_on}.`].filter(Boolean).join(" ")}
-                  {player.use_gpu === false && machine.beats_on?.startsWith("GPU") ? " Beat detection moves to the CPU when Deckify next starts." : ""}
+                  {player.use_gpu === false && machine.beats_on?.startsWith("GPU") ? " Beat detection moves to the CPU when Skylark next starts." : ""}
                 </p>
               )}
             </>
@@ -269,18 +269,18 @@ export function Settings() {
       {player && !navigator.userAgent.includes("Windows") && (
         <section className="set-card">
           <h2>Other apps & your desktop</h2>
-          <p className="dim small">Deckify announces what it's playing to your desktop (media keys, now-playing widgets) and plays nicely with other media apps.</p>
+          <p className="dim small">Skylark announces what it's playing to your desktop (media keys, now-playing widgets) and plays nicely with other media apps.</p>
           <div className="set-row">
             <span>When another app plays</span>
             <div className="seg">
-              {([["pause", "Pause Deckify"], ["duck", "Lower volume"], ["ignore", "Keep playing"]] as const).map(([k, l]) => (
+              {([["pause", "Pause Skylark"], ["duck", "Lower volume"], ["ignore", "Keep playing"]] as const).map(([k, l]) => (
                 <button key={k} className={player.other_media === k ? "on" : ""} onClick={() => cmd.setMediaBehaviour(k, player.pause_others, player.inhibit_idle)}>{l}</button>
               ))}
             </div>
           </div>
           <label className="set-row check">
             <input type="checkbox" checked={player.pause_others} onChange={(e) => cmd.setMediaBehaviour(player.other_media, e.target.checked, player.inhibit_idle)} />
-            <span>Pause other players when Deckify starts</span>
+            <span>Pause other players when Skylark starts</span>
           </label>
           <label className="set-row check">
             <input type="checkbox" checked={player.inhibit_idle} onChange={(e) => cmd.setMediaBehaviour(player.other_media, player.pause_others, e.target.checked)} />
@@ -307,7 +307,7 @@ export function Settings() {
             <div className="set-row"><span /><button className="btn danger small" onClick={async () => { await cmd.logout(); useApp.setState({ session: null }); }}>Sign out</button></div>
           </>
         ) : (
-          <div className="set-row"><span>Not connected</span><button className="btn small accent" onClick={() => { localStorage.removeItem("deckify-local-only"); useApp.setState({ localOnly: false }); }}>Connect to a Navidrome server…</button></div>
+          <div className="set-row"><span>Not connected</span><button className="btn small accent" onClick={() => { localStorage.removeItem("skylark-local-only"); useApp.setState({ localOnly: false }); }}>Connect to a Navidrome server…</button></div>
         )}
       </section>
     </div>
@@ -355,7 +355,7 @@ function MetaFixSettings() {
     <section className="set-card">
       <h2>Fix metadata</h2>
       <p className="dim small">
-        Deckify can look your albums up on MusicBrainz and fix genres, release dates, cover art, names and track numbers in the files on your server, then have Navidrome rescan.
+        Skylark can look your albums up on MusicBrainz and fix genres, release dates, cover art, names and track numbers in the files on your server, then have Navidrome rescan.
         It needs to reach the files: choose the folder Navidrome scans, as this computer sees it (the same machine, or a mounted share).
       </p>
       <div className="set-row">
@@ -413,11 +413,11 @@ function UpdatesSettings() {
     if (!r?.asset) return;
     const mb = (r.asset.size / 1048576).toFixed(0);
     const how = navigator.userAgent.includes("Windows")
-      ? "Deckify will close, the installer runs, and the new version opens."
+      ? "Skylark will close, the installer runs, and the new version opens."
       : navigator.userAgent.includes("Mac")
-        ? "Deckify will close, replace itself, and open again."
-        : "Deckify will replace itself and restart.";
-    if (!(await confirmBox(`Install Deckify ${r.version}? Downloads ${r.asset.name} (${mb} MB), checks it against GitHub's checksum, then installs it. ${how} Your queue and decks are restored.`, "Install"))) return;
+        ? "Skylark will close, replace itself, and open again."
+        : "Skylark will replace itself and restart.";
+    if (!(await confirmBox(`Install Skylark ${r.version}? Downloads ${r.asset.name} (${mb} MB), checks it against GitHub's checksum, then installs it. ${how} Your queue and decks are restored.`, "Install"))) return;
     setInstalling(true);
     setError(null);
     try {
@@ -436,7 +436,7 @@ function UpdatesSettings() {
       <div className="set-row">
         <span>Version</span>
         <span>
-          Deckify {st?.current ?? "…"}
+          Skylark {st?.current ?? "…"}
           {st && !st.available && latest && <span className="dim small"> · up to date</span>}
           {st?.checked_at && <span className="dim small"> · checked {new Date(st.checked_at * 1000).toLocaleString()}</span>}
         </span>
@@ -452,7 +452,7 @@ function UpdatesSettings() {
         <div className="update-card">
           <div className="update-head">
             <div>
-              <b>Deckify {latest.version}</b> <span className="dim small">· {new Date(latest.published).toLocaleDateString()}</span>
+              <b>Skylark {latest.version}</b> <span className="dim small">· {new Date(latest.published).toLocaleDateString()}</span>
               {skipped && <span className="dim small"> · skipped</span>}
             </div>
             <a className="small" href={latest.url} target="_blank" rel="noreferrer">Release page ↗</a>
@@ -516,7 +516,7 @@ function Transparency({ slider }: { slider: SliderFn }) {
     <>
       <label className="set-row check">
         <input type="checkbox" checked={t.seeThrough} onChange={(e) => t.set({ seeThrough: e.target.checked })} />
-        <span>See-through window: show the real desktop behind Deckify</span>
+        <span>See-through window: show the real desktop behind Skylark</span>
       </label>
       {t.seeThrough && (
         <>
@@ -538,10 +538,10 @@ function Transparency({ slider }: { slider: SliderFn }) {
                 clearTimeout(blurTimer);
                 blurTimer = setTimeout(() => void applyBlur(niri.mode ?? "windows", v), 350);
               }, (v) => (t.blurStrength === null ? "niri's" : ["", "Light", "Soft", "Medium", "Strong", "Heavy"][v]))}
-              <div className="dim small">Blur is done by niri, in <code>~/.config/niri/deckify.kdl</code>. niri has one blur strength for every window, so the strength also changes other apps' blur.</div>
+              <div className="dim small">Blur is done by niri, in <code>~/.config/niri/skylark.kdl</code>. niri has one blur strength for every window, so the strength also changes other apps' blur.</div>
             </>
           )}
-          {niri && !niri.available && <div className="dim small">To blur what's behind the window, use your desktop's blur setting for the app <code>deckify</code>.</div>}
+          {niri && !niri.available && <div className="dim small">To blur what's behind the window, use your desktop's blur setting for the app <code>skylark</code>.</div>}
           {note && <div className="dim small">{note}</div>}
         </>
       )}
@@ -590,7 +590,7 @@ function StreamingSettings() {
       <p className="dim small set-note">{DL_QUALITIES.find((o) => o.q === player.download_quality)?.detail}. The arrow next to any Download button picks another for that album.</p>
       <label className="set-row check">
         <input type="checkbox" checked={net.forced} onChange={(e) => cmd.setOfflineMode(e.target.checked)} />
-        <span>Offline mode <span className="dim small">(only downloads play and the library shows what's downloaded; nothing streams. Deckify also switches to this by itself when it can't reach your server.)</span></span>
+        <span>Offline mode <span className="dim small">(only downloads play and the library shows what's downloaded; nothing streams. Skylark also switches to this by itself when it can't reach your server.)</span></span>
       </label>
       <div className="set-row"><span /><button className="text-btn" onClick={() => go({ name: "downloads" })}>Manage downloads →</button></div>
     </section>
