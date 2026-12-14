@@ -125,6 +125,8 @@ export interface PlayerView {
   /** Separations run side by side: 0 = automatic, otherwise exactly this many. */
   stems_parallel: number;
   use_gpu: boolean;
+  /** Output at each track's own sample rate. */
+  hires_out?: boolean;
   pause_others: boolean;
   inhibit_idle: boolean;
   eq: EqSettings;
@@ -435,6 +437,7 @@ export const cmd = {
   stemsClearCache: () => invoke("stems_clear_cache"),
   setStemsAuto: (on: boolean) => invoke("set_stems_auto", { on }),
   setUseGpu: (on: boolean) => invoke("set_use_gpu", { on }),
+  setHiresOut: (on: boolean) => invoke("set_hires_out", { on }),
   setStemsParallel: (n: number) => invoke("set_stems_parallel", { n }),
   /** Genre name -> [tree sort key, family]. */
   genreInfo: (genres: string[]) => invoke<Record<string, [string, string | null, string | null]>>("genre_info", { genres }),

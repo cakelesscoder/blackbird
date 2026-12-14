@@ -144,6 +144,9 @@ pub fn run() {
                 core.sync_track_info();
             }
             core.load_pads();
+            if core.player.lock().settings.hires_out {
+                audio::output::allow_rate_switching(true);
+            }
             midi::spawn(core.clone(), core.midi.clone());
             core.restore_session();
             // Results from an older detector stay in use (lists, Auto DJ); a song is analysed
@@ -359,6 +362,7 @@ pub fn run() {
             commands::analyse_songs,
             commands::analyse_cancel,
             commands::analysis_outdated,
+            commands::set_hires_out,
             commands::update_library_analysis,
             commands::automix_override,
             commands::set_stems_auto,

@@ -1145,6 +1145,11 @@ pub fn automix_override(core: S<'_>, o: Option<crate::player::MixOverride>) {
 }
 
 #[tauri::command]
+pub fn set_hires_out(core: S<'_>, on: bool) {
+    core.set_hires_out(on)
+}
+
+#[tauri::command]
 pub fn set_use_gpu(core: S<'_>, on: bool) {
     core.set_use_gpu(on)
 }

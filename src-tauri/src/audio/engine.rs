@@ -553,6 +553,9 @@ pub struct Engine {
     smooth_k: f32,
     meter_decay: f32,
     pub output_error: Option<String>,
+    /// Hi-res output: the sample rate the output should be reopened at (None: the device's
+    /// default).
+    pub want_rate: Option<u32>,
     /// Scrubbing both decks together: (the deck under the hand, how far the other one moves
     /// per second of it, so their beats move in step).
     scratch_pair: Option<(usize, f64)>,
@@ -617,6 +620,7 @@ impl Engine {
             smooth_k: 1.0 - (-1.0 / (0.008 * fs)).exp(),
             meter_decay: (-1.0 / (0.25 * fs)).exp(),
             output_error: None,
+            want_rate: None,
         }
     }
 

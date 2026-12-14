@@ -269,6 +269,7 @@ pub struct PlayerView {
     pub mix_stems: bool,
     pub mix_live: bool,
     pub use_gpu: bool,
+    pub hires_out: bool,
     pub mix_cue: u8,
     pub pause_others: bool,
     pub inhibit_idle: bool,
@@ -509,6 +510,7 @@ impl Player {
             mix_cue: self.settings.mix_cue,
             mix_live: self.settings.mix_live,
             use_gpu: self.settings.use_gpu,
+            hires_out: self.settings.hires_out,
             pause_others: self.settings.pause_others,
             inhibit_idle: self.settings.inhibit_idle,
             eq: self.settings.eq.clone(),
@@ -1782,6 +1784,39 @@ impl Core {
         self.emit_player();
         // More allowed now: start the extra workers for whatever is waiting.
         self.spawn_stem_workers();
+    }
+
+    /// Hi-res output on or off (see `Settings::hires_out`).
+    pub fn set_hires_out(&self, on: bool) {
+        self.player.lock().settings.hires_out = on;
+        crate::audio::output::allow_rate_switching(on);
+        if !on {
+            self.engine.lock().want_rate = None;
+        }
+        self.save_settings();
+        self.emit_player();
+    }
+
+    /// Hi-res output: the rate the output should run at now. Only one track playing outside
+    /// DJ mode counts (a mix of two tracks, keylock and the rest stay at the device's rate,
+    /// and a switch mid-mix would gap the sound).
+    fn update_out_rate(&self) {
+        let (on, dj) = {
+            let p = self.player.lock();
+            (p.settings.hires_out, p.settings.dj_mode)
+        };
+        let mut e = self.engine.lock();
+        if !on {
+            return;
+        }
+        if dj {
+            e.want_rate = None;
+            return;
+        }
+        let playing: Vec<u32> = e.decks.iter().filter(|d| d.playing).filter_map(|d| d.track.as_ref().map(|t| t.sample_rate)).collect();
+        if let [r] = playing[..] {
+            e.want_rate = Some(r);
+        }
     }
 
     /// GPU on or off: the beat tracker and any stem model loaded now keep running where they
@@ -3449,8 +3484,13 @@ impl Core {
                 let mut last_save = Instant::now();
                 let mut last_debug = Instant::now();
                 let mut last_sync = Instant::now();
+                let mut last_rate_check = Instant::now();
                 loop {
                     me.flush_settings(false);
+                    if last_rate_check.elapsed() >= Duration::from_millis(250) {
+                        last_rate_check = Instant::now();
+                        me.update_out_rate();
+                    }
                     // New BPM / key results go to the server once a minute at most.
                     if last_sync.elapsed() >= Duration::from_secs(60) {
                         last_sync = Instant::now();

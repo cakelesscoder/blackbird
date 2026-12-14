@@ -21,9 +21,9 @@ type Opts = Partial<Pick<VizCfg, "palette" | "c1" | "c2" | "sensitivity" | "smoo
  *  fill 60 times a second. Styles that redraw the whole frame get less. */
 const BUDGET = 2.2e6;
 const BUDGET_FULLFRAME = 1.1e6;
-const FULLFRAME = new Set<VizStyle>(["trails", "spectrogram", "kaleido", "aurora"]);
+const FULLFRAME = new Set<VizStyle>(["trails", "spectrogram", "kaleido", "aurora", "warp", "vortex", "lava"]);
 /** Styles that paint over the last frame instead of clearing it. */
-const FEEDBACK = new Set<VizStyle>(["trails", "kaleido"]);
+const FEEDBACK = new Set<VizStyle>(["trails", "kaleido", "warp", "vortex", "lava"]);
 /** Frames closer together than this are skipped (caps 120/144 Hz screens near 60 fps). */
 const MIN_FRAME_MS = 15;
 
@@ -190,13 +190,37 @@ export function Visualizer({
         prevX.drawImage(c, 0, 0);
         ctx.clearRect(0, 0, W, H);
         ctx.save();
-        const kal = style === "kaleido";
-        ctx.globalAlpha = (kal ? 0.8 : 0.86) + (o.smoothing ?? 0.45) * 0.1;
-        ctx.translate(W / 2, H / 2);
-        ctx.rotate(dt * (kal ? -(0.15 + bass * 0.5) : 0.25 + bass * 0.8));
-        const z = kal ? 1 - dt * (0.25 + bass * 0.6) : 1 + dt * (0.9 + bass * 2.2);
+        // How each style moves its echoes (the MilkDrop idea: zoom, turn, drift, fade).
+        const t = now / 1000, sm = (o.smoothing ?? 0.45) * 0.1;
+        let alpha = 0.86 + sm, rot = dt * (0.25 + bass * 0.8), z = 1 + dt * (0.9 + bass * 2.2), dx = 0, dy = 0, mirror = false;
+        if (style === "kaleido") { alpha = 0.8 + sm; rot = -dt * (0.15 + bass * 0.5); z = 1 - dt * (0.25 + bass * 0.6); }
+        else if (style === "warp") {
+          alpha = 0.9 + sm * 0.6;
+          rot = dt * 0.9 * Math.sin(t * 0.37) + dt * bass * 0.6;
+          z = 1 + dt * (0.5 + bass * 2.6) * (1 + 0.6 * Math.sin(t * 0.71));
+          dx = Math.sin(t * 0.53) * W * 0.004; dy = Math.cos(t * 0.41) * H * 0.004;
+        } else if (style === "vortex") {
+          alpha = 0.84 + sm;
+          rot = dt * (1.1 + mids * 2.5);
+          z = 1 - dt * (0.35 + bass * 0.9);
+          mirror = true;
+        } else if (style === "lava") {
+          alpha = 0.92 + sm * 0.5;
+          rot = dt * 0.08 * Math.sin(t * 0.2);
+          z = 1 + dt * (0.12 + bass * 0.5);
+          dy = -H * dt * 0.02;
+        }
+        ctx.globalAlpha = alpha;
+        ctx.translate(W / 2 + dx, H / 2 + dy);
+        ctx.rotate(rot);
         ctx.scale(z, z);
         ctx.drawImage(prevC, -W / 2, -H / 2);
+        if (mirror) {
+          // A mirror image of the echoes on top: everything swirls symmetrically.
+          ctx.scale(-1, 1);
+          ctx.globalAlpha = alpha * 0.45;
+          ctx.drawImage(prevC, -W / 2, -H / 2);
+        }
         ctx.restore();
       } else if (style !== "spectrogram") {
         ctx.clearRect(0, 0, W, H);
@@ -491,6 +515,67 @@ export function Visualizer({
           }
           ctx.restore();
         }
+      } else if (style === "warp") {
+        // A spirograph of the waveform, colours cycling, thrown into the warping echoes.
+        const cx = W / 2, cy = H / 2;
+        const t = now / 1000;
+        spin += dt * (0.4 + mids * 1.5);
+        const lobes = 3 + Math.round((Math.sin(t * 0.13) + 1) * 2); // 3..7, drifting
+        const r0 = side * (0.12 + bass * 0.12);
+        for (const [k, off] of [[0, 0], [1, 0.5]] as const) {
+          ctx.beginPath();
+          for (let i = 0; i <= 256; i++) {
+            const a = (i / 256) * Math.PI * 2;
+            const rr = r0 * (1 + 0.45 * Math.sin(a * lobes + spin * (k ? -1.3 : 1))) + wave[i % 256] * side * 0.16;
+            const x = cx + Math.cos(a + spin * 0.3) * rr, y = cy + Math.sin(a + spin * 0.3) * rr;
+            i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+          }
+          ctx.lineWidth = (1.5 + bass * 4) * dpr;
+          ctx.strokeStyle = `hsl(${Math.round((hueT * 2 + off * 360 + bass * 90) % 360)} 90% ${55 + bass * 20}%)`;
+          if (pal === "custom") ctx.strokeStyle = k ? cb : ca;
+          ctx.stroke();
+        }
+      } else if (style === "vortex") {
+        // Spectrum spokes spun into a mirrored whirlpool.
+        const cx = W / 2, cy = H / 2;
+        spin += dt * (0.6 + bass * 2);
+        const n = Math.floor(bands * 0.6);
+        ctx.lineCap = "round";
+        for (let i = 0; i < n; i++) {
+          if (level[i] < 0.08) continue;
+          const a = (i / n) * Math.PI * 2 + spin;
+          const r1 = side * 0.04, r2 = r1 + level[i] * side * 0.38;
+          ctx.strokeStyle = colorAt(i / n) ?? `hsl(${Math.round((i / n) * 200 + hueT * 3) % 360} 85% 60%)`;
+          ctx.lineWidth = (1 + level[i] * 4) * dpr;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+          ctx.lineTo(cx + Math.cos(a + level[i] * 0.6) * r2, cy + Math.sin(a + level[i] * 0.6) * r2);
+          ctx.stroke();
+        }
+      } else if (style === "lava") {
+        // Soft blobs drifting on slow figure-eights, swelling with their slice of the spectrum.
+        const t = now / 1000;
+        const NB = 6;
+        ctx.globalCompositeOperation = "lighter";
+        for (let b = 0; b < NB; b++) {
+          const from = Math.floor((b / NB) * bands * 0.8), to = Math.floor(((b + 1) / NB) * bands * 0.8);
+          let g = 0;
+          for (let i = from; i < to; i++) g += level[i];
+          g /= Math.max(1, to - from);
+          const x = W / 2 + Math.sin(t * (0.21 + b * 0.05) + b * 2.1) * W * 0.32;
+          const y = H / 2 + Math.sin(t * (0.33 + b * 0.04) * 2 + b) * H * 0.28;
+          const r = side * (0.05 + g * 0.18);
+          const col = colorAt(b / NB) ?? `hsl(${Math.round(b * 60 + hueT * 1.5) % 360} 90% 58%)`;
+          const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+          grad.addColorStop(0, col);
+          grad.addColorStop(1, "transparent");
+          ctx.globalAlpha = opacity * (0.25 + g * 0.6);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalCompositeOperation = "source-over";
       } else if (style === "aurora") {
         // Curtains of light: each a slice of the spectrum, swaying and lifting with it.
         const t = now / 1000;
