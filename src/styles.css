@@ -278,8 +278,16 @@ img, a { -webkit-user-drag: none; }
 
 /* downloads */
 .dl-list { display: flex; flex-direction: column; gap: 6px; }
-.dl-row { display: grid; grid-template-columns: minmax(120px, 1fr) 2fr 160px; gap: 12px; align-items: center; }
-.dl-row.error .dl-title { color: var(--danger); }
+.dl-list { max-height: 360px; overflow-y: auto; padding-right: 4px; }
+.dl-row { display: grid; grid-template-columns: minmax(140px, 1.4fr) minmax(80px, 1fr) minmax(150px, 1.2fr) auto; gap: 12px; align-items: center; min-height: 26px; }
+.dl-row.error .dl-status { color: var(--danger); }
+.dl-row.paused .dl-bar i, .dl-row.waiting .dl-bar i { background: var(--text-faint); }
+.dl-row.downloading .dl-title { font-weight: 500; }
+.dl-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dl-row-acts { display: inline-flex; gap: 2px; justify-content: flex-end; min-width: 52px; opacity: .55; }
+.dl-row:hover .dl-row-acts { opacity: 1; }
+.dl-failed { color: var(--danger); }
+.dl-row-acts .icon-btn { width: 24px; height: 24px; border-radius: 6px; }
 .dl-bar { height: 4px; background: var(--panel-3); border-radius: 4px; overflow: hidden; }
 .dl-bar i { display: block; height: 100%; background: var(--accent2); transition: width .3s; }
 .dl-bar.big { height: 6px; margin-top: 2px; }
@@ -1562,6 +1570,8 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
   background: color-mix(in srgb, var(--panel-solid) 62%, transparent); backdrop-filter: blur(18px) saturate(1.2); -webkit-backdrop-filter: blur(18px) saturate(1.2); }
 .album-shelf-close { position: absolute; top: 4px; right: 4px; z-index: 1100; opacity: 0; transition: opacity .15s; }
 .album-shelf:hover .album-shelf-close { opacity: .8; }
+/* Squeezed by scrolling: no resizing (it opens out again at the top). */
+.album-shelf.squeezed .album-shelf-resize { display: none; }
 .album-shelf-close:hover { opacity: 1; }
 .album-shelf-resize { position: absolute; left: 0; right: 0; bottom: -4px; height: 9px; cursor: row-resize; z-index: 1100; }
 .album-shelf-resize::after { content: ""; position: absolute; left: calc(50% - 22px); width: 44px; top: 3px; height: 3px; border-radius: 2px; background: var(--text-faint); opacity: .35; transition: opacity .15s; }

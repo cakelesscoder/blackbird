@@ -38,7 +38,15 @@ enum Event {
 struct Player {
     name: String,
     status: String,
+    /// Playing since (we react only once it's kept going a moment).
+    since: Option<Instant>,
+    /// We already paused / ducked for this spell of playing (so playing again yourself sticks).
+    acted: bool,
 }
+
+/// Another player must keep playing this long before Deckify gets out of the way: a browser
+/// tab's preview, a notification or a stray autoplay doesn't count.
+const OTHER_PLAYS_FOR: Duration = Duration::from_secs(3);
 
 /// Names we must never react to: ourselves, and playerctld (which mirrors whoever is active).
 fn ignored(name: &str) -> bool {
@@ -82,7 +90,9 @@ fn run(core: Arc<Core>, rx: Receiver<BusCmd>) -> Result<(), dbus::Error> {
         for name in names.into_iter().filter(|n| n.starts_with(MPRIS) && !ignored(n)) {
             if let Ok((owner,)) = bus.method_call::<(String,), _, _, _>("org.freedesktop.DBus", "GetNameOwner", (name.clone(),)) {
                 let status: String = session.with_proxy(name.as_str(), PATH, TIMEOUT).get(PLAYER_IFACE, "PlaybackStatus").unwrap_or_default();
-                players.insert(owner, Player { name, status });
+                let since = (status == "Playing").then(Instant::now);
+                // Already playing when we started: not something to pause for.
+                players.insert(owner, Player { name, status, since, acted: true });
             }
         }
     }
@@ -123,6 +133,11 @@ fn run(core: Arc<Core>, rx: Receiver<BusCmd>) -> Result<(), dbus::Error> {
     let mut we_playing = false;
     let mut inhibitor: Option<OwnedFd> = None;
     let mut ducked = false;
+    // We paused because another player started: play again when it stops.
+    let mut paused_for: Option<String> = None;
+    let mut others_quiet_since: Option<Instant> = None;
+    // Last time we asked the sound server whether a "playing" player is really making sound.
+    let mut heard_checked = Instant::now() - Duration::from_secs(60);
     let mut started_at = Instant::now() - Duration::from_secs(60);
     // org.freedesktop.ScreenSaver inhibit cookie while playing through a display.
     let mut screen_cookie: Option<u32> = None;
@@ -142,6 +157,8 @@ fn run(core: Arc<Core>, rx: Receiver<BusCmd>) -> Result<(), dbus::Error> {
                     let s = core.player.lock().settings.clone();
                     we_playing = on;
                     if on {
+                        // Playing again (you, or our own resume): don't resume later on top.
+                        paused_for = None;
                         started_at = Instant::now();
                         if s.pause_others {
                             for p in players.values().filter(|p| p.status == "Playing") {
@@ -195,37 +212,68 @@ fn run(core: Arc<Core>, rx: Receiver<BusCmd>) -> Result<(), dbus::Error> {
                         players.remove(&old);
                     }
                     if !new.is_empty() && !ignored(&name) {
-                        players.insert(new, Player { name, status: String::new() });
+                        players.insert(new, Player { name, status: String::new(), since: None, acted: false });
                     }
                 }
                 Event::Status { owner, status } => {
                     let Some(p) = players.get_mut(&owner) else { continue }; // ourselves / playerctld / unknown
-                    p.status = status.clone();
-                    let name = p.name.clone();
-                    let mode = core.player.lock().settings.other_media.clone();
-                    // Ignore the echo of players we just paused ourselves.
-                    if status == "Playing" && we_playing && started_at.elapsed() > Duration::from_millis(1500) {
-                        match mode.as_str() {
-                            "pause" => {
-                                core.pause_all();
-                                core.toast(format!("Paused while {} plays", pretty(&name)));
-                            }
-                            "duck" if !ducked => {
-                                ducked = true;
-                                core.set_duck(true);
-                            }
-                            _ => {}
+                    if status == "Playing" {
+                        if p.since.is_none() {
+                            p.since = Some(Instant::now());
+                            p.acted = false;
                         }
+                    } else {
+                        p.since = None;
                     }
+                    p.status = status;
                 }
                 Event::Sleep(true) => core.pause_all(),
                 Event::Sleep(false) => {}
             }
         }
+        // Another player has kept playing a moment: pause or duck (once per spell of playing).
+        let mode = core.player.lock().settings.other_media.clone();
+        if we_playing && mode != "ignore" && started_at.elapsed() > Duration::from_millis(1500) {
+            let candidate = players.iter().find(|(_, p)| !p.acted && p.status == "Playing" && p.since.is_some_and(|t| t.elapsed() >= OTHER_PLAYS_FOR)).map(|(o, _)| o.clone());
+            // Saying it's playing isn't enough (players open in that state, browsers report a
+            // silent tab): it must have sound going out. Asked at most once a second.
+            let audible = candidate.filter(|_| heard_checked.elapsed() > Duration::from_secs(1)).filter(|owner| {
+                heard_checked = Instant::now();
+                let bus = session.with_proxy("org.freedesktop.DBus", "/org/freedesktop/DBus", TIMEOUT);
+                bus.method_call::<(u32,), _, _, _>("org.freedesktop.DBus", "GetConnectionUnixProcessID", (owner.as_str(),))
+                    .is_ok_and(|(pid,)| makes_sound(pid))
+            });
+            if let Some(p) = audible.and_then(|o| players.get_mut(&o)) {
+                p.acted = true;
+                let name = pretty(&p.name);
+                match mode.as_str() {
+                    "pause" => {
+                        core.pause_all();
+                        we_playing = false;
+                        paused_for = Some(name.clone());
+                        core.toast(format!("Paused while {name} plays: carries on when it stops"));
+                    }
+                    "duck" if !ducked => {
+                        ducked = true;
+                        core.set_duck(true);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let others_playing = players.values().any(|p| p.status == "Playing");
+        others_quiet_since = if others_playing { None } else { others_quiet_since.or(Some(Instant::now())) };
         // Un-duck once nobody else is playing.
-        if ducked && !players.values().any(|p| p.status == "Playing") {
+        if ducked && !others_playing {
             ducked = false;
             core.set_duck(false);
+        }
+        // Paused for another player: carry on a moment after it stops.
+        if paused_for.is_some() && !we_playing && others_quiet_since.is_some_and(|t| t.elapsed() > Duration::from_millis(1200)) {
+            paused_for = None;
+            if !core.engine.lock().decks.iter().any(|d| d.playing) {
+                core.toggle_play();
+            }
         }
     }
 }
@@ -254,6 +302,41 @@ fn plays_through_display_pid(pid: &str) -> bool {
     sinks.as_array().into_iter().flatten()
         .filter(|s| s["index"].as_u64().is_some_and(|i| our_sinks.contains(&i)))
         .any(|s| sink_is_display(s))
+}
+
+/// Is this process (or one of its children: browsers play from a helper process) sending
+/// sound right now, by the sound server's account? Unknown (no `pactl`): no.
+fn makes_sound(pid: u32) -> bool {
+    let json = |what: &str| -> Option<serde_json::Value> {
+        let out = std::process::Command::new("pactl").args(["-f", "json", "list", what]).stderr(std::process::Stdio::null()).output().ok()?;
+        serde_json::from_slice(&out.stdout).ok()
+    };
+    let (Some(clients), Some(inputs)) = (json("clients"), json("sink-inputs")) else { return false };
+    let theirs: Vec<u64> = clients.as_array().into_iter().flatten()
+        .filter(|c| c.pointer("/properties/application.process.id").and_then(|v| v.as_str()).and_then(|v| v.parse::<u32>().ok()).is_some_and(|p| descends_from(p, pid)))
+        .filter_map(|c| c["index"].as_u64())
+        .collect();
+    inputs.as_array().into_iter().flatten().any(|i| {
+        let client = i["client"].as_u64().or_else(|| i["client"].as_str()?.parse().ok());
+        client.is_some_and(|c| theirs.contains(&c)) && i["corked"].as_bool() != Some(true) && i["mute"].as_bool() != Some(true)
+    })
+}
+
+/// `pid` is `ancestor` or a few generations below it.
+fn descends_from(mut pid: u32, ancestor: u32) -> bool {
+    for _ in 0..6 {
+        if pid == ancestor {
+            return true;
+        }
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
+        // The parent is the second field after the ")" that ends the command name.
+        let Some(ppid) = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(1)?.parse::<u32>().ok()) else { return false };
+        if ppid <= 1 {
+            return false;
+        }
+        pid = ppid;
+    }
+    false
 }
 
 fn sink_is_display(s: &serde_json::Value) -> bool {

@@ -717,6 +717,8 @@ pub struct StemJobs {
     cancel: Vec<(String, Arc<AtomicBool>)>,
     /// Songs whose separation you asked for (so they resume as yours after a restart).
     asked: Vec<String>,
+    /// Songs you cancelled: Auto leaves them alone from then on (asking again still works).
+    declined: HashSet<String>,
 }
 
 /// How many separations may run at once. Automatic (background) work gets one worker; a second
@@ -791,6 +793,11 @@ pub struct DeckResume {
     filter: f32,
     tempo: f64,
     keylock: bool,
+}
+
+/// The BPM in the song's tags, as the server reports it.
+pub(crate) fn tag_bpm(s: &Song) -> Option<f64> {
+    s.extra.get("bpm").and_then(Value::as_f64).filter(|b| (40.0..=250.0).contains(b))
 }
 
 /// Bump when the detectors change so cached results are recomputed.
@@ -892,7 +899,7 @@ impl Core {
                 s.id.hash(&mut h);
                 s.title.hash(&mut h);
                 let cached = info.get(&s.id);
-                let bpm = grids.get(&s.id).map(|g| g.0).or_else(|| over.get(&s.id).copied()).or(cached.and_then(|c| c.bpm));
+                let bpm = grids.get(&s.id).map(|g| g.0).or_else(|| over.get(&s.id).copied()).or(cached.and_then(|c| c.bpm)).or_else(|| tag_bpm(s));
                 bpm.map(f64::to_bits).hash(&mut h);
                 cached.and_then(|c| c.key).hash(&mut h);
             }
@@ -909,6 +916,20 @@ impl Core {
         }
         v.track_info = Default::default();
         let _ = self.app.emit("player", v);
+    }
+
+    /// Like `track_info_for`, falling back on the BPM in the file's tags for songs that haven't
+    /// been analysed (the server passes it on), so tagged libraries mix in tempo order at once.
+    pub fn track_info_songs<'a>(&self, songs: impl IntoIterator<Item = &'a Song>) -> std::collections::HashMap<String, TrackInfoView> {
+        let songs: Vec<&Song> = songs.into_iter().collect();
+        let ids: Vec<String> = songs.iter().map(|s| s.id.clone()).collect();
+        let mut info = self.track_info_for(&ids);
+        for s in songs {
+            if let Some(b) = tag_bpm(s) {
+                info.entry(s.id.clone()).or_insert(TrackInfoView { bpm: None, key: None }).bpm.get_or_insert(b);
+            }
+        }
+        info
     }
 
     /// The player state plus cached BPM/key for queued songs (user corrections win).
@@ -935,7 +956,7 @@ impl Core {
         let over = self.bpm_overrides.lock();
         for s in v.queue.iter().chain(v.deck_songs.iter().flatten()) {
             let cached = info.get(&s.id);
-            let bpm = grids.get(&s.id).map(|g| g.0).or_else(|| over.get(&s.id).copied()).or(cached.and_then(|c| c.bpm));
+            let bpm = grids.get(&s.id).map(|g| g.0).or_else(|| over.get(&s.id).copied()).or(cached.and_then(|c| c.bpm)).or_else(|| tag_bpm(s));
             let key = cached.and_then(|c| c.key);
             if bpm.is_some() || key.is_some() {
                 v.track_info.insert(s.id.clone(), TrackInfoView { bpm, key });
@@ -1134,9 +1155,14 @@ impl Core {
         }
     }
 
-    /// After the detector changes: bring every cached analysis up to date. Most entries are
-    /// upgraded in place straight away (see `TrackInfo::upgrade`); the rest are analysed again
-    /// in the background, like "Analyse BPM & key" (progress in the top bar).
+    /// Cached results from an older detector.
+    pub fn outdated_analysis(&self) -> usize {
+        self.track_info.lock().values().filter(|t| t.v != TRACK_INFO_VERSION).count()
+    }
+
+    /// After the detector changes: bring every cached analysis up to date, when you ask for
+    /// it. Most entries are upgraded in place straight away (see `TrackInfo::upgrade`); the rest
+    /// are analysed again in the background, like "Analyse BPM & key" (progress in the top bar).
     pub fn upgrade_library_analysis(self: &Arc<Self>) {
         let stale: HashSet<String> = self.track_info.lock().iter().filter(|(_, t)| t.v != TRACK_INFO_VERSION).map(|(k, _)| k.clone()).collect();
         if stale.is_empty() {
@@ -1860,9 +1886,7 @@ impl Core {
             // before it (the batch's own tempo-sorted order if too few are analysed).
             let from = p.queue.last().cloned();
             drop(p);
-            let mut ids: Vec<String> = picks.iter().map(|s| s.id.clone()).collect();
-            ids.extend(from.iter().map(|s| s.id.clone()));
-            let info = self.track_info_for(&ids);
+            let info = self.track_info_songs(picks.iter().chain(from.iter()));
             if let Some(ordered) = crate::flow::order(from.as_ref(), picks.clone(), &info) {
                 picks = ordered;
             }
@@ -2017,8 +2041,18 @@ impl Core {
         if crate::audio::stems::is_cached(&song.id) || !crate::audio::stems::model_ready() {
             return;
         }
+        // Auto stays out of the way on battery: separating flattens a laptop's battery and
+        // drags everything else down with it.
+        if !urgent && crate::audio::stems::on_battery() {
+            return;
+        }
         {
             let mut s = self.stems.lock();
+            if urgent {
+                s.declined.remove(&song.id);
+            } else if s.declined.contains(&song.id) {
+                return;
+            }
             if s.queue.iter().any(|(q, _, _)| q.id == song.id) || s.cancel.iter().any(|(id, _)| *id == song.id) {
                 return; // already on it
             }
@@ -2088,6 +2122,7 @@ impl Core {
 
     pub fn stems_cancel(&self, song_id: &str) {
         let mut s = self.stems.lock();
+        s.declined.insert(song_id.to_string());
         s.queue.retain(|(q, _, _)| q.id != song_id);
         for (id, c) in &s.cancel {
             if id == song_id {
@@ -2133,6 +2168,16 @@ impl Core {
                 std::thread::sleep(Duration::from_millis(500));
                 continue;
             };
+            // Unplugged since it was queued: Auto's work waits for the charger.
+            if !urgent && crate::audio::stems::on_battery() {
+                self.stems.lock().cancel.retain(|(i, _)| *i != song.id);
+                self.stem_job(&song.id, |j| {
+                    j.state = "error".into();
+                    j.error = Some("on battery: Auto separates when you plug in".into());
+                });
+                idle_since = Instant::now();
+                continue;
+            }
             self.spawn_stem_workers();
             let id = song.id.clone();
             // The model needs the whole track.
@@ -2156,7 +2201,7 @@ impl Core {
             // A model loaded heavy for a song you asked for isn't kept for background work: that
             // would run automatic separations flat out. Reload it light.
             let manual = self.stems_parallel();
-            if manual == 0 && sep.is_some() && !urgent && sep_threads > crate::audio::stems::BACKGROUND_THREADS {
+            if manual == 0 && sep.is_some() && !urgent && sep_threads > crate::audio::stems::background_threads() {
                 sep = None;
                 self.stems.lock().loaded -= 1;
             }
@@ -2181,7 +2226,7 @@ impl Core {
                     };
                     crate::audio::stems::urgent_threads(workers)
                 } else {
-                    crate::audio::stems::BACKGROUND_THREADS
+                    crate::audio::stems::background_threads()
                 };
                 match crate::audio::stems::Separator::load(threads) {
                     Ok(s) => {
@@ -2895,8 +2940,8 @@ impl Core {
     /// Shuffle only what's still to come (the history and current song stay put).
     /// Known BPM / key for every queued song (taken without holding the player lock).
     fn queue_info(&self) -> std::collections::HashMap<String, TrackInfoView> {
-        let ids: Vec<String> = self.player.lock().queue.iter().map(|s| s.id.clone()).collect();
-        self.track_info_for(&ids)
+        let queue = self.player.lock().queue.clone();
+        self.track_info_songs(&queue)
     }
 
     /// Shuffle for mixing: when most songs are analysed, a smooth running order
@@ -2915,8 +2960,7 @@ impl Core {
     /// Order songs for smooth mixing (Random mix, genre mixes, shuffles). With too few analysed
     /// the order stays as given, except that versions of the same song are moved apart.
     pub fn flow_order(&self, songs: Vec<Song>) -> Vec<Song> {
-        let ids: Vec<String> = songs.iter().map(|s| s.id.clone()).collect();
-        let info = self.track_info_for(&ids);
+        let info = self.track_info_songs(&songs);
         crate::flow::order(None, songs.clone(), &info).unwrap_or_else(|| crate::flow::spread_versions(None, songs))
     }
 

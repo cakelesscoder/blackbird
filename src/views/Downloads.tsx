@@ -5,7 +5,8 @@ import { useApp } from "../lib/store";
 import { coverUrl, fmtBytes, fmtDuration } from "../lib/util";
 import { confirmBox } from "../lib/playlists";
 import { TrackTable } from "../components/TrackTable";
-import { ICheck, IChevronDown, IDownload, IPause, IPlane, IPlay, IRefresh, IShuffle, ITrash } from "../components/Icons";
+import { ICheck, IChevronDown, IClose, IDownload, IPause, IPlane, IPlay, IRefresh, IShuffle, ITrash } from "../components/Icons";
+import type { DownloadProgress } from "../lib/api";
 
 // ---------- quality ----------
 
@@ -140,6 +141,7 @@ export function DownloadButton({ songs, target }: { songs: Song[]; target?: Down
   const toast = useApp((s) => s.toast);
   const quality = useApp((s) => s.player?.download_quality ?? "original");
   const offline = useApp((s) => s.net.offline);
+  const paused = useApp((s) => s.dl.paused);
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const have = songs.filter((s) => downloads.has(s.id)).length;
   const ids = useMemo(() => new Set(songs.map((s) => s.id)), [songs]);
@@ -166,12 +168,30 @@ export function DownloadButton({ songs, target }: { songs: Song[]; target?: Down
   if (pending > 0) {
     const got = songs.length - pending;
     const frac = active.reduce((a, p) => a + (p.total ? Math.min(1, p.received / p.total) : 0), 0);
+    const key = target?.id && target.kind !== "songs" ? `${target.kind}:${target.id}` : null;
+    const stop = () => {
+      setMenu(null);
+      if (key) cmd.downloadsCancel(key);
+      else for (const p of active) cmd.downloadsCancel(undefined, p.id);
+      toast("Stopped downloading");
+    };
     return (
       <span className="dl-split">
-        <button className="btn dl-going" title="Downloading: click to stop" onClick={() => target?.id ? cmd.downloadsCancel(`${target.kind}:${target.id}`) : cmd.downloadsCancel()}
+        <button className="btn dl-going" title={paused ? "Downloads are paused" : "Downloading: click for options"} onClick={(e) => setMenu(menu ? null : e.currentTarget.parentElement)}
           style={{ ["--p" as string]: `${((got + frac) / songs.length) * 100}%` }}>
-          <IDownload size={14} /> {got}/{songs.length}
+          {paused ? <IPause size={14} /> : <IDownload size={14} />} {got}/{songs.length}
         </button>
+        {menu && (
+          <Popover anchor={menu} onClose={() => setMenu(null)}>
+            <div className="menu-head"><span>{paused ? "Paused" : "Downloading"} · {got} of {songs.length}</span></div>
+            {paused
+              ? <button className="menu-item" onClick={() => { setMenu(null); cmd.downloadsPause(false); }}><span className="mi-icon"><IPlay size={14} /></span><span className="mi-label">Resume downloads</span></button>
+              : <button className="menu-item" onClick={() => { setMenu(null); cmd.downloadsPause(true); }}><span className="mi-icon"><IPause size={14} /></span><span className="mi-label">Pause all downloads</span></button>}
+            <button className="menu-item" onClick={() => { setMenu(null); useApp.getState().go({ name: "downloads" }); }}><span className="mi-icon"><IDownload size={14} /></span><span className="mi-label">Show progress</span></button>
+            <div className="sep" />
+            <button className="menu-item danger" onClick={stop}><span className="mi-icon"><IClose size={14} /></span><span className="mi-label">Stop downloading{got > 0 ? " (keep the finished ones)" : ""}</span></button>
+          </Popover>
+        )}
       </span>
     );
   }
@@ -220,24 +240,49 @@ export function OfflineToggle({ compact }: { compact?: boolean }) {
   );
 }
 
+/** What a download in the list is doing, in words. */
+function rowStatus(p: DownloadProgress, paused: boolean, offline: boolean): string {
+  switch (p.state) {
+    case "error": return p.error ?? "Failed";
+    case "downloading": return `${fmtBytes(p.received)} of ${p.quality === "original" ? "" : "≈ "}${fmtBytes(p.total)}`;
+    case "waiting":
+      if (offline) return "Waiting for the connection";
+      return `${p.reason ?? "Interrupted"} · trying again${p.retry_in ? ` in ${p.retry_in} s` : ""}`;
+    default:
+      if (paused) return p.received > 0 ? `Paused at ${fmtBytes(p.received)}` : "Paused";
+      if (offline) return "Waiting for the connection";
+      return `Queued · ${qualityLabel(p.quality)}`;
+  }
+}
+
 function Activity() {
   const dl = useApp((s) => s.dl);
   const net = useApp((s) => s.net);
-  const [open, setOpen] = useState(false);
+  const collections = useApp((s) => s.collections);
+  const [open, setOpen] = useState(() => localStorage.getItem("dl-details") !== "0");
+  const toggle = () => { localStorage.setItem("dl-details", open ? "0" : "1"); setOpen(!open); };
   const failed = dl.items.filter((p) => p.state === "error");
   const going = dl.items.filter((p) => p.state !== "error" && p.state !== "done");
   if (!going.length && !failed.length) return null;
   const partial = going.reduce((a, p) => a + (p.total ? Math.min(1, p.received / p.total) : 0), 0);
-  const frac = dl.total ? (dl.done - failed.length + partial) / Math.max(1, dl.total - failed.length) : 0;
+  const finished = dl.done - failed.length;
+  const frac = dl.total ? (finished + partial) / Math.max(1, dl.total - failed.length) : 0;
   const waiting = dl.paused || dl.offline;
+  const running = going.filter((p) => p.state === "downloading").length;
   const head = !going.length
     ? `${failed.length} download${failed.length > 1 ? "s" : ""} failed`
-    : dl.paused
-      ? "Paused"
-      : dl.offline
-        ? net.forced ? "Waiting: offline mode is on" : "Waiting for the connection to come back"
-        : `Downloading ${Math.min(dl.total, dl.done + 1)} of ${dl.total}`;
+    : dl.disk_full
+      ? "Paused: the disk is full"
+      : dl.paused
+        ? "Paused"
+        : dl.offline
+          ? net.forced ? "Waiting: offline mode is on" : "Waiting for the connection to come back"
+          : `Downloading · ${finished} of ${dl.total - failed.length} done`;
   const eta = dl.speed > 1000 ? fmtEta(dl.remaining / dl.speed) : "";
+  const names = new Map(collections.map((c) => [c.key, c.name]));
+  // Running ones first, then the rest in order; failed at the end.
+  const rows = [...going.filter((p) => p.state === "downloading"), ...going.filter((p) => p.state !== "downloading"), ...failed];
+  const shown = rows.slice(0, 100);
   return (
     <section className={`dl-activity ${waiting ? "waiting" : ""}`}>
       <div className="dl-act-head">
@@ -245,7 +290,11 @@ function Activity() {
           <b>{head}</b>
           {going.length > 0 && (
             <span className="dim small">
-              {fmtBytes(dl.remaining)} to go{!waiting && dl.speed > 0 ? ` · ${fmtSpeed(dl.speed)}` : ""}{!waiting && eta ? ` · ${eta} left` : ""}
+              {fmtBytes(dl.remaining)} to go
+              {!waiting && running > 0 && dl.speed > 0 ? ` · ${fmtSpeed(dl.speed)}` : ""}
+              {!waiting && eta ? ` · ${eta} left` : ""}
+              {dl.disk_full ? " · free some space, then resume" : ""}
+              {failed.length > 0 ? ` · ${failed.length} failed` : ""}
             </span>
           )}
         </div>
@@ -254,22 +303,36 @@ function Activity() {
           ? <button className="btn small accent" onClick={() => cmd.downloadsPause(false)}><IPlay size={12} /> Resume</button>
           : <button className="btn small" onClick={() => cmd.downloadsPause(true)}><IPause size={12} /> Pause</button>)}
         {net.forced && going.length > 0 && <button className="btn small" onClick={() => cmd.setOfflineMode(false)}>Go online</button>}
-        {failed.length > 0 && !net.offline && <button className="btn small" onClick={() => cmd.downloadsRetry()}><IRefresh size={12} /> Retry {failed.length} failed</button>}
-        {going.length > 0 && <button className="btn small" onClick={() => cmd.downloadsCancel()}>Cancel</button>}
-        <button className="text-btn" onClick={() => setOpen(!open)}>{open ? "Hide" : "Details"}</button>
+        {failed.length > 0 && !net.offline && <button className="btn small" onClick={() => cmd.downloadsRetry()}><IRefresh size={12} /> Retry {failed.length > 1 ? `${failed.length} failed` : "failed"}</button>}
+        {failed.length > 0 && <button className="btn small" title="Clear failed downloads from this list" onClick={() => cmd.downloadsDismiss()}>Clear failed</button>}
+        {going.length > 0 && <button className="btn small" onClick={async () => {
+          if (going.length > 3 && !(await confirmBox(`Stop all ${going.length} downloads? Songs already downloaded stay.`, "Stop all"))) return;
+          cmd.downloadsCancel();
+        }}>Cancel all</button>}
+        <button className="text-btn" onClick={toggle}>{open ? "Hide" : `Show ${rows.length}`}</button>
       </div>
       {going.length > 0 && <div className="dl-bar big"><i style={{ width: `${Math.max(2, frac * 100)}%` }} /></div>}
       {open && (
         <div className="dl-list">
-          {[...going, ...failed].slice(0, 200).map((p) => (
-            <div key={p.id} className={`dl-row ${p.state}`}>
-              <span className="dl-title" title={p.title}>{p.title}<span className="dim small">{p.artist ? ` · ${p.artist}` : ""}</span></span>
-              <div className="dl-bar"><i style={{ width: `${p.total ? Math.min(100, (p.received / p.total) * 100) : 0}%` }} /></div>
-              <span className="dim small">
-                {p.state === "error" ? p.error : p.state === "queued" ? `Queued · ${qualityLabel(p.quality)}` : p.state === "waiting" ? "Waiting for connection" : `${fmtBytes(p.received)} / ${fmtBytes(p.total)}`}
-              </span>
-            </div>
-          ))}
+          {shown.map((p) => {
+            const from = p.collection && p.collection !== "songs" ? names.get(p.collection) : null;
+            return (
+              <div key={p.id} className={`dl-row ${p.state} ${dl.paused && p.state === "queued" ? "paused" : ""}`}>
+                <span className="dl-title" title={[p.title, p.artist, from].filter(Boolean).join(" · ")}>
+                  {p.title}<span className="dim small">{p.artist ? ` · ${p.artist}` : ""}{from ? ` · ${from}` : ""}</span>
+                </span>
+                <div className="dl-bar"><i style={{ width: `${p.state === "error" ? 0 : p.total ? Math.min(100, (p.received / p.total) * 100) : 0}%` }} /></div>
+                <span className={`dl-status small ${p.state === "error" ? "" : "dim"}`} title={p.state === "error" ? p.error ?? "" : p.reason ?? ""}>{rowStatus(p, dl.paused, dl.offline)}</span>
+                <span className="dl-row-acts">
+                  {(p.state === "error" || p.state === "waiting") && !net.offline && (
+                    <button className="icon-btn small" title={p.state === "error" ? "Try again" : "Try again now"} onClick={() => cmd.downloadsRetry(p.id)}><IRefresh size={13} /></button>
+                  )}
+                  <button className="icon-btn small" title={p.state === "error" ? "Clear" : "Cancel this song"} onClick={() => (p.state === "error" ? cmd.downloadsDismiss(p.id) : cmd.downloadsCancel(undefined, p.id))}><IClose size={13} /></button>
+                </span>
+              </div>
+            );
+          })}
+          {rows.length > shown.length && <div className="dim small">and {rows.length - shown.length} more</div>}
         </div>
       )}
     </section>
@@ -288,7 +351,10 @@ function collectionSongs(c: DownloadCollection, entries: Map<string, { song: Son
 function CollectionCard({ c, onOpen }: { c: DownloadCollection; onOpen: () => void }) {
   const downloads = useApp((s) => s.downloads);
   const items = useApp((s) => s.dl.items);
-  const going = items.filter((p) => p.collection === c.key && p.state !== "error" && p.state !== "done").length;
+  const mine = items.filter((p) => p.collection === c.key && p.state !== "error" && p.state !== "done");
+  const going = mine.length;
+  const failed = items.filter((p) => p.collection === c.key && p.state === "error").length;
+  const partial = mine.reduce((a, p) => a + (p.total ? Math.min(1, p.received / p.total) : 0), 0);
   const songs = collectionSongs(c, downloads);
   const cover = c.cover_art ?? songs.find((s) => s.coverArt)?.coverArt;
   const total = c.song_ids.length;
@@ -297,13 +363,14 @@ function CollectionCard({ c, onOpen }: { c: DownloadCollection; onOpen: () => vo
       <div className="card-art">
         <Cover id={cover} />
         {songs.length > 0 && <button className="card-play" title="Play" onClick={(e) => { e.stopPropagation(); cmd.playQueue(songs, 0); }}><IPlay size={16} /></button>}
-        {c.have < total && <div className="dl-card-bar"><i style={{ width: `${(c.have / total) * 100}%` }} /></div>}
+        {c.have < total && <div className="dl-card-bar"><i style={{ width: `${((c.have + partial) / total) * 100}%` }} /></div>}
       </div>
       <div className="card-title" title={c.name}>{c.name}</div>
       <div className="card-sub">
         {c.kind === "playlist" ? "Playlist · " : c.kind === "songs" ? "" : ""}
         {c.have < total ? `${c.have} of ${total}` : `${total} ${total === 1 ? "track" : "tracks"}`} · {fmtBytes(c.bytes)}
         {going > 0 && " · downloading"}
+        {failed > 0 && <span className="dl-failed"> · {failed} failed</span>}
       </div>
     </div>
   );
@@ -317,6 +384,7 @@ function CollectionView({ c, onBack }: { c: DownloadCollection; onBack: () => vo
   const [qMenu, setQMenu] = useState<HTMLElement | null>(null);
   const cover = c.cover_art ?? songs.find((s) => s.coverArt)?.coverArt;
   const missing = c.song_ids.length - songs.length;
+  const going = useApp((s) => s.dl.items.filter((p) => p.collection === c.key && p.state !== "error" && p.state !== "done").length);
   const qualities = new Set(songs.map((s) => downloads.get(s.id)?.quality ?? "original"));
   const q = qualities.size === 1 ? [...qualities][0] : null;
   const remove = async () => {
@@ -340,7 +408,8 @@ function CollectionView({ c, onBack }: { c: DownloadCollection; onBack: () => vo
           <div className="hero-actions">
             <button className="btn accent" disabled={!songs.length} onClick={() => cmd.playQueue(songs, 0)}><IPlay size={14} /> Play</button>
             <button className="btn" disabled={!songs.length} onClick={() => playShuffled(songs)}><IShuffle size={14} /> Shuffle</button>
-            {missing > 0 && !offline && <button className="btn" onClick={() => cmd.downloadCollectionQuality(c.key, c.quality).then(() => toast(`Downloading ${missing} more`))}><IDownload size={14} /> Download the rest</button>}
+            {missing > 0 && !offline && !going && <button className="btn" onClick={() => cmd.downloadCollectionQuality(c.key, c.quality).then((n) => toast(n ? `Downloading ${n} more` : "Couldn't find the rest on the server"), (e) => toast(`Couldn't start: ${e}`))}><IDownload size={14} /> Download the rest</button>}
+            {going > 0 && <button className="btn" onClick={() => cmd.downloadsCancel(c.key)}><IClose size={14} /> Stop downloading ({going} left)</button>}
             {!offline && songs.length > 0 && <button className="btn" onClick={(e) => setQMenu(qMenu ? null : e.currentTarget)}>Quality: {q ? qualityLabel(q) : "mixed"} <IChevronDown size={12} /></button>}
             {c.kind === "playlist" && (
               <label className="btn" title="Songs added to this playlist on the server download by themselves; songs taken off it are removed">
@@ -356,8 +425,10 @@ function CollectionView({ c, onBack }: { c: DownloadCollection; onBack: () => vo
           <QualityList songs={songs} current={q ?? undefined} title="Download again as" onPick={async (nq) => {
             setQMenu(null);
             if (nq === q) return;
-            await cmd.downloadCollectionQuality(c.key, nq);
-            toast(`Re-downloading ${c.name} as ${qualityLabel(nq)}; the old files are replaced as each finishes`);
+            try {
+              await cmd.downloadCollectionQuality(c.key, nq);
+              toast(`Re-downloading ${c.name} as ${qualityLabel(nq)}; the old files are replaced as each finishes`);
+            } catch (e) { toast(`Couldn't start: ${e}`); }
           }} />
         </Popover>
       )}

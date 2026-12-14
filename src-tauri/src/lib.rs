@@ -146,8 +146,9 @@ pub fn run() {
             core.load_pads();
             midi::spawn(core.clone(), core.midi.clone());
             core.restore_session();
-            // The tempo detector changed: update every cached BPM (most in place, a few re-analysed).
-            core.upgrade_library_analysis();
+            // Results from an older detector stay in use (lists, Auto DJ); a song is analysed
+            // again only when it's loaded on a deck, or when you ask (Settings). Not here: a
+            // whole library at start brings a small machine to its knees.
             if core.player.lock().settings.share_on {
                 if let Err(e) = share::start(&core) {
                     eprintln!("couldn't restart sharing: {e:#}");
@@ -163,6 +164,10 @@ pub fn run() {
                     Arc::new(move || c.api.read().clone()),
                     Box::new(move || c2.back_online()),
                 );
+                // Carry on with downloads left over from last time (they wait while offline).
+                if let Some(api) = core.api.read().clone() {
+                    core.downloads.resume(app.handle().clone(), api);
+                }
                 // Playlists kept in sync for offline: catch up with the server shortly after start.
                 let c3 = core.clone();
                 let app3 = app.handle().clone();
@@ -298,6 +303,7 @@ pub fn run() {
             commands::downloads_pause,
             commands::downloads_cancel,
             commands::downloads_retry,
+            commands::downloads_dismiss,
             commands::download_collection_quality,
             commands::download_collection_sync,
             commands::downloads_sync,
@@ -352,6 +358,8 @@ pub fn run() {
             commands::track_info,
             commands::analyse_songs,
             commands::analyse_cancel,
+            commands::analysis_outdated,
+            commands::update_library_analysis,
             commands::automix_override,
             commands::set_stems_auto,
             commands::set_stems_parallel,

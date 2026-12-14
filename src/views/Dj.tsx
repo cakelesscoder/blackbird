@@ -839,7 +839,11 @@ export function StemStrip({ deck, songId }: { deck: number; songId?: string }) {
       <div className={`stems busy ${job.state === "error" ? "err" : ""}`}>
         <span className="dim small">{label}</span>
         {job.state !== "error" && <div className="stem-prog"><i style={{ width: `${job.progress * 100}%` }} /></div>}
-        <button className="text-btn" onClick={() => (job.state === "error" ? cmd.stemsSeparate(deck) : cmd.stemsCancel(job.song_id))}>{job.state === "error" ? "Retry" : "Cancel"}</button>
+        <button className="text-btn" onClick={() => {
+          if (job.state === "error") { cmd.stemsSeparate(deck); return; }
+          cmd.stemsCancel(job.song_id);
+          if (auto) useApp.getState().toast("Stopped. Auto won't separate this song again", { label: "Turn Auto off", run: () => cmd.setStemsAuto(false) });
+        }}>{job.state === "error" ? "Retry" : "Cancel"}</button>
         {autoBtn}
       </div>
     );
