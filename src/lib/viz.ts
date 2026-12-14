@@ -24,7 +24,22 @@ export interface VizCfg {
   full: boolean;
   /** Seconds between style changes while full screen; 0 = stay put. */
   cycle: number;
+  /** Lava lamp: a lamp colourway (wax / liquid) from `LAMPS`, or "" to follow the palette. */
+  lamp: string;
 }
+
+/** Lava lamp colourways, after the classic lamps': [name, wax, liquid]. */
+export const LAMPS: [string, string, string][] = [
+  ["Red / Yellow", "#e0281e", "#f4c51c"],
+  ["Violet / Turquoise", "#7d3cc0", "#18b3ad"],
+  ["Pink / Purple", "#ff4f9e", "#5c2788"],
+  ["Orange / Red", "#ff8a1a", "#b3121d"],
+  ["Yellow / Red", "#ffd11f", "#c0141c"],
+  ["Blue / Violet", "#2f6fe6", "#6a3db6"],
+  ["Green / Blue", "#3fd14c", "#1b4fb0"],
+  ["White / Blue", "#f4f1e6", "#2462cc"],
+  ["Red / Clear", "#e3231b", "#cfd6dc"],
+];
 
 export const VIZ_STYLES: [VizStyle, string][] = [
   ["radial", "Radial"],
@@ -67,6 +82,7 @@ const DEFAULT: VizCfg = {
   spin: true,
   full: false,
   cycle: 0,
+  lamp: "",
 };
 
 function load(): VizCfg {

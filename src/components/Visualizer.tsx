@@ -2,7 +2,7 @@ import type React from "react";
 import { useEffect, useRef } from "react";
 import { npCovered, useEngine } from "../lib/store";
 import { themeVar } from "../lib/theme";
-import { useArtColors, VizCfg, VizStyle } from "../lib/viz";
+import { LAMPS, useArtColors, VizCfg, VizStyle } from "../lib/viz";
 
 export type { VizStyle } from "../lib/viz";
 
@@ -14,7 +14,7 @@ export function bassLevel(): number {
   return (s[1] + s[2] + s[3] + s[4] + s[5]) / (5 * 255);
 }
 
-type Opts = Partial<Pick<VizCfg, "palette" | "c1" | "c2" | "sensitivity" | "smoothing" | "peaks" | "glow">>;
+type Opts = Partial<Pick<VizCfg, "palette" | "c1" | "c2" | "sensitivity" | "smoothing" | "peaks" | "glow" | "lamp">>;
 
 /** Canvas pixels drawn per frame, at most (it's stretched to fit beyond that): a big
  *  fullscreen canvas at 2x density is 8M pixels, which a software-rendered canvas can't
@@ -584,7 +584,20 @@ export function Visualizer({
         // The pool of wax at the bottom and a little at the top, wide and flat.
         bx[NLAVA] = LW / 2; by[NLAVA] = LH * 1.1; br2[NLAVA] = (LW * (0.2 + bass * 0.04)) ** 2; bsx[NLAVA] = 0.35;
         bx[NLAVA + 1] = LW / 2; by[NLAVA + 1] = -LH * 0.06; br2[NLAVA + 1] = (LW * 0.1) ** 2; bsx[NLAVA + 1] = 0.4;
-        const edge = toRgb(colorAt(t * 0.02 % 1) ?? ca), core = toRgb(colorAt((t * 0.02 + 0.15) % 1) ?? cb);
+        // A lamp colourway: its wax, lit brighter in the middle, in its coloured liquid.
+        const lamp = o.lamp ? LAMPS.find((l) => l[0] === o.lamp) : undefined;
+        const waxRgb = lamp ? toRgb(lamp[1]) : null;
+        const edge = waxRgb ?? toRgb(colorAt(t * 0.02 % 1) ?? ca);
+        const core: Rgb = waxRgb ? [Math.min(255, waxRgb[0] * 0.6 + 110), Math.min(255, waxRgb[1] * 0.6 + 100), Math.min(255, waxRgb[2] * 0.6 + 80)] : toRgb(colorAt((t * 0.02 + 0.15) % 1) ?? cb);
+        if (lamp) {
+          // The liquid: brightest over the bulb at the bottom, darker up top.
+          const liq = toRgb(lamp[2]);
+          const lg = ctx.createLinearGradient(0, 0, 0, H);
+          lg.addColorStop(0, `rgba(${liq[0] * 0.35}, ${liq[1] * 0.35}, ${liq[2] * 0.35}, 0.85)`);
+          lg.addColorStop(1, `rgba(${liq[0]}, ${liq[1]}, ${liq[2]}, ${0.85 + bass * 0.15})`);
+          ctx.fillStyle = lg;
+          ctx.fillRect(0, 0, W, H);
+        }
         const d = lavaImg!.data;
         const NB = NLAVA + 2;
         for (let y = 0, p = 0; y < LH; y++) {
