@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type VizStyle = "radial" | "bars" | "mirror" | "line" | "wave" | "rings" | "particles" | "trails" | "tunnel" | "stars" | "spectrogram";
+export type VizStyle = "radial" | "bars" | "mirror" | "line" | "wave" | "rings" | "particles" | "trails" | "tunnel" | "stars" | "spectrogram" | "kaleido" | "aurora" | "ridges" | "synthwave";
 export type VizPalette = "art" | "theme" | "rainbow" | "custom";
 
 export interface VizCfg {
@@ -42,6 +42,10 @@ export const CLASSIC_STYLES: [VizStyle, string][] = [
   ["tunnel", "Tunnel"],
   ["stars", "Starfield"],
   ["spectrogram", "Spectrogram"],
+  ["kaleido", "Kaleidoscope"],
+  ["aurora", "Aurora"],
+  ["ridges", "Ridges"],
+  ["synthwave", "Synthwave"],
 ];
 export const CLASSIC = new Set<VizStyle>(CLASSIC_STYLES.map(([s]) => s));
 export const ALL_STYLES: VizStyle[] = [...VIZ_STYLES, ...CLASSIC_STYLES].map(([s]) => s);
