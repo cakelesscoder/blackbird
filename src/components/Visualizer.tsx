@@ -21,9 +21,9 @@ type Opts = Partial<Pick<VizCfg, "palette" | "c1" | "c2" | "sensitivity" | "smoo
  *  fill 60 times a second. Styles that redraw the whole frame get less. */
 const BUDGET = 2.2e6;
 const BUDGET_FULLFRAME = 1.1e6;
-const FULLFRAME = new Set<VizStyle>(["trails", "spectrogram", "kaleido", "aurora", "warp", "vortex", "lava"]);
+const FULLFRAME = new Set<VizStyle>(["trails", "spectrogram", "kaleido", "aurora", "warp", "vortex"]);
 /** Styles that paint over the last frame instead of clearing it. */
-const FEEDBACK = new Set<VizStyle>(["trails", "kaleido", "warp", "vortex", "lava"]);
+const FEEDBACK = new Set<VizStyle>(["trails", "kaleido", "warp", "vortex"]);
 /** Frames closer together than this are skipped (caps 120/144 Hz screens near 60 fps). */
 const MIN_FRAME_MS = 15;
 
@@ -109,6 +109,14 @@ export function Visualizer({
     const RROWS = 34, RPTS = 72;
     const ridge = new Float32Array(RROWS * RPTS);
     let ridgeAt = 0, ridgeT = 0;
+    // Lava lamp: wax blobs (position 0..1, rising speed, temperature) and a small canvas the
+    // goo is worked out on, then stretched smooth over the view.
+    const NLAVA = 9;
+    const lx = new Float32Array(NLAVA), ly = new Float32Array(NLAVA), lvy = new Float32Array(NLAVA), lt = new Float32Array(NLAVA);
+    for (let i = 0; i < NLAVA; i++) { lx[i] = 0.25 + Math.random() * 0.5; ly[i] = 0.2 + Math.random() * 0.75; lt[i] = Math.random(); }
+    const lavaC = document.createElement("canvas"), lavaX = lavaC.getContext("2d")!;
+    let lavaImg: ImageData | null = null;
+    const bx = new Float32Array(NLAVA + 2), by = new Float32Array(NLAVA + 2), br2 = new Float32Array(NLAVA + 2), bsx = new Float32Array(NLAVA + 2);
 
     let raf = 0;
     let last = performance.now();
@@ -162,7 +170,7 @@ export function Visualizer({
       }
       quiet = any ? 0 : quiet + dt;
       // Silent: clear once, then leave the empty canvas alone (stateful styles fade out first).
-      const stateful = FEEDBACK.has(style) || style === "spectrogram" || style === "stars" || style === "tunnel" || style === "ridges" || style === "aurora" || style === "synthwave" || pn > 0;
+      const stateful = FEEDBACK.has(style) || style === "spectrogram" || style === "stars" || style === "tunnel" || style === "ridges" || style === "aurora" || style === "synthwave" || style === "lava" || pn > 0;
       if (!any && !(stateful && quiet < 4)) {
         if (drew) ctx.clearRect(0, 0, W, H);
         drew = false;
@@ -204,11 +212,6 @@ export function Visualizer({
           rot = dt * (1.1 + mids * 2.5);
           z = 1 - dt * (0.35 + bass * 0.9);
           mirror = true;
-        } else if (style === "lava") {
-          alpha = 0.92 + sm * 0.5;
-          rot = dt * 0.08 * Math.sin(t * 0.2);
-          z = 1 + dt * (0.12 + bass * 0.5);
-          dy = -H * dt * 0.02;
         }
         ctx.globalAlpha = alpha;
         ctx.translate(W / 2 + dx, H / 2 + dy);
@@ -553,29 +556,66 @@ export function Visualizer({
           ctx.stroke();
         }
       } else if (style === "lava") {
-        // Soft blobs drifting on slow figure-eights, swelling with their slice of the spectrum.
+        // A lava lamp: wax warms at the bottom and rises, cools at the top and sinks, and blobs
+        // merge and pinch apart on the way (a metaball field). The kick turns up the heat; each
+        // blob swells with its slice of the spectrum.
         const t = now / 1000;
-        const NB = 6;
-        ctx.globalCompositeOperation = "lighter";
-        for (let b = 0; b < NB; b++) {
-          const from = Math.floor((b / NB) * bands * 0.8), to = Math.floor(((b + 1) / NB) * bands * 0.8);
+        const LW = 150, LH = Math.max(48, Math.round((LW * H) / W));
+        if (lavaC.width !== LW || lavaC.height !== LH) { lavaC.width = LW; lavaC.height = LH; lavaImg = lavaX.createImageData(LW, LH); }
+        const heat = 0.18 + bass * 1.4;
+        for (let b = 0; b < NLAVA; b++) {
+          if (ly[b] > 0.78) lt[b] = Math.min(1, lt[b] + dt * heat);
+          else if (ly[b] < 0.3) lt[b] = Math.max(0, lt[b] - dt * 0.3);
+          // Warm wax (t > .5) floats up (y shrinks), cool wax sinks.
+          lvy[b] += (0.5 - lt[b]) * 0.22 * dt;
+          lvy[b] *= 1 - dt * 0.7;
+          lvy[b] = Math.max(-0.16, Math.min(0.16, lvy[b]));
+          ly[b] += lvy[b] * dt * (0.7 + bass * 1.2);
+          if (ly[b] < 0.04) { ly[b] = 0.04; lvy[b] = Math.abs(lvy[b]) * 0.3; }
+          if (ly[b] > 0.97) { ly[b] = 0.97; lvy[b] = -Math.abs(lvy[b]) * 0.3; }
+          lx[b] = Math.max(0.15, Math.min(0.85, lx[b] + Math.sin(t * 0.27 + b * 1.9) * dt * 0.018));
+          const from = Math.floor((b / NLAVA) * bands * 0.8), to = Math.max(from + 1, Math.floor(((b + 1) / NLAVA) * bands * 0.8));
           let g = 0;
-          for (let i = from; i < to; i++) g += level[i];
-          g /= Math.max(1, to - from);
-          const x = W / 2 + Math.sin(t * (0.21 + b * 0.05) + b * 2.1) * W * 0.32;
-          const y = H / 2 + Math.sin(t * (0.33 + b * 0.04) * 2 + b) * H * 0.28;
-          const r = side * (0.05 + g * 0.18);
-          const col = colorAt(b / NB) ?? `hsl(${Math.round(b * 60 + hueT * 1.5) % 360} 90% 58%)`;
-          const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
-          grad.addColorStop(0, col);
-          grad.addColorStop(1, "transparent");
-          ctx.globalAlpha = opacity * (0.25 + g * 0.6);
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(x, y, r, 0, Math.PI * 2);
-          ctx.fill();
+          for (let k = from; k < to; k++) g += level[k];
+          g /= to - from;
+          const rr = (0.045 + (b % 3) * 0.012 + g * 0.05) * LW;
+          bx[b] = lx[b] * LW; by[b] = ly[b] * LH; br2[b] = rr * rr; bsx[b] = 1;
         }
-        ctx.globalCompositeOperation = "source-over";
+        // The pool of wax at the bottom and a little at the top, wide and flat.
+        bx[NLAVA] = LW / 2; by[NLAVA] = LH * 1.1; br2[NLAVA] = (LW * (0.2 + bass * 0.04)) ** 2; bsx[NLAVA] = 0.35;
+        bx[NLAVA + 1] = LW / 2; by[NLAVA + 1] = -LH * 0.06; br2[NLAVA + 1] = (LW * 0.1) ** 2; bsx[NLAVA + 1] = 0.4;
+        const edge = toRgb(colorAt(t * 0.02 % 1) ?? ca), core = toRgb(colorAt((t * 0.02 + 0.15) % 1) ?? cb);
+        const d = lavaImg!.data;
+        const NB = NLAVA + 2;
+        for (let y = 0, p = 0; y < LH; y++) {
+          for (let x = 0; x < LW; x++, p += 4) {
+            let f = 0;
+            for (let b = 0; b < NB; b++) {
+              const ddx = (x - bx[b]) * bsx[b], ddy = (y - by[b]) * 0.78; // a touch taller than wide
+              f += br2[b] / (ddx * ddx + ddy * ddy + 1);
+            }
+            if (f < 0.8) { d[p + 3] = 0; continue; }
+            const a = f >= 1 ? 1 : (f - 0.8) * 5;
+            const k = Math.min(1, (f - 1) / 3);
+            const m = k > 0 ? k : 0;
+            // Lit from below and inside: the edges darker, the thick middle bright.
+            const lift = 0.65 + 0.35 * (y / LH);
+            d[p] = (edge[0] + (core[0] - edge[0]) * m) * lift + 40 * m;
+            d[p + 1] = (edge[1] + (core[1] - edge[1]) * m) * lift + 40 * m;
+            d[p + 2] = (edge[2] + (core[2] - edge[2]) * m) * lift + 40 * m;
+            d[p + 3] = a * 255;
+          }
+        }
+        lavaX.putImageData(lavaImg!, 0, 0);
+        // The lamp's glow behind, from the bulb at the bottom.
+        const glow = ctx.createRadialGradient(W / 2, H * 1.05, 0, W / 2, H * 1.05, H * (0.9 + bass * 0.3));
+        glow.addColorStop(0, `rgba(${edge[0]}, ${edge[1]}, ${edge[2]}, ${0.22 + bass * 0.25})`);
+        glow.addColorStop(1, "transparent");
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, W, H);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(lavaC, 0, 0, W, H);
       } else if (style === "aurora") {
         // Curtains of light: each a slice of the spectrum, swaying and lifting with it.
         const t = now / 1000;

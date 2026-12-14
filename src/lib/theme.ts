@@ -340,3 +340,47 @@ export function initTheme() {
   // Follow `wal` being re-run (e.g. by a wallpaper switcher).
   setInterval(refreshPywal, 4000);
 }
+
+let probe: CanvasRenderingContext2D | null = null;
+/** Any CSS colour as #rrggbb. */
+function cssHex(c: string): string {
+  probe ??= document.createElement("canvas").getContext("2d")!;
+  probe.fillStyle = "#000";
+  probe.fillStyle = c;
+  const v = String(probe.fillStyle);
+  if (v.startsWith("#")) return v;
+  const m = v.match(/[\d.]+/g) ?? ["0", "0", "0"];
+  return toHex([+m[0], +m[1], +m[2]]);
+}
+
+/**
+ * Accents (and a tint of them in the panels) from somewhere other than the theme: the full-screen
+ * player takes them from the visualiser's colours (album art, your own). null puts the theme
+ * back, straight away.
+ */
+export function setAccentOverride(pair: [string, string] | null) {
+  const s = useTheme.getState();
+  if (!pair) {
+    applyTheme(s);
+    return;
+  }
+  const p = palette(s);
+  const light = lum(p.bg) > 0.4;
+  const a = legibleAccent(cssHex(pair[0]), p.panel, p.text);
+  const b = legibleAccent(cssHex(pair[1]), p.panel, p.text);
+  const panel = mix(p.panel, a, light ? 0.08 : 0.12);
+  const r = document.documentElement.style;
+  r.setProperty("--accent", a);
+  r.setProperty("--accent-soft", rgba(a, 0.18));
+  r.setProperty("--accent-text", lum(a) > 0.45 ? "#111" : "#fff");
+  r.setProperty("--accent2", b);
+  r.setProperty("--accent2-soft", rgba(b, 0.18));
+  r.setProperty("--accent2-text", lum(b) > 0.45 ? "#111" : "#fff");
+  r.setProperty("--panel-solid", panel);
+  r.setProperty("--panel", rgba(panel, s.seeThrough || s.wallpaper ? s.panelAlpha : 1));
+  r.setProperty("--panel-2", mix(panel, p.text, light ? 0.06 : 0.05));
+  r.setProperty("--panel-3", mix(panel, p.text, light ? 0.12 : 0.1));
+  r.setProperty("--border", rgba(a, light ? 0.2 : 0.16));
+  varCache.clear();
+  generation++;
+}

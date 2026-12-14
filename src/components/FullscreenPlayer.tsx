@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { cmd, Lyrics, Song } from "../lib/api";
 import { livePos, useApp, useEngine } from "../lib/store";
 import { coverUrl } from "../lib/util";
-import { ALL_STYLES, CLASSIC, CLASSIC_STYLES, extractArtColors, useViz, VIZ_STYLES, VizCfg, VizStyle } from "../lib/viz";
+import { ALL_STYLES, CLASSIC, CLASSIC_STYLES, extractArtColors, useArtColors, useViz, VIZ_STYLES, VizCfg, VizStyle } from "../lib/viz";
+import { setAccentOverride } from "../lib/theme";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { bassLevel, Visualizer } from "./Visualizer";
 import { SeekBar } from "./PlayerBar";
@@ -36,6 +37,15 @@ function NowPlaying() {
   const [side, setSide] = useState<"lyrics" | "queue" | null>(() => (localStorage.getItem("deckify-np-side") as "lyrics" | "queue" | null) || "lyrics");
   const [vizOpen, setVizOpen] = useState(false);
   const artWrap = useRef<HTMLDivElement>(null);
+  // While it's open, menus, lyrics and buttons take the visualiser's colours (album art or
+  // your own); the theme is back the moment it closes.
+  const artColors = useArtColors((st) => st.colors);
+  const accentPair: [string, string] | null = viz.palette === "art" ? artColors : viz.palette === "custom" ? [viz.c1, viz.c2] : null;
+  const accentKey = accentPair?.join("|") ?? "";
+  useLayoutEffect(() => {
+    setAccentOverride(accentPair);
+  }, [accentKey]);
+  useLayoutEffect(() => () => setAccentOverride(null), []);
   useEffect(() => { localStorage.setItem("deckify-np-side", side ?? ""); }, [side]);
 
   const root = useRef<HTMLDivElement>(null);
