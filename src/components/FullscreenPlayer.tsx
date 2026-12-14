@@ -35,6 +35,7 @@ function NowPlaying() {
   const viz = useViz();
   const [side, setSide] = useState<"lyrics" | "queue" | null>(() => (localStorage.getItem("deckify-np-side") as "lyrics" | "queue" | null) || "lyrics");
   const [vizOpen, setVizOpen] = useState(false);
+  const artWrap = useRef<HTMLDivElement>(null);
   useEffect(() => { localStorage.setItem("deckify-np-side", side ?? ""); }, [side]);
 
   const root = useRef<HTMLDivElement>(null);
@@ -175,7 +176,10 @@ function NowPlaying() {
       <div className="npv-backdrop npv-shade" />
       {full ? (
         <div className="npv-backdrop npv-full-viz"><Visualizer style={viz.style} bands={CLASSIC.has(viz.style) ? viz.bands : Math.round(viz.bands * 1.5)} innerRadius={0.16} opts={opts} /></div>
-      ) : !centred && <div className="npv-backdrop npv-bottom-viz"><Visualizer style={viz.style} bands={Math.round(viz.bands * 1.3)} opts={opts} /></div>}
+      ) : centred ? (
+        // Across the whole view, centred on the cover: nothing gets cut off at a box edge.
+        <div className="npv-backdrop npv-center-viz"><Visualizer style={viz.style} bands={viz.bands} innerRadius={0.27} anchor={artWrap} scale={viz.style === "particles" ? 3.2 : 2} opts={opts} /></div>
+      ) : <div className="npv-backdrop npv-bottom-viz"><Visualizer style={viz.style} bands={Math.round(viz.bands * 1.3)} opts={opts} /></div>}
 
       <div className="npv-top">
         <button className="icon-btn" title="Close (Esc)" onClick={close}><IChevronDown size={20} /></button>
@@ -194,8 +198,7 @@ function NowPlaying() {
 
       <div className="npv-main">
         <div className="npv-left">
-          <div className={`npv-art-wrap ${viz.style}`}>
-            {centred && <Visualizer style={viz.style} className="npv-ring-viz" bands={viz.bands} innerRadius={0.27} opts={opts} />}
+          <div className={`npv-art-wrap ${viz.style}`} ref={artWrap}>
             <div className="npv-fly" ref={fly}>
               <div className={`npv-shadow ${viz.style === "radial" ? "round" : ""}`} />
               <div className="npv-pulse" ref={pulse}>

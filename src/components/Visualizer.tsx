@@ -1,3 +1,4 @@
+import type React from "react";
 import { useEffect, useRef } from "react";
 import { npCovered, useEngine } from "../lib/store";
 import { themeVar } from "../lib/theme";
@@ -20,7 +21,9 @@ type Opts = Partial<Pick<VizCfg, "palette" | "c1" | "c2" | "sensitivity" | "smoo
  *  fill 60 times a second. Styles that redraw the whole frame get less. */
 const BUDGET = 2.2e6;
 const BUDGET_FULLFRAME = 1.1e6;
-const FULLFRAME = new Set<VizStyle>(["trails", "spectrogram"]);
+const FULLFRAME = new Set<VizStyle>(["trails", "spectrogram", "kaleido", "aurora"]);
+/** Styles that paint over the last frame instead of clearing it. */
+const FEEDBACK = new Set<VizStyle>(["trails", "kaleido"]);
 /** Frames closer together than this are skipped (caps 120/144 Hz screens near 60 fps). */
 const MIN_FRAME_MS = 15;
 
@@ -55,6 +58,8 @@ export function Visualizer({
   bands = 48,
   opacity = 1,
   innerRadius = 0.32,
+  anchor,
+  scale = 2,
   opts = {},
 }: {
   style?: VizStyle;
@@ -63,11 +68,17 @@ export function Visualizer({
   opacity?: number;
   /** Radial / rings: inner radius as a fraction of the smaller side. */
   innerRadius?: number;
+  /** Centre the round styles on this element, sized `scale` times its width (the canvas
+   *  itself can be much bigger, so nothing is cut off at its edges). */
+  anchor?: React.RefObject<HTMLElement | null>;
+  scale?: number;
   opts?: Opts;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const optsRef = useRef(opts);
   optsRef.current = opts;
+  const scaleRef = useRef(scale);
+  scaleRef.current = scale;
   useEffect(() => {
     const c = ref.current!;
     const ctx = c.getContext("2d")!;
@@ -94,6 +105,10 @@ export function Visualizer({
     const column = histX.createImageData(1, bands);
     let histAt = 0;
     let lut: Uint8ClampedArray | null = null, lutKey = "";
+    // Ridges: a history of spectrum rows.
+    const RROWS = 34, RPTS = 72;
+    const ridge = new Float32Array(RROWS * RPTS);
+    let ridgeAt = 0, ridgeT = 0;
 
     let raf = 0;
     let last = performance.now();
@@ -147,7 +162,7 @@ export function Visualizer({
       }
       quiet = any ? 0 : quiet + dt;
       // Silent: clear once, then leave the empty canvas alone (stateful styles fade out first).
-      const stateful = style === "trails" || style === "spectrogram" || style === "stars" || style === "tunnel" || pn > 0;
+      const stateful = FEEDBACK.has(style) || style === "spectrogram" || style === "stars" || style === "tunnel" || style === "ridges" || style === "aurora" || style === "synthwave" || pn > 0;
       if (!any && !(stateful && quiet < 4)) {
         if (drew) ctx.clearRect(0, 0, W, H);
         drew = false;
@@ -156,19 +171,30 @@ export function Visualizer({
       drew = true;
       const bass = (level[0] + level[1] + level[2] + level[3]) / 4;
       const mids = level[Math.floor(bands * 0.45)] ?? 0;
-      const side = Math.min(W, H);
+      let side = Math.min(W, H);
+      // Centre for the round styles: the anchor's middle, or the canvas's.
+      let CX = W / 2, CY = H / 2;
+      const an = anchor?.current;
+      if (an) {
+        const ar = an.getBoundingClientRect(), cr = c.getBoundingClientRect();
+        const k = W / cw;
+        CX = (ar.left + ar.width / 2 - cr.left) * k;
+        CY = (ar.top + ar.height / 2 - cr.top) * k;
+        side = ar.width * scaleRef.current * k;
+      }
 
-      if (style === "trails") {
+      if (FEEDBACK.has(style)) {
         // The last frame, zoomed and turned a touch and faded: everything leaves trails.
         if (prevC.width !== W || prevC.height !== H) { prevC.width = W; prevC.height = H; }
         prevX.clearRect(0, 0, W, H);
         prevX.drawImage(c, 0, 0);
         ctx.clearRect(0, 0, W, H);
         ctx.save();
-        ctx.globalAlpha = 0.86 + (o.smoothing ?? 0.45) * 0.1;
+        const kal = style === "kaleido";
+        ctx.globalAlpha = (kal ? 0.8 : 0.86) + (o.smoothing ?? 0.45) * 0.1;
         ctx.translate(W / 2, H / 2);
-        ctx.rotate(dt * (0.25 + bass * 0.8));
-        const z = 1 + dt * (0.9 + bass * 2.2);
+        ctx.rotate(dt * (kal ? -(0.15 + bass * 0.5) : 0.25 + bass * 0.8));
+        const z = kal ? 1 - dt * (0.25 + bass * 0.6) : 1 + dt * (0.9 + bass * 2.2);
         ctx.scale(z, z);
         ctx.drawImage(prevC, -W / 2, -H / 2);
         ctx.restore();
@@ -178,7 +204,7 @@ export function Visualizer({
       ctx.globalAlpha = opacity;
 
       if (style === "radial") {
-        const cx = W / 2, cy = H / 2;
+        const cx = CX, cy = CY;
         const r0 = side * innerRadius;
         const len = side * 0.5 - r0 - 4 * dpr;
         const n = bands * 2; // mirror around the circle
@@ -245,7 +271,7 @@ export function Visualizer({
           ctx.stroke();
         }
       } else if (style === "rings") {
-        const cx = W / 2, cy = H / 2;
+        const cx = CX, cy = CY;
         const base = side * innerRadius;
         const groups = 6;
         for (let g = 0; g < groups; g++) {
@@ -262,7 +288,7 @@ export function Visualizer({
           ctx.stroke();
         }
       } else if (style === "particles") {
-        const cx = W / 2, cy = H / 2;
+        const cx = CX, cy = CY;
         const r0 = side * innerRadius;
         const spawn = live ? Math.floor(bass * bass * 26 + mids * 6) : 0;
         for (let s = 0; s < spawn && pn < MAXP; s++, pn++) {
@@ -434,6 +460,175 @@ export function Visualizer({
         const wl = (left / HIST) * W;
         if (left > 0) ctx.drawImage(histC, histAt, 0, left, bands, 0, 0, wl, H);
         if (histAt > 0) ctx.drawImage(histC, 0, 0, histAt, bands, wl, 0, W - wl, H);
+      } else if (style === "kaleido") {
+        // A spectrum petal mirrored round the middle, over its own fading echoes.
+        const cx = W / 2, cy = H / 2;
+        const SEG = 8, half = Math.PI / SEG;
+        spin += dt * (0.12 + mids * 0.5);
+        const n = Math.floor(bands * 0.7);
+        const petal = new Path2D(), dots = new Path2D();
+        for (let i = 0; i < n; i++) {
+          const r = side * (0.04 + (i / n) * 0.5);
+          const a = Math.min(half * 0.95, level[i] * half * 1.4);
+          const x = Math.cos(a) * r, y = Math.sin(a) * r;
+          i ? petal.lineTo(x, y) : petal.moveTo(x, y);
+          if (level[i] > 0.55) { const d = (1.5 + level[i] * 4) * dpr; dots.moveTo(x + d, y); dots.arc(x, y, d, 0, Math.PI * 2); }
+        }
+        ctx.lineWidth = (1.5 + bass * 3) * dpr;
+        ctx.lineJoin = "round";
+        for (let g = 0; g < SEG; g++) {
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(spin + (g / SEG) * Math.PI * 2);
+          for (const m of [1, -1]) {
+            ctx.save();
+            ctx.scale(1, m);
+            ctx.strokeStyle = colorAt(((g / SEG) + hueT / 360) % 1) ?? (m > 0 ? ca : cb);
+            ctx.stroke(petal);
+            ctx.fillStyle = colorAt(((g / SEG) + 0.5 + hueT / 360) % 1) ?? (m > 0 ? cb : ca);
+            ctx.fill(dots);
+            ctx.restore();
+          }
+          ctx.restore();
+        }
+      } else if (style === "aurora") {
+        // Curtains of light: each a slice of the spectrum, swaying and lifting with it.
+        const t = now / 1000;
+        const RIB = 5;
+        ctx.globalCompositeOperation = "lighter";
+        for (let r = 0; r < RIB; r++) {
+          const from = Math.floor((r / RIB) * bands * 0.8), to = Math.floor(((r + 1) / RIB) * bands * 0.8);
+          let g = 0;
+          for (let i = from; i < to; i++) g += level[i];
+          g /= Math.max(1, to - from);
+          const base = H * (0.3 + r * 0.08);
+          const amp = H * (0.04 + g * 0.12);
+          const tall = H * (0.12 + g * 0.35);
+          const col = colorAt(r / RIB) ?? (r % 2 ? cb : ca);
+          const top = new Path2D();
+          const STEP = Math.max(6, Math.round(W / 90));
+          const ys: number[] = [];
+          for (let x = 0; x <= W + STEP; x += STEP) {
+            const y = base + Math.sin(x / W * 5.5 + t * (0.35 + r * 0.11) + r * 1.7) * amp + Math.sin(x / W * 13 - t * (0.6 + r * 0.07)) * amp * 0.35;
+            ys.push(y);
+            x ? top.lineTo(x, y) : top.moveTo(x, y);
+          }
+          const sheet = new Path2D(top);
+          for (let k = ys.length - 1; k >= 0; k--) sheet.lineTo(k * STEP, ys[k] + tall);
+          sheet.closePath();
+          const grad = ctx.createLinearGradient(0, base - amp, 0, base + tall + amp);
+          grad.addColorStop(0, col);
+          grad.addColorStop(1, "transparent");
+          ctx.globalAlpha = opacity * (0.12 + g * 0.45);
+          ctx.fillStyle = grad;
+          ctx.fill(sheet);
+          ctx.globalAlpha = opacity * (0.35 + g * 0.65);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = (1 + g * 2.5) * dpr;
+          ctx.stroke(top);
+        }
+        ctx.globalCompositeOperation = "source-over";
+      } else if (style === "ridges") {
+        // Stacked lines, newest at the front, like the old pulsar plot on that album cover.
+        ridgeT += dt;
+        if (ridgeT > 0.06) {
+          ridgeT = 0;
+          ridgeAt = (ridgeAt + 1) % RROWS;
+          for (let i = 0; i < RPTS; i++) {
+            const f = Math.abs(i / (RPTS - 1) - 0.5) * 2; // 0 middle .. 1 edge
+            const lv = level[Math.min(bands - 1, Math.floor(f * bands * 0.75))];
+            const win = Math.pow(Math.max(0, 1 - f * 1.15), 1.6);
+            ridge[ridgeAt * RPTS + i] = lv * win * (0.85 + Math.random() * 0.3);
+          }
+        }
+        const x0 = W * 0.2, x1 = W * 0.8, top = H * 0.16, bottom = H * 0.86;
+        const gapY = (bottom - top) / RROWS;
+        const amp = gapY * 7;
+        const bg = themeVar("--bg") || "#000";
+        ctx.lineWidth = 1.6 * dpr;
+        ctx.lineJoin = "round";
+        for (let k = 0; k < RROWS; k++) {
+          const row = (ridgeAt + 1 + k) % RROWS; // oldest first (at the top, behind)
+          const y = top + k * gapY;
+          const path = new Path2D();
+          for (let i = 0; i < RPTS; i++) {
+            const x = x0 + (i / (RPTS - 1)) * (x1 - x0);
+            const v = y - ridge[row * RPTS + i] * amp;
+            i ? path.lineTo(x, v) : path.moveTo(x, v);
+          }
+          const fill = new Path2D(path);
+          fill.lineTo(x1, y + gapY);
+          fill.lineTo(x0, y + gapY);
+          fill.closePath();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = bg;
+          ctx.fill(fill);
+          ctx.globalAlpha = opacity * (0.35 + (k / RROWS) * 0.65);
+          ctx.strokeStyle = colorAt(k / RROWS) ?? (k === RROWS - 1 ? cb : ca);
+          ctx.stroke(path);
+        }
+      } else if (style === "synthwave") {
+        // A striped sun over spectrum mountains and a grid that races with the kick.
+        const hz = H * 0.58;
+        travel += dt * (0.5 + bass * 3);
+        const sunR = side * (0.2 + bass * 0.025);
+        const sx0 = W / 2, sy0 = hz - sunR * 0.35;
+        const sg = ctx.createLinearGradient(0, sy0 - sunR, 0, sy0 + sunR);
+        sg.addColorStop(0, colorAt(0.12) ?? cb);
+        sg.addColorStop(1, colorAt(0.85) ?? ca);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, W, hz);
+        ctx.clip();
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(sx0, sy0, sunR, 0, Math.PI * 2);
+        ctx.fill();
+        // Slits through the lower half of the sun, scrolling down.
+        ctx.globalCompositeOperation = "destination-out";
+        for (let k = 0; k < 7; k++) {
+          const f = ((k + (travel * 0.3) % 1) / 7);
+          const y = sy0 + f * sunR;
+          ctx.fillRect(sx0 - sunR, y, sunR * 2, Math.max(1, f * sunR * 0.09));
+        }
+        ctx.globalCompositeOperation = "source-over";
+        // Mountains: the spectrum mirrored about the middle.
+        const m = new Path2D();
+        const NM = 48;
+        m.moveTo(0, hz);
+        for (let i = 0; i <= NM; i++) {
+          const f = Math.abs(i / NM - 0.5) * 2;
+          const lv = level[Math.min(bands - 1, Math.floor((1 - f) * bands * 0.6))];
+          m.lineTo((i / NM) * W, hz - (0.02 + lv * 0.22 * (0.4 + f)) * H);
+        }
+        m.lineTo(W, hz);
+        m.closePath();
+        ctx.fillStyle = themeVar("--bg") || "#000";
+        ctx.fill(m);
+        ctx.strokeStyle = colorAt(0.6) ?? ca;
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.stroke(m);
+        ctx.restore();
+        // The grid.
+        const grid = new Path2D();
+        const LINES = 14;
+        for (let k = 0; k < LINES; k++) {
+          const z = 1 + k - (travel % 1);
+          const y = hz + (H - hz) / z;
+          grid.moveTo(0, y); grid.lineTo(W, y);
+        }
+        const V = 18;
+        for (let i = -V; i <= V; i++) {
+          grid.moveTo(W / 2 + i * W * 0.012, hz);
+          grid.lineTo(W / 2 + i * W * 0.16, H);
+        }
+        const gg = ctx.createLinearGradient(0, hz, 0, H);
+        gg.addColorStop(0, "transparent");
+        gg.addColorStop(1, colorAt(0.8) ?? cb);
+        ctx.globalAlpha = opacity * (0.6 + bass * 0.4);
+        ctx.strokeStyle = gg;
+        ctx.lineWidth = (1 + bass * 1.5) * dpr;
+        ctx.stroke(grid);
       } else {
         const gap = Math.max(1, Math.round(W / bands / 4));
         const bw = (W - gap * (bands - 1)) / bands;
@@ -464,7 +659,7 @@ export function Visualizer({
       // Glow: a soft copy of the frame added on top, made by drawing it small and stretching it
       // back (far cheaper than canvas shadows, which blur every shape separately).
       // (Not for trails: each frame copies the last, so the glow would build up to white.)
-      if (o.glow && style !== "spectrogram" && style !== "trails") {
+      if (o.glow && style !== "spectrogram" && !FEEDBACK.has(style) && style !== "ridges") {
         const gw = Math.max(1, Math.round(W / 5)), gh = Math.max(1, Math.round(H / 5));
         if (glowC.width !== gw || glowC.height !== gh) { glowC.width = gw; glowC.height = gh; }
         const gw2 = Math.max(1, Math.round(W / 14)), gh2 = Math.max(1, Math.round(H / 14));
@@ -485,6 +680,6 @@ export function Visualizer({
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [style, bands, opacity, innerRadius]);
+  }, [style, bands, opacity, innerRadius, anchor]);
   return <canvas ref={ref} className={`viz ${className}`} />;
 }

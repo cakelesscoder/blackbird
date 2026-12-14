@@ -695,8 +695,7 @@ button.deck-bpm.corrected span { color: var(--accent); }
 .npv-left { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(520px, 100%); min-width: 0; }
 .npv-art-wrap { position: relative; width: min(400px, 46vh, 100%); aspect-ratio: 1; display: grid; place-items: center; }
 .npv-art-wrap.radial, .npv-art-wrap.rings, .npv-art-wrap.particles { width: min(300px, 34vh, 70%); margin: 7vh 0; }
-.npv-ring-viz { position: absolute; width: 200% !important; height: 200% !important; left: -50%; top: -50%; pointer-events: none; }
-.npv-art-wrap.particles .npv-ring-viz { width: 320% !important; height: 320% !important; left: -110%; top: -110%; }
+.npv-center-viz .viz { width: 100%; height: 100%; }
 .npv-fly { position: relative; width: 100%; height: 100%; transform-origin: 0 0; will-change: transform; z-index: 1; }
 .npv-pulse { width: 100%; height: 100%; will-change: transform; }
 .npv-art { width: 100%; height: 100%; object-fit: cover; border-radius: var(--radius); display: block; }
