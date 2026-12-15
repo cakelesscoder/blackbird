@@ -50,8 +50,8 @@ const VISC_APART = 0.08;
 const WAX = 0.17;
 const MAX_BLOBS = 9;
 /** Particle field reach for drawing, and the level the surface sits at. */
-const R_DRAW = D0 * 2.6;
-const SURFACE = 0.9;
+const R_DRAW = D0 * 3.1;
+const SURFACE = 1.45;
 /** Most particles one lamp holds (blobs plus pool). */
 const CAP = 520;
 
@@ -102,6 +102,10 @@ export class LavaLamp {
   private qx = new Float32Array(0);
   private qy = new Float32Array(0);
   private hgt = new Float32Array(0);
+  private cov = new Float32Array(0);
+  private tmp = new Float32Array(0);
+  private lc = new Float32Array(0);
+  private lb = new Float32Array(0);
   private bw = 0;
   private bh = 0;
 
@@ -117,7 +121,7 @@ export class LavaLamp {
     this.charge = Math.random() * 0.6;
     this.bulgeX = this.w / 2;
     for (let k = 0; k < 7; k++) {
-      const size = 8 + Math.floor(Math.random() * 14);
+      const size = 10 + Math.floor(Math.random() * 12);
       if (this.pool - size < total * 0.35) break;
       this.pool -= size;
       const warm = Math.random() < 0.5;
@@ -225,7 +229,7 @@ export class LavaLamp {
     const room = blobs.length < MAX_BLOBS && this.pool > this.total * 0.32;
     this.charge = Math.max(0, Math.min(1, this.charge + (room ? 0.14 * heat * sec : -0.1 * sec)));
     if (this.charge >= 1) {
-      const sizeNew = Math.min(this.pool - Math.round(this.total * 0.22), 8 + Math.floor(Math.random() * 16));
+      const sizeNew = Math.min(this.pool - Math.round(this.total * 0.22), 10 + Math.floor(Math.random() * 14));
       const bx = this.bulgeX;
       const top = this.surface(bx);
       this.charge = 0;
@@ -319,6 +323,46 @@ export class LavaLamp {
   }
 
   /**
+   * How deep in the wax each pixel of `src`'s field is, within (x0, y0)-(x1, y1), as a dome
+   * over each shape, maxed into `hgt`: the wax's coverage blurred about a blob's radius `r`
+   * (twice each way). Near an edge that's about half; in the middle of a blob, full. Rescaled
+   * and rounded off like a circle's profile, it's highest in the middle, as a ball of wax is.
+   */
+  private dome(src: Float32Array, LW: number, LH: number, x0: number, y0: number, x1: number, y1: number, r: number) {
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (w <= 0 || h <= 0) return;
+    const { lc, lb, tmp, hgt } = this;
+    for (let yy = 0; yy < h; yy++) {
+      const gy0 = y0 + yy;
+      const up = gy0 > 0 ? -LW : 0, dn = gy0 < LH - 1 ? LW : 0;
+      for (let xx = 0, o = gy0 * LW + x0, l = yy * w; xx < w; xx++, o++, l++) {
+        const f = src[o];
+        if (f < SURFACE * 0.5) { lc[l] = 0; continue; }
+        const gx0 = x0 + xx;
+        const lt = gx0 > 0 ? -1 : 0, rt = gx0 < LW - 1 ? 1 : 0;
+        const gx = (src[o + rt] - src[o + lt]) * 0.5, gy = (src[o + dn] - src[o + up]) * 0.5;
+        const a0 = (f - SURFACE) / (Math.sqrt(gx * gx + gy * gy) + 1e-4) + 0.5;
+        lc[l] = a0 <= 0 ? 0 : a0 >= 1 ? 1 : a0;
+      }
+    }
+    blur(lc, lb, tmp, w, h, r);
+    blur(lb, lb, tmp, w, h, r);
+    // Scaled to its own deepest point: a small blob is as round as a big one.
+    let peak = 0.35;
+    for (let l = 0; l < w * h; l++) if (lc[l] > 0 && lb[l] > peak) peak = lb[l];
+    const lo = peak * 0.3, span = peak - lo;
+    for (let yy = 0; yy < h; yy++) {
+      for (let xx = 0, o = (y0 + yy) * LW + x0, l = yy * w; xx < w; xx++, o++, l++) {
+        if (lc[l] <= 0) continue;
+        const k = (lb[l] - lo) / span;
+        if (k <= 0) continue;
+        const v = Math.sqrt(k >= 1 ? 1 : k);
+        if (v > hgt[o]) hgt[o] = v;
+      }
+    }
+  }
+
+  /**
    * Draw into `img` (LW x LH pixels, the lamp stretched over it): wax only, the rest left clear.
    * `wax`: its colour at the edges; `core`: where it's thick and lit through. `swell`: 0..1 for a
    * blob's key (a slice of the spectrum), each blob a touch bigger with its share.
@@ -331,12 +375,24 @@ export class LavaLamp {
       this.all = new Float32Array(LW * LH);
       this.surf = new Float32Array(LW);
     }
-    const { n, x, y, of, blobs, one, all, surf } = this;
+    const N = LW * LH;
+    if (this.cov.length !== N) {
+      this.cov = new Float32Array(N); this.hgt = new Float32Array(N); this.tmp = new Float32Array(N);
+      this.lc = new Float32Array(N); this.lb = new Float32Array(N);
+    }
+    const { n, x, y, of, blobs, one, all, surf, hgt } = this;
     const sx = LW / this.w, sy = LH / this.h;
     const Rpx = R_DRAW * sx;
+    // How far in the wax's depth is reckoned (about a blob's radius): see `dome`.
+    const r = Math.max(2, Math.round(D0 * 2.6 * sx));
+    hgt.fill(0);
     // The pool: its field rises steadily below its surface (so it lights as a rounded edge).
     const G = 1.1 / Rpx;
-    for (let c = 0; c < LW; c++) surf[c] = this.surface(((c + 0.5) / LW) * this.w) * sy;
+    let top = LH;
+    for (let c = 0; c < LW; c++) {
+      surf[c] = this.surface(((c + 0.5) / LW) * this.w) * sy;
+      if (surf[c] < top) top = surf[c];
+    }
     for (let yy = 0, o = 0; yy < LH; yy++) {
       for (let c = 0; c < LW; c++, o++) {
         const f = SURFACE + (yy - surf[c]) * G;
@@ -349,7 +405,14 @@ export class LavaLamp {
     const order = blobs.map((_, b) => b).sort((a, b) => Number(blobs[b].joined) - Number(blobs[a].joined));
     const qxs = this.qx.length >= n ? this.qx : (this.qx = new Float32Array(CAP));
     const qys = this.qy.length >= n ? this.qy : (this.qy = new Float32Array(CAP));
-    for (const b of order) {
+    let pooled = false;
+    for (const b of order.concat(-1)) {
+      // The pool and the blobs joined to it are all in: give them their dome (one, together).
+      if (!pooled && (b < 0 || !blobs[b].joined)) {
+        pooled = true;
+        this.dome(all, LW, LH, 0, Math.max(0, Math.floor(top) - 2 * r), LW - 1, LH - 1, r);
+      }
+      if (b < 0) break;
       const ps = members[b];
       if (!ps.length) continue;
       const bl = blobs[b];
@@ -377,8 +440,10 @@ export class LavaLamp {
         x0 = Math.min(x0, qx - R); x1 = Math.max(x1, qx + R);
         y0 = Math.min(y0, qy - R); y1 = Math.max(y1, qy + R);
       }
-      x0 = Math.max(0, Math.floor(x0)); x1 = Math.min(LW - 1, Math.ceil(x1));
-      y0 = Math.max(0, Math.floor(y0)); y1 = Math.min(LH - 1, Math.ceil(y1));
+      if (bl.joined) top = Math.min(top, y0);
+      // A margin round it for its dome's blur.
+      x0 = Math.max(0, Math.floor(x0) - r); x1 = Math.min(LW - 1, Math.ceil(x1) + r);
+      y0 = Math.max(0, Math.floor(y0) - r); y1 = Math.min(LH - 1, Math.ceil(y1) + r);
       if (x0 > x1 || y0 > y1) continue;
       const target = bl.joined ? all : one;
       if (!bl.joined) for (let yy = y0; yy <= y1; yy++) one.fill(0, yy * LW + x0, yy * LW + x1 + 1);
@@ -398,6 +463,9 @@ export class LavaLamp {
         }
       }
       if (bl.joined) continue;
+      // Its own dome: where it presses against another, each surface dips into the crease
+      // between them, so they read as two balls of wax, not one.
+      this.dome(one, LW, LH, x0, y0, x1, y1, r);
       // Softly maxed with the rest: blobs that touch press together, with a little fillet
       // where they meet, but stay two.
       const KS = 0.8;
@@ -412,55 +480,77 @@ export class LavaLamp {
         }
       }
     }
-    // Light it. The field, flattened towards its middle, is read as height: its slope gives
-    // which way the surface faces.
-    const hgt = this.hgt.length === LW * LH ? this.hgt : (this.hgt = new Float32Array(LW * LH));
-    for (let o = 0; o < LW * LH; o++) {
-      const f = all[o];
-      hgt[o] = f > SURFACE ? 1 - Math.exp(-(f - SURFACE) * 4) : 0;
+    // Light it as 3D wax, over the domes. First where the wax is: each pixel's coverage, a crisp edge smoothed
+    // over about one pixel whatever the blob's size (from the field's slope there).
+    const { cov } = this;
+    for (let yy = 0, o = 0; yy < LH; yy++) {
+      const up = yy > 0 ? -LW : 0, dn = yy < LH - 1 ? LW : 0;
+      for (let xx = 0; xx < LW; xx++, o++) {
+        const f = all[o];
+        if (f < SURFACE * 0.5) { cov[o] = 0; continue; }
+        const lt = xx > 0 ? -1 : 0, rt = xx < LW - 1 ? 1 : 0;
+        const gx = (all[o + rt] - all[o + lt]) * 0.5, gy = (all[o + dn] - all[o + up]) * 0.5;
+        // Feathered over a pixel and a half: it stays smooth stretched up to the view.
+        const a0 = (f - SURFACE) / (1.5 * (Math.sqrt(gx * gx + gy * gy) + 1e-4)) + 0.5;
+        cov[o] = a0 <= 0 ? 0 : a0 >= 1 ? 1 : a0;
+      }
     }
-    const slope = 0.45 * Rpx;
-    // The bulb below (y runs down), and a soft light in front and above for the highlight.
+    const slope = r * 0.9;
+    // A soft light in front, above and to the left (a hint of roundness), and the bulb below
+    // shining up through the wax.
+    const kn = Math.sqrt(0.45 * 0.45 + 0.7 * 0.7 + 1), kx = -0.45 / kn, ky = -0.7 / kn, kz = 1 / kn;
     const bn = Math.sqrt(0.9 * 0.9 + 0.44 * 0.44), by = 0.9 / bn, bz = 0.44 / bn;
-    const ln = Math.sqrt(0.35 * 0.35 + 0.6 * 0.6 + 1), hx0 = -0.35 / ln, hy0 = -0.6 / ln, hz0 = 1 / ln + 1;
-    const hn = Math.sqrt(hx0 * hx0 + hy0 * hy0 + hz0 * hz0), hx = hx0 / hn, hy = hy0 / hn, hz = hz0 / hn;
     for (let yy = 0, p = 0, o = 0; yy < LH; yy++) {
       const down = yy / LH;
       const bulb = 0.3 + 0.7 * down * down;
       const up = yy > 0 ? -LW : 0, dn = yy < LH - 1 ? LW : 0;
       for (let xx = 0; xx < LW; xx++, p += 4, o++) {
-        const f = all[o];
-        if (f < SURFACE * 0.5) { d[p + 3] = 0; continue; }
+        const alpha = cov[o];
+        if (alpha <= 0) { d[p + 3] = 0; continue; }
         const lt = xx > 0 ? -1 : 0, rt = xx < LW - 1 ? 1 : 0;
-        // A crisp edge, smoothed over about one pixel whatever the blob's size: how far the
-        // surface is from this pixel, from the field's slope here.
-        const gx = (all[o + rt] - all[o + lt]) * 0.5, gy = (all[o + dn] - all[o + up]) * 0.5;
-        const gl = Math.sqrt(gx * gx + gy * gy) + 1e-4;
-        const a0 = (f - SURFACE) / gl + 0.5;
-        if (a0 <= 0) { d[p + 3] = 0; continue; }
-        const alpha = a0 >= 1 ? 1 : a0;
-        let nx = (hgt[o + lt] - hgt[o + rt]) * slope, ny = (hgt[o + up] - hgt[o + dn]) * slope, nz = 1;
+        let nx = (hgt[o + lt] - hgt[o + rt]) * slope, ny = (hgt[o + up] - hgt[o + dn]) * slope;
         const inv = 1 / Math.sqrt(nx * nx + ny * ny + 1);
-        nx *= inv; ny *= inv; nz = inv;
-        // Lit through from the bulb: the underside, and thick wax, glow.
+        nx *= inv; ny *= inv;
+        const nz = inv;
+        // Rounded shading from the key light, never fully dark (the wax glows).
+        const lam = nx * kx + ny * ky + nz * kz;
+        const key = lam > 0 ? lam : 0;
+        // The bulb through the wax: the underside catches it, and the thick middle glows.
         const ul = ny * by + nz * bz;
         const under = (ul > 0 ? ul : 0) * bulb;
-        const thick = f - SURFACE > 1.6 ? 1 : (f - SURFACE) / 1.6;
-        const g0 = thick * 0.55 + under * 0.6, glow = g0 > 1 ? 1 : g0 < 0 ? 0 : g0;
-        // Thin edges look through to the liquid: darker.
-        // Backlit wax glows fairly evenly; just a thin rim where it curves away goes darker.
-        const rim = (1 - nz) * (1 - nz) * (1 - nz) * (1 - nz);
-        const shade = (0.72 + 0.16 * nz + 0.4 * under) * (1 - rim * 0.35);
-        let sp = nx * hx + ny * hy + nz * hz;
-        sp = sp > 0 ? sp : 0;
-        const s2 = sp * sp, s4 = s2 * s2, s8 = s4 * s4, s16 = s8 * s8, s32 = s16 * s16;
-        const spec = s32 * s8 * 0.55;
+        // Real wax (Mathmos' lamps, say) reads as soft, matte, almost flat colour: lit through
+        // from the bulb below, a little brighter where it's thick, a touch deeper at its edges.
+        // So the roundness is only a hint, and there's no shine.
+        const g0 = hgt[o] * 0.35 + under * 0.45 + down * 0.25, glow = g0 > 1 ? 1 : g0;
+        const shade = 0.8 + 0.12 * key + 0.15 * under - 0.12 * (1 - nz);
         for (let c = 0; c < 3; c++) {
-          const base = (wax[c] + (core[c] - wax[c]) * glow) * shade;
-          d[p + c] = base + (255 - base) * spec;
+          const v = (wax[c] + (core[c] - wax[c]) * glow) * shade;
+          d[p + c] = v > 255 ? 255 : v;
         }
         d[p + 3] = alpha * 255;
       }
+    }
+  }
+}
+
+/** Box blur of `src` into `out` (may be the same array), radius `r`, across then down. */
+function blur(src: Float32Array, out: Float32Array, tmp: Float32Array, w: number, h: number, r: number) {
+  const inv = 1 / (2 * r + 1);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let acc = 0;
+    for (let x = -r; x <= r; x++) acc += src[row + Math.min(w - 1, Math.max(0, x))];
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = acc * inv;
+      acc += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let acc = 0;
+    for (let y = -r; y <= r; y++) acc += tmp[Math.min(h - 1, Math.max(0, y)) * w + x];
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = acc * inv;
+      acc += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
     }
   }
 }
