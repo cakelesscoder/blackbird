@@ -187,6 +187,7 @@ pub fn run() {
                 });
             }
             core.spawn_conductor();
+            core.spawn_prefetcher();
             updater::spawn(core.clone());
             // OS media keys / now-playing widgets.
             #[cfg(windows)]

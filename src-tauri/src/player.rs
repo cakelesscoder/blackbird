@@ -599,6 +599,38 @@ impl Player {
         None
     }
 
+    /// The next `n` songs the queue will play after the current one, in order: what
+    /// `next_index(true)` would pick, then the one after that, and so on.
+    fn upcoming(&self, n: usize) -> Vec<&Song> {
+        let (Some(i), len) = (self.index, self.queue.len()) else { return Vec::new() };
+        if len == 0 || self.repeat == Repeat::One {
+            return Vec::new();
+        }
+        let mut out: Vec<&Song> = Vec::new();
+        let mut j = i;
+        for _ in 1..len {
+            j += 1;
+            if j >= len {
+                if self.repeat == Repeat::Off {
+                    break;
+                }
+                j = 0;
+            }
+            if j == i {
+                break;
+            }
+            let s = &self.queue[j];
+            let skip_live = self.auto && !self.settings.mix_live && is_live(s);
+            if !self.bad.contains(&s.id) && !skip_live && !out.iter().any(|o| o.id == s.id) {
+                out.push(s);
+                if out.len() == n {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
     fn resolve_index(&self, p: &Pending) -> Option<usize> {
         if self.queue.get(p.index).is_some_and(|s| s.id == p.song_id) {
             return Some(p.index);
@@ -611,6 +643,42 @@ enum LoadKind {
     Manual,
     Preload,
     Takeover,
+}
+
+/// How many songs past the playing one to fetch ahead, so a slow or patchy connection never
+/// holds up the next track (the next one also gets decoded onto the free deck nearer the time).
+const PREFETCH_AHEAD: usize = 3;
+/// One song bigger than this isn't kept: it's probably an endless stream.
+const PREFETCH_MAX_BYTES: u64 = 300 << 20;
+/// No new fetch starts while those held add up to more than this.
+const PREFETCH_BUDGET: u64 = 600 << 20;
+
+/// A song's stream, downloading (or downloaded) into memory before it's needed.
+struct Prefetched {
+    id: String,
+    /// The quality asked for (None: the original).
+    kbps: Option<u32>,
+    reader: net::NetReader,
+    cancel: Arc<AtomicBool>,
+}
+
+/// Will a stream fetched ahead at quality `have` do for a song now wanted at `want` (None: the
+/// original)? The same quality always; with Auto quality, a better one that's all arrived
+/// (a part-fetched original could stall on a link that's since slowed).
+fn prefetch_fits(have: Option<u32>, want: Option<u32>, auto: bool, done: bool) -> bool {
+    let better = match (have, want) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(h), Some(w)) => h >= w,
+    };
+    have == want || (auto && done && better)
+}
+
+#[derive(Default)]
+struct Prefetch {
+    held: Vec<Prefetched>,
+    /// Songs whose fetch failed: not tried again while they stay coming up.
+    failed: HashSet<String>,
 }
 
 pub struct Core {
@@ -651,6 +719,8 @@ pub struct Core {
     pub pad_bank: std::sync::atomic::AtomicUsize,
     /// Pad saves in flight are coalesced: one writer at a time.
     pads_saving: Mutex<()>,
+    /// Streams fetched ahead of the queue (see `prefetch_step`).
+    prefetch: Mutex<Prefetch>,
 }
 
 /// What a replan did: planned now, or started analysing this many songs first.
@@ -884,6 +954,7 @@ impl Core {
             info_sync: Default::default(),
             pad_bank: Default::default(),
             pads_saving: Mutex::new(()),
+            prefetch: Default::default(),
         })
     }
 
@@ -1078,42 +1149,146 @@ impl Core {
         let api = self.api.read().clone().ok_or_else(|| anyhow::anyhow!("not connected to a server"))?;
         let setting = self.player.lock().settings.stream_quality.clone();
         let kbps = netstate::resolve(&setting, song);
-        let probe = setting == "auto" && kbps.is_none() && netstate::kbps().is_none() && netstate::worth_transcoding(song, netstate::TIERS[0]);
-        let (reader, kbps) = if probe {
+        let probe = setting == "auto" && kbps.is_none() && netstate::needs_probe(song);
+        let (reader, kbps) = if let Some(hit) = self.take_prefetched(&song.id, kbps, &setting, cancel) {
+            hit
+        } else if probe {
             // No recent measurement: start on the original and time the first second of it; if
             // it arrives too slowly to stay ahead of playback, switch to a transcode.
             let r = net::open(&api.stream_url_at(&song.id, None), cancel.clone())?;
             let need = netstate::song_kbps(song) as f64 * netstate::headroom(song);
-            let rate = r.probe_kbps((need * 125.0) as u64, Duration::from_millis(1500));
+            let rate = r.probe_kbps((need * 2.0 * 125.0) as u64, Duration::from_millis(2500));
+            // The first seconds of a connection are its slowest (it's still speeding up), so
+            // an original that's already arriving faster than it plays is kept.
+            let keeps_up = |k: f64| k >= netstate::song_kbps(song) as f64 * 1.1;
             match rate.and_then(|k| {
                 netstate::note_probe(k);
-                netstate::auto_kbps(song, k)
+                if keeps_up(k) { None } else { netstate::auto_kbps(song, k) }
             }) {
                 Some(k) if !cancel.load(Ordering::Relaxed) => {
                     r.abort();
-                    (self.open_transcode(&api, song, k, cancel)?, Some(k))
+                    (self.open_transcode(&api, song, k, cancel, false)?, Some(k))
                 }
                 _ => (r, None),
             }
         } else if let Some(k) = kbps {
-            (self.open_transcode(&api, song, k, cancel)?, Some(k))
+            (self.open_transcode(&api, song, k, cancel, false)?, Some(k))
         } else {
             (net::open(&api.stream_url_at(&song.id, None), cancel.clone())?, None)
         };
         let ext = reader.ext_hint().map(str::to_string).or_else(|| song.suffix.clone());
         let transcoded = kbps.is_some() && reader.ext_hint() == Some("mp3");
+        if !transcoded {
+            netstate::note_original(song);
+        }
         let info = SourceInfo { kind: "stream", kbps: if transcoded { kbps } else { None }, format: ext.as_ref().map(|e| e.to_ascii_uppercase()) };
         Ok((Box::new(reader), ext, info))
     }
 
     /// The server's MP3 transcode of a song; the original if the server can't transcode.
-    fn open_transcode(&self, api: &crate::subsonic::Subsonic, song: &Song, kbps: u32, cancel: &Arc<AtomicBool>) -> anyhow::Result<net::NetReader> {
-        match net::open(&api.stream_url_at(&song.id, Some(kbps)), cancel.clone()) {
+    /// `background`: a fetch ahead of the queue (see `net::open_background`).
+    fn open_transcode(&self, api: &crate::subsonic::Subsonic, song: &Song, kbps: u32, cancel: &Arc<AtomicBool>, background: bool) -> anyhow::Result<net::NetReader> {
+        let open = |url: &str| if background { net::open_background(url, cancel.clone()) } else { net::open(url, cancel.clone()) };
+        match open(&api.stream_url_at(&song.id, Some(kbps))) {
             Ok(r) => Ok(r),
             Err(e) if netstate::is_unreachable(&e) => Err(e),
             Err(e) => {
                 eprintln!("transcode failed for {} ({e:#}); streaming the original", song.title);
-                net::open(&api.stream_url_at(&song.id, None), cancel.clone())
+                open(&api.stream_url_at(&song.id, None))
+            }
+        }
+    }
+
+    /// The stream fetched ahead for this song, if there's one at the quality wanted (with Auto
+    /// quality, any that has finished arriving will do). It stops reading when `cancel` is set.
+    fn take_prefetched(&self, id: &str, kbps: Option<u32>, setting: &str, cancel: &Arc<AtomicBool>) -> Option<(net::NetReader, Option<u32>)> {
+        let mut pf = self.prefetch.lock();
+        let i = pf.held.iter().position(|e| e.id == id)?;
+        let e = pf.held.remove(i);
+        let (_, done, failed) = e.reader.progress();
+        if failed || !prefetch_fits(e.kbps, kbps, setting == "auto", done) {
+            e.cancel.store(true, Ordering::Relaxed);
+            return None;
+        }
+        Some((e.reader.share(cancel.clone()), e.kbps))
+    }
+
+    /// Fetch ahead every second (see `prefetch_step`).
+    pub fn spawn_prefetcher(self: &Arc<Self>) {
+        let me = self.clone();
+        let _ = std::thread::Builder::new().name("prefetch".into()).spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            me.prefetch_step();
+        });
+    }
+
+    /// Keep the next few streamed songs in the queue downloading into memory, one at a time and
+    /// only while nothing else is downloading (a deck that's loading comes first), so playback
+    /// never waits on the network. A song added to the queue close to the top joins in; ones
+    /// moved away, removed, or already loading onto a deck are let go.
+    fn prefetch_step(&self) {
+        let setting;
+        let connected = self.api.read().is_some();
+        let want: Vec<Song> = {
+            let p = self.player.lock();
+            setting = p.settings.stream_quality.clone();
+            if !p.auto || netstate::is_offline() || !connected {
+                Vec::new()
+            } else {
+                let busy: Vec<&str> = p.deck_song.iter().flatten().map(|s| s.id.as_str())
+                    .chain([&p.preload, &p.takeover, &p.advancing].into_iter().flatten().map(|x| x.song_id.as_str()))
+                    .collect();
+                p.upcoming(PREFETCH_AHEAD).into_iter().filter(|s| !busy.contains(&s.id.as_str())).cloned().collect()
+            }
+        };
+        // Only songs that would stream: not local files or downloads.
+        let want: Vec<Song> = want
+            .into_iter()
+            .filter(|s| !s.id.starts_with("lt-") && self.local.path_of(&s.id).is_none() && self.downloads.local_path(&s.id).is_none())
+            .collect();
+        let next = {
+            let mut pf = self.prefetch.lock();
+            pf.failed.retain(|id| want.iter().any(|s| &s.id == id));
+            let mut failed = Vec::new();
+            pf.held.retain(|e| {
+                let (got, done, bad) = e.reader.progress();
+                let song = want.iter().find(|s| s.id == e.id);
+                let right_quality = song.is_some_and(|s| prefetch_fits(e.kbps, netstate::resolve(&setting, s), setting == "auto", done));
+                let keep = !bad && got <= PREFETCH_MAX_BYTES && right_quality;
+                if !keep {
+                    e.cancel.store(true, Ordering::Relaxed);
+                    if bad || got > PREFETCH_MAX_BYTES {
+                        failed.push(e.id.clone());
+                    }
+                }
+                keep
+            });
+            pf.failed.extend(failed);
+            let downloading = pf.held.iter().any(|e| !e.reader.progress().1);
+            let held: u64 = pf.held.iter().map(|e| e.reader.progress().0).sum();
+            if downloading || held > PREFETCH_BUDGET || net::foreground_busy() {
+                return;
+            }
+            // The nearest one not fetched yet.
+            let held_ids: Vec<&str> = pf.held.iter().map(|e| e.id.as_str()).collect();
+            match want.iter().find(|s| !held_ids.contains(&s.id.as_str()) && !pf.failed.contains(&s.id)) {
+                Some(s) => s.clone(),
+                None => return,
+            }
+        };
+        let Some(api) = self.api.read().clone() else { return };
+        let kbps = netstate::resolve(&setting, &next);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let opened = match kbps {
+            Some(k) => self.open_transcode(&api, &next, k, &cancel, true),
+            None => net::open_background(&api.stream_url_at(&next.id, None), cancel.clone()),
+        };
+        let mut pf = self.prefetch.lock();
+        match opened {
+            Ok(reader) => pf.held.push(Prefetched { id: next.id, kbps, reader, cancel }),
+            Err(e) => {
+                eprintln!("prefetch failed for {} ({e:#})", next.title);
+                pf.failed.insert(next.id);
             }
         }
     }
@@ -4462,6 +4637,33 @@ pub fn prepare_incoming(e: &mut Engine, a: usize, b: usize, plan: &MixPlan) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn upcoming_follows_the_queue() {
+        let song = |id: &str| Song { id: id.into(), title: id.into(), artist: None, album: None, duration: None, suffix: None, extra: Map::new() };
+        let mut p = Player::new(Settings::default());
+        p.queue = ["a", "b", "c", "d", "e"].map(song).to_vec();
+        p.index = Some(1);
+        p.repeat = Repeat::Off;
+        let ids = |p: &Player, n| p.upcoming(n).iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&p, 3), ["c", "d", "e"]);
+        // A song added right after the playing one comes up first.
+        p.queue.insert(2, song("new"));
+        assert_eq!(ids(&p, 3), ["new", "c", "d"]);
+        // Near the end: only what's left, unless the queue repeats.
+        p.index = Some(4);
+        assert_eq!(ids(&p, 3), ["e"]);
+        p.repeat = Repeat::All;
+        assert_eq!(ids(&p, 3), ["e", "a", "b"]);
+        // Repeat one plays the same song again: nothing to fetch.
+        p.repeat = Repeat::One;
+        assert!(ids(&p, 3).is_empty());
+        // Songs that failed to play are passed over.
+        p.repeat = Repeat::Off;
+        p.index = Some(0);
+        p.bad.insert("b".into());
+        assert_eq!(ids(&p, 2), ["new", "c"]);
+    }
+
     #[test]
     fn old_tempo_cache_is_reanalysed() {
         let old = |v: u32| TrackInfo { v, bpm: Some(128.0), offset: 0.25, key: Some((9, true)) };

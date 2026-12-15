@@ -3,7 +3,7 @@
 //! network.
 
 use std::io::{self, Read, Seek, SeekFrom};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,10 +36,46 @@ pub struct NetReader {
     buf: Arc<NetBuf>,
     pos: u64,
     trace: Option<std::time::Instant>,
+    /// This reader's own cancel flag, for a reader handed a download that something else
+    /// started (see `share`): stops the reader, not the download.
+    stop: Option<Arc<AtomicBool>>,
+}
+
+/// Downloads something is waiting on right now (a deck loading), as opposed to background
+/// fetches ahead of the queue, which hold off while there are any.
+static FOREGROUND: AtomicUsize = AtomicUsize::new(0);
+
+/// Is a download that something is waiting on in progress?
+pub fn foreground_busy() -> bool {
+    FOREGROUND.load(Ordering::Relaxed) > 0
+}
+
+struct Busy;
+impl Busy {
+    fn new() -> Self {
+        FOREGROUND.fetch_add(1, Ordering::Relaxed);
+        Busy
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        FOREGROUND.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Start downloading `url`. Returns once response headers have arrived.
 pub fn open(url: &str, cancelled: Arc<AtomicBool>) -> anyhow::Result<NetReader> {
+    open_with(url, cancelled, false)
+}
+
+/// `open`, for a fetch ahead of time that nothing is waiting on yet: it doesn't count as busy
+/// (see `foreground_busy`).
+pub fn open_background(url: &str, cancelled: Arc<AtomicBool>) -> anyhow::Result<NetReader> {
+    open_with(url, cancelled, true)
+}
+
+fn open_with(url: &str, cancelled: Arc<AtomicBool>, background: bool) -> anyhow::Result<NetReader> {
+    let busy = (!background).then(Busy::new);
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(None)
@@ -76,9 +112,15 @@ pub fn open(url: &str, cancelled: Arc<AtomicBool>) -> anyhow::Result<NetReader> 
     });
     let writer = buf.clone();
     let started = std::time::Instant::now();
+    // An original file arrives as fast as the link allows: it measures the link. A transcode
+    // goes at the server's pace, so it only shows the link is at least that fast.
+    let original = url.contains("format=raw");
+    let meter = original.then(crate::netstate::metered);
     std::thread::Builder::new()
         .name("net-fetch".into())
         .spawn(move || {
+            let _busy = busy;
+            let meter = meter;
             let mut chunk = vec![0u8; 64 * 1024];
             loop {
                 if writer.cancelled.load(Ordering::Relaxed) || writer.aborted.load(Ordering::Relaxed) {
@@ -94,10 +136,17 @@ pub fn open(url: &str, cancelled: Arc<AtomicBool>) -> anyhow::Result<NetReader> 
                             s.done = true;
                             s.data.len() as u64
                         };
-                        crate::netstate::record_throughput(got, started.elapsed().as_secs_f64());
+                        if meter.is_none() {
+                            crate::netstate::record_throughput(got, started.elapsed().as_secs_f64());
+                        }
                         break;
                     }
-                    Ok(n) => writer.state.lock().data.extend_from_slice(&chunk[..n]),
+                    Ok(n) => {
+                        writer.state.lock().data.extend_from_slice(&chunk[..n]);
+                        if let Some(m) = &meter {
+                            m.add(n as u64);
+                        }
+                    }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) => {
                         crate::netstate::report_err(&anyhow::Error::new(io::Error::new(e.kind(), e.to_string())));
@@ -112,10 +161,28 @@ pub fn open(url: &str, cancelled: Arc<AtomicBool>) -> anyhow::Result<NetReader> 
             }
             writer.cond.notify_all();
         })?;
-    Ok(NetReader { info: NetInfo { content_type, started }, buf, pos: 0, trace: std::env::var_os("SKYLARK_TRACE").map(|_| std::time::Instant::now()) })
+    Ok(NetReader { info: NetInfo { content_type, started }, buf, pos: 0, trace: std::env::var_os("SKYLARK_TRACE").map(|_| std::time::Instant::now()), stop: None })
 }
 
 impl NetReader {
+    /// A new reader from the start of this one's download (which carries on as it was), that
+    /// gives up when `stop` is set.
+    pub fn share(&self, stop: Arc<AtomicBool>) -> NetReader {
+        NetReader {
+            info: NetInfo { content_type: self.info.content_type.clone(), started: self.info.started },
+            buf: self.buf.clone(),
+            pos: 0,
+            trace: self.trace,
+            stop: Some(stop),
+        }
+    }
+
+    /// Bytes downloaded so far, whether the download has ended, and whether it failed.
+    pub fn progress(&self) -> (u64, bool, bool) {
+        let s = self.buf.state.lock();
+        (s.data.len() as u64, s.done, s.error.is_some())
+    }
+
     /// How fast the stream is arriving (kbit/s): waits until `bytes` have come in, the stream
     /// ends, or `max` has passed. None when too little arrived to tell.
     pub fn probe_kbps(&self, bytes: u64, max: Duration) -> Option<f64> {
@@ -171,7 +238,7 @@ impl NetReader {
                 }
                 return Ok(len);
             }
-            if self.buf.cancelled.load(Ordering::Relaxed) {
+            if self.buf.cancelled.load(Ordering::Relaxed) || self.stop.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
                 return Err(io::Error::other("cancelled"));
             }
             self.buf.cond.wait_for(&mut s, Duration::from_millis(200));

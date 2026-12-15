@@ -4,6 +4,7 @@ import { npCovered, useEngine } from "../lib/store";
 import { themeVar } from "../lib/theme";
 import { LAMPS, useArtColors, VizCfg, VizStyle } from "../lib/viz";
 import { wantViz } from "../lib/demand";
+import { LavaLamp } from "../lib/lava";
 
 export type { VizStyle } from "../lib/viz";
 
@@ -115,15 +116,11 @@ export function Visualizer({
     const RROWS = 34, RPTS = 72;
     const ridge = new Float32Array(RROWS * RPTS);
     let ridgeAt = 0, ridgeT = 0;
-    // Lava lamp: wax blobs (position 0..1, rising speed, temperature) and a small canvas the
-    // goo is worked out on, then stretched smooth over the view.
-    const NLAVA = 9;
-    const lx = new Float32Array(NLAVA), ly = new Float32Array(NLAVA), lvy = new Float32Array(NLAVA), lt = new Float32Array(NLAVA);
-    for (let i = 0; i < NLAVA; i++) { lx[i] = 0.25 + Math.random() * 0.5; ly[i] = 0.2 + Math.random() * 0.75; lt[i] = Math.random(); }
+    // Lava lamp: the simulated lamp (see lib/lava) and a small canvas it's drawn on, then
+    // stretched smooth over the view.
+    const lava = new LavaLamp();
     const lavaC = document.createElement("canvas"), lavaX = lavaC.getContext("2d")!;
     let lavaImg: ImageData | null = null;
-    let lavaF = new Float32Array(0);
-    const bx = new Float32Array(NLAVA + 2), by = new Float32Array(NLAVA + 2), br2 = new Float32Array(NLAVA + 2), bsx = new Float32Array(NLAVA + 2);
 
     let raf = 0;
     let last = performance.now();
@@ -563,94 +560,51 @@ export function Visualizer({
           ctx.stroke();
         }
       } else if (style === "lava") {
-        // A lava lamp: wax warms at the bottom and rises, cools at the top and sinks, and blobs
-        // merge and pinch apart on the way (a metaball field). The kick turns up the heat; each
-        // blob swells with its slice of the spectrum.
+        // A lava lamp, simulated (see lib/lava): the bulb warms the pool until it lets go of a
+        // blob, which rises, cools, sinks and melts back in; blobs that meet squash and slide
+        // apart. The kick turns up the bulb; each blob swells with its slice of the spectrum.
         const t = now / 1000;
-        // Worked out at up to 420 px across (each blob only touches the pixels it reaches), then
-        // stretched smooth over the view.
-        const LW = Math.max(160, Math.min(420, Math.round(W / 2.5))), LH = Math.max(60, Math.round((LW * H) / W));
-        if (lavaC.width !== LW || lavaC.height !== LH) { lavaC.width = LW; lavaC.height = LH; lavaImg = lavaX.createImageData(LW, LH); lavaF = new Float32Array(LW * LH); }
-        const heat = 0.18 + bass * 1.4;
-        for (let b = 0; b < NLAVA; b++) {
-          if (ly[b] > 0.78) lt[b] = Math.min(1, lt[b] + dt * heat);
-          else if (ly[b] < 0.3) lt[b] = Math.max(0, lt[b] - dt * 0.3);
-          // Warm wax (t > .5) floats up (y shrinks), cool wax sinks.
-          lvy[b] += (0.5 - lt[b]) * 0.22 * dt;
-          lvy[b] *= 1 - dt * 0.7;
-          lvy[b] = Math.max(-0.16, Math.min(0.16, lvy[b]));
-          ly[b] += lvy[b] * dt * (0.7 + bass * 1.2);
-          if (ly[b] < 0.04) { ly[b] = 0.04; lvy[b] = Math.abs(lvy[b]) * 0.3; }
-          if (ly[b] > 0.97) { ly[b] = 0.97; lvy[b] = -Math.abs(lvy[b]) * 0.3; }
-          lx[b] = Math.max(0.15, Math.min(0.85, lx[b] + Math.sin(t * 0.27 + b * 1.9) * dt * 0.018));
-          const from = Math.floor((b / NLAVA) * bands * 0.8), to = Math.max(from + 1, Math.floor(((b + 1) / NLAVA) * bands * 0.8));
-          let g = 0;
-          for (let k = from; k < to; k++) g += level[k];
-          g /= to - from;
-          // Size on screen (radius, in lamp pixels); the field reaches a bit further so neighbours
-          // reach out and merge.
-          const rr = (0.035 + (b % 3) * 0.01 + g * 0.035) * LW;
-          bx[b] = lx[b] * LW; by[b] = ly[b] * LH; br2[b] = (rr / 0.61) ** 2; bsx[b] = 1;
-        }
-        // The pool of wax at the bottom and a little at the top, wide and flat.
-        const poolR = LH * (0.16 + bass * 0.03), capR = LH * 0.07;
-        bx[NLAVA] = LW / 2; by[NLAVA] = LH * 1.08; br2[NLAVA] = (poolR / 0.61) ** 2; bsx[NLAVA] = poolR / (LW * 0.6);
-        bx[NLAVA + 1] = LW / 2; by[NLAVA + 1] = -LH * 0.03; br2[NLAVA + 1] = (capR / 0.61) ** 2; bsx[NLAVA + 1] = capR / (LW * 0.3);
-        // A lamp colourway: its wax, lit brighter in the middle, in its coloured liquid.
+        // Worked out at up to 360 px across (or 360 tall, in a tall view), then stretched smooth
+        // over the view.
+        const big = Math.max(W, H), LS = Math.max(140, Math.min(360, Math.round(big / 2.5))) / big;
+        const LW = Math.max(40, Math.round(W * LS)), LH = Math.max(40, Math.round(H * LS));
+        if (lavaC.width !== LW || lavaC.height !== LH) { lavaC.width = LW; lavaC.height = LH; lavaImg = lavaX.createImageData(LW, LH); }
+        // A new shape of lamp (the view resized a lot): start it again.
+        const aspect = LH / LW;
+        if (!lava.aspect || Math.abs(aspect / lava.aspect - 1) > 0.12) lava.reset(aspect);
+        lava.step(dt, 1 + bass * 1.5);
+        // A lamp colourway: its wax, lit brighter where it's thick, in its coloured liquid.
         const lamp = o.lamp ? LAMPS.find((l) => l[0] === o.lamp) : undefined;
         const waxRgb = lamp ? toRgb(lamp[1]) : null;
         const edge = waxRgb ?? toRgb(colorAt(t * 0.02 % 1) ?? ca);
         // Thick wax glows warmer and brighter where the bulb shines through it.
         const core: Rgb = waxRgb ? [waxRgb[0] + (255 - waxRgb[0]) * 0.3, waxRgb[1] + (225 - waxRgb[1]) * 0.3, waxRgb[2] + (160 - waxRgb[2]) * 0.3] : toRgb(colorAt((t * 0.02 + 0.15) % 1) ?? cb);
+        // A dark room: a near-black wall behind the lamp, so only the lamp itself gives light.
+        ctx.fillStyle = "rgba(6, 5, 8, 0.9)";
+        ctx.fillRect(0, 0, W, H);
         if (lamp) {
-          // The liquid: brightest over the bulb at the bottom, darker up top.
+          // The liquid: lit by the bulb at the bottom, fading to almost nothing up top.
           const liq = toRgb(lamp[2]);
           const lg = ctx.createLinearGradient(0, 0, 0, H);
-          lg.addColorStop(0, `rgba(${liq[0] * 0.35}, ${liq[1] * 0.35}, ${liq[2] * 0.35}, 0.85)`);
-          lg.addColorStop(1, `rgba(${liq[0]}, ${liq[1]}, ${liq[2]}, ${0.85 + bass * 0.15})`);
+          lg.addColorStop(0, `rgba(${liq[0] * 0.08}, ${liq[1] * 0.08}, ${liq[2] * 0.08}, 0.9)`);
+          lg.addColorStop(0.6, `rgba(${liq[0] * 0.2}, ${liq[1] * 0.2}, ${liq[2] * 0.2}, 0.9)`);
+          lg.addColorStop(1, `rgba(${liq[0] * 0.45}, ${liq[1] * 0.45}, ${liq[2] * 0.45}, ${0.9 + bass * 0.1})`);
           ctx.fillStyle = lg;
           ctx.fillRect(0, 0, W, H);
         }
-        const d = lavaImg!.data;
-        const NB = NLAVA + 2;
-        // Each blob's pull fades to nothing at its reach ((1 - d²/R²)³), so blobs stay apart
-        // until they're close, then bridge and merge. Added up over just the box it reaches.
-        lavaF.fill(0);
-        for (let b = 0; b < NB; b++) {
-          const R = Math.sqrt(br2[b]);
-          const rx = R / bsx[b], ry = R / 0.8; // a touch taller than wide
-          const x0 = Math.max(0, Math.floor(bx[b] - rx)), x1 = Math.min(LW - 1, Math.ceil(bx[b] + rx));
-          const y0 = Math.max(0, Math.floor(by[b] - ry)), y1 = Math.min(LH - 1, Math.ceil(by[b] + ry));
-          const inv = 1 / br2[b], sxb = bsx[b];
-          for (let y = y0; y <= y1; y++) {
-            const ddy = (y - by[b]) * 0.8, dy2 = ddy * ddy;
-            let o = y * LW + x0;
-            for (let x = x0; x <= x1; x++, o++) {
-              const ddx = (x - bx[b]) * sxb;
-              const q = (ddx * ddx + dy2) * inv;
-              if (q < 1) { const u = 1 - q; lavaF[o] += u * u * u; }
-            }
-          }
-        }
-        for (let y = 0, p = 0, o = 0; y < LH; y++) {
-          for (let x = 0; x < LW; x++, p += 4, o++) {
-            const f = lavaF[o];
-            if (f < 0.2) { d[p + 3] = 0; continue; }
-            const a = f >= 0.26 ? 1 : (f - 0.2) / 0.06;
-            const k = Math.min(1, (f - 0.26) / 0.6);
-            const m = k > 0 ? k : 0;
-            // Lit from below and inside: the edges darker, the thick middle bright.
-            const lift = 0.65 + 0.35 * (y / LH);
-            d[p] = (edge[0] + (core[0] - edge[0]) * m) * lift;
-            d[p + 1] = (edge[1] + (core[1] - edge[1]) * m) * lift;
-            d[p + 2] = (edge[2] + (core[2] - edge[2]) * m) * lift;
-            d[p + 3] = a * 255;
-          }
-        }
+        // Each blob swells a little with its own slice of the spectrum.
+        const slice = (key: number) => {
+          const n = 7, k = key % n;
+          const from = Math.floor((k / n) * bands * 0.8), to = Math.max(from + 1, Math.floor(((k + 1) / n) * bands * 0.8));
+          let g = 0;
+          for (let i = from; i < to; i++) g += level[i];
+          return g / (to - from);
+        };
+        lava.draw(lavaImg!, edge, core, slice);
         lavaX.putImageData(lavaImg!, 0, 0);
         // The lamp's glow behind, from the bulb at the bottom.
-        const glow = ctx.createRadialGradient(W / 2, H * 1.05, 0, W / 2, H * 1.05, H * (0.9 + bass * 0.3));
-        glow.addColorStop(0, `rgba(${edge[0]}, ${edge[1]}, ${edge[2]}, ${0.22 + bass * 0.25})`);
+        const glow = ctx.createRadialGradient(W / 2, H * 1.05, 0, W / 2, H * 1.05, H * (0.7 + bass * 0.2));
+        glow.addColorStop(0, `rgba(${edge[0]}, ${edge[1]}, ${edge[2]}, ${0.12 + bass * 0.14})`);
         glow.addColorStop(1, "transparent");
         ctx.fillStyle = glow;
         ctx.fillRect(0, 0, W, H);
