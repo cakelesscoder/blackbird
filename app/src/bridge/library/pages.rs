@@ -585,7 +585,9 @@ fn artist_at(i: usize) -> Option<ArtistC> {
 
 // ---------------------------------------------------------------- album / playlist / artist pages
 
-fn quality(songs: &[T]) -> String {
+/// The album's quality badge: tier (0 lossy, 1 lossless, 2 hi-res; the lowest format sets
+/// it) and the label beside it ("FLAC 24-bit · 192 kHz"). Tier -1: nothing to show.
+fn quality(songs: &[T]) -> (i32, String) {
     const LOSSLESS: [&str; 11] = ["flac", "alac", "wav", "aiff", "aif", "ape", "wv", "dsf", "dff", "tta", "shn"];
     let mut by: Vec<(String, Vec<&T>)> = Vec::new();
     for s in songs {
@@ -599,7 +601,7 @@ fn quality(songs: &[T]) -> String {
         }
     }
     if by.is_empty() {
-        return String::new();
+        return (-1, String::new());
     }
     by.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
     let mut tier = 2;
@@ -629,9 +631,8 @@ fn quality(songs: &[T]) -> String {
             });
         }
     }
-    let tier_name = ["LOSSY", "LOSSLESS", "HI-RES"][tier];
     let label = if labels.len() == 1 { labels[0].clone() } else { format!("Mixed · {}", labels.iter().map(|l| l.split(' ').next().unwrap_or("")).collect::<Vec<_>>().join(" / ")) };
-    format!("{tier_name}  {label}")
+    (tier, label)
 }
 
 fn detail_start(kind: &str, id: &str) {
@@ -645,6 +646,7 @@ fn detail_start(kind: &str, id: &str) {
         d.set_albums(0);
         d.set_tracks(0);
         d.set_quality("".into());
+        d.set_quality_tier(-1);
         d.set_info("".into());
         d.set_artist("".into());
         d.set_artist_id("".into());
@@ -728,7 +730,9 @@ fn load_album(id: &str) {
                 d.set_artist(a.get("artist").and_then(Value::as_str).unwrap_or("").into());
                 d.set_artist_id(a.get("artistId").and_then(Value::as_str).unwrap_or("").into());
                 d.set_info([year, plural(songs.len(), "track", "tracks"), fmt_duration(dur)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ").into());
-                d.set_quality(quality(&songs).into());
+                let (tier, label) = quality(&songs);
+                d.set_quality_tier(tier);
+                d.set_quality(label.into());
                 d.set_starred(a.get("starred").is_some_and(|x| !x.is_null()));
                 d.set_tracks(songs.len() as i32);
                 let cover = a.get("coverArt").and_then(Value::as_str).unwrap_or("").to_string();
