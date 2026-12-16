@@ -1,0 +1,314 @@
+// The track browser under the decks: the queue, or search results, to drag onto a deck.
+// (DJ-specific: a compact list built for loading decks. The general queue panel lives in
+// queue/; the two could share a row component later.)
+
+import { Theme } from "../theme.slint";
+import { ListView } from "std-widgets.slint";
+import { Dj, DjRow } from "state.slint";
+import { Pill, Seg, DeckChip } from "controls.slint";
+
+// Put inside anything that accepts a dragged track: highlights while a drag is over it and
+// tells the view where the drop would land (`target`: 0 / 1 = deck, 100 + n = sampler pad n).
+export component DropSpot inherits Rectangle {
+    in property <int> target;
+    in property <color> tint: Theme.accent;
+    property <bool> over: Dj.dragging && Dj.drag-x >= self.absolute-position.x && Dj.drag-x < self.absolute-position.x + self.width && Dj.drag-y >= self.absolute-position.y && Dj.drag-y < self.absolute-position.y + self.height;
+    changed over => {
+        if self.over {
+            Dj.drag-target = self.target;
+        } else if Dj.drag-target == self.target {
+            Dj.drag-target = -1;
+        }
+    }
+    border-radius: Theme.radius-sm;
+    border-width: Dj.dragging ? (over ? 2px : 1px) : 0;
+    border-color: over ? tint : tint.with-alpha(0.45);
+    background: over ? tint.with-alpha(0.12) : transparent;
+}
+
+component TrackLine inherits Rectangle {
+    in property <DjRow> item;
+    in property <int> tab;
+    in property <int> idx;
+    property <length> sx;
+    property <length> sy;
+    property <bool> armed;
+    callback menu(length, length);
+    height: 40px;
+    border-radius: 6px;
+    background: item.current ? Theme.accent-soft : ta.has-hover ? Theme.panel-3.with-alpha(0.6) : transparent;
+    init => { Dj.row-shown(root.tab, root.idx); }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 10px;
+        spacing: 10px;
+        Rectangle {
+            y: (parent.height - 28px) / 2;
+            width: 28px;
+            height: 28px;
+            border-radius: 4px;
+            background: Theme.panel-3;
+            clip: true;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.item.cover;
+                image-fit: cover;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 60px;
+            HorizontalLayout {
+                spacing: 6px;
+                if root.item.deck >= 0: DeckChip { deck: root.item.deck; size: 14px; y: 2px; }
+                Text {
+                    text: root.item.title;
+                    color: root.item.current ? Theme.accent : root.item.played ? Theme.text-dim : Theme.text;
+                    font-size: Theme.fs * 0.95;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+            Text {
+                text: root.item.artist;
+                color: Theme.text-faint;
+                font-size: Theme.fs-small;
+                overflow: elide;
+            }
+        }
+        Text {
+            width: 34px;
+            text: root.item.bpm;
+            color: Theme.text-faint;
+            font-size: Theme.fs-tiny;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 30px;
+            if root.item.key-code != "": Rectangle {
+                y: (parent.height - 16px) / 2;
+                height: 16px;
+                border-radius: 4px;
+                background: root.item.key-color;
+                Text { text: root.item.key-code; color: #0b0b10; font-size: Theme.fs-tiny; font-weight: 800; }
+            }
+        }
+        Text {
+            width: 40px;
+            text: root.item.dur;
+            color: Theme.text-faint;
+            font-size: Theme.fs-small;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: Dj.dragging ? grabbing : pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.sx = self.mouse-x;
+                root.sy = self.mouse-y;
+                root.armed = true;
+            } else if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                root.menu(self.mouse-x, self.mouse-y);
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && e.button == PointerEventButton.left {
+                root.armed = false;
+                if Dj.dragging {
+                    Dj.dragging = false;
+                    if e.kind == PointerEventKind.up && Dj.drag-target >= 0 {
+                        Dj.load(root.tab, root.idx, Dj.drag-target);
+                    }
+                    Dj.drag-target = -1;
+                }
+            }
+        }
+        moved => {
+            if root.armed && self.pressed {
+                if !Dj.dragging && (abs(self.mouse-x - root.sx) > 6px || abs(self.mouse-y - root.sy) > 6px) {
+                    Dj.drag-title = root.item.title;
+                    Dj.drag-target = -1;
+                    Dj.dragging = true;
+                }
+                if Dj.dragging {
+                    Dj.drag-x = root.absolute-position.x + self.mouse-x;
+                    Dj.drag-y = root.absolute-position.y + self.mouse-y;
+                }
+            }
+        }
+        double-clicked => { Dj.play-row(root.tab, root.idx); }
+    }
+}
+
+export component Browser inherits Rectangle {
+    property <int> menu-idx;
+    property <length> menu-x;
+    property <length> menu-y;
+    background: Theme.glass-2;
+    border-radius: Theme.radius-sm;
+    clip: true;
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 8px;
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 10px;
+            Seg {
+                item-height: 24px;
+                font-size: Theme.fs-small;
+                pad-x: 11px;
+                items: ["Queue", "Search"];
+                selected: Dj.browser-tab;
+                select(i) => { Dj.browser-tab = i; }
+            }
+            Rectangle {
+                max-width: 320px;
+                horizontal-stretch: 1;
+                height: 28px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 14px;
+                background: Theme.glass-3;
+                border-width: 1px;
+                border-color: q.has-focus ? Theme.accent : Theme.border;
+                Text {
+                    x: 11px;
+                    text: "⌕";
+                    font-size: Theme.fs;
+                    color: Theme.text-faint;
+                }
+                if q.text == "": Text {
+                    x: 30px;
+                    text: "Find a track to load…";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-small;
+                }
+                q := TextInput {
+                    x: 30px;
+                    width: parent.width - 40px;
+                    color: Theme.text;
+                    font-size: Theme.fs-small;
+                    vertical-alignment: center;
+                    single-line: true;
+                    edited => {
+                        if self.text != "" {
+                            Dj.browser-tab = 1;
+                        }
+                        Dj.search(self.text);
+                    }
+                }
+            }
+            Text {
+                text: "Drag onto a deck, or right-click → Load to A / B";
+                color: Theme.text-faint;
+                font-size: Theme.fs-small;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+        if Dj.browser-tab == 0: HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-bottom: 4px;
+            spacing: 2px;
+            Text {
+                text: Dj.queue-summary;
+                color: Theme.text-dim;
+                font-size: Theme.fs-small;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            for a in [{ k: "replan", l: "Replan", t: "Re-plan the rest of the queue into one smooth running order" }, { k: "shuffle", l: "Shuffle rest", t: "Shuffle the songs after the one playing" }, { k: "clear-played", l: "Clear played", t: "Take the songs already played out of the queue" }, { k: "clear", l: "Clear", t: "Empty the queue" }]: Pill {
+                text: a.l;
+                tip: a.t;
+                outline: false;
+                fill: transparent;
+                pad-x: 8px;
+                clicked => { Dj.queue-action(a.k); }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            if Dj.browser-tab == 0 && Dj.queue.length == 0: Text {
+                text: "The queue is empty. Search for a track above, or add some from the library.";
+                color: Theme.text-faint;
+                font-size: Theme.fs-small;
+            }
+            if Dj.browser-tab == 1 && Dj.results.length == 0: Text {
+                text: Dj.search-note;
+                color: Theme.text-faint;
+                font-size: Theme.fs-small;
+            }
+            if Dj.browser-tab == 0: ListView {
+                for r[i] in Dj.queue: TrackLine {
+                    item: r;
+                    tab: 0;
+                    idx: i;
+                    menu(x, y) => {
+                        root.menu-idx = i;
+                        root.menu-x = self.absolute-position.x - root.absolute-position.x + x;
+                        root.menu-y = self.absolute-position.y - root.absolute-position.y + y;
+                        menu.show();
+                    }
+                }
+            }
+            if Dj.browser-tab == 1: ListView {
+                for r[i] in Dj.results: TrackLine {
+                    item: r;
+                    tab: 1;
+                    idx: i;
+                    menu(x, y) => {
+                        root.menu-idx = i;
+                        root.menu-x = self.absolute-position.x - root.absolute-position.x + x;
+                        root.menu-y = self.absolute-position.y - root.absolute-position.y + y;
+                        menu.show();
+                    }
+                }
+            }
+        }
+    }
+    menu := PopupWindow {
+        x: root.menu-x;
+        y: min(root.menu-y, root.height - 110px);
+        width: 170px;
+        height: mcol.preferred-height;
+        close-policy: PopupClosePolicy.close-on-click-outside;
+        Rectangle {
+            background: Theme.panel-solid;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000070;
+            drop-shadow-offset-y: 8px;
+        }
+        mcol := VerticalLayout {
+            padding: 4px;
+            for m[k] in [{ l: "Load to deck A", d: 0 }, { l: "Load to deck B", d: 1 }, { l: Dj.browser-tab == 0 ? "Play now" : "Play next", d: -1 }]: Rectangle {
+                height: 28px;
+                border-radius: 5px;
+                background: mta.has-hover ? Theme.panel-3 : transparent;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    spacing: 8px;
+                    if m.d >= 0: DeckChip { deck: m.d; y: (parent.height - 16px) / 2; }
+                    if m.d < 0: Text { text: "▶"; width: 16px; color: Theme.text-dim; vertical-alignment: center; horizontal-alignment: center; }
+                    Text { text: m.l; color: Theme.text; font-size: Theme.fs-small; vertical-alignment: center; }
+                }
+                mta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if m.d >= 0 {
+                            Dj.load(Dj.browser-tab, root.menu-idx, m.d);
+                        } else {
+                            Dj.play-row(Dj.browser-tab, root.menu-idx);
+                        }
+                        menu.close();
+                    }
+                }
+            }
+        }
+    }
+}

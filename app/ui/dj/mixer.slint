@@ -1,0 +1,510 @@
+// The mixer between the decks: channel strips, FX and headphone cue, beat match, crossfader,
+// the one-button mix and Auto DJ.
+
+import { Theme } from "../theme.slint";
+import { Dj, DeckCtl } from "state.slint";
+import { Pill, Seg, Knob, Fader, Meter } from "controls.slint";
+
+// A drop-down choice: the current label with ▾; click for the list.
+export component Choice inherits Rectangle {
+    in property <[string]> labels;
+    in property <[string]> tips;
+    in property <int> selected;
+    in property <string> tip;
+    in property <length> font-size: Theme.fs-tiny;
+    in property <length> list-width: 150px;
+    in property <bool> up;
+    callback select(int);
+    height: 22px;
+    preferred-width: t.preferred-width + 26px;
+    border-radius: self.height / 2;
+    background: ta.has-hover ? Theme.panel-3 : Theme.panel-2;
+    border-width: 1px;
+    border-color: Theme.border;
+    t := Text {
+        x: 9px;
+        width: parent.width - 24px;
+        text: root.labels[root.selected];
+        font-size: root.font-size;
+        font-weight: 600;
+        color: Theme.text;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - 15px;
+        text: "▾";
+        font-size: root.font-size;
+        color: Theme.text-dim;
+    }
+    ta := TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, root.tips[root.selected] != "" ? root.tips[root.selected] : root.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        mouse-cursor: pointer;
+        clicked => { pop.show(); }
+    }
+    pop := PopupWindow {
+        x: 0;
+        y: root.up ? -self.height - 4px : root.height + 4px;
+        width: root.list-width;
+        height: body.preferred-height;
+        Rectangle {
+            background: Theme.panel-solid;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000070;
+            drop-shadow-offset-y: 8px;
+        }
+        body := VerticalLayout {
+            padding: 4px;
+            for l[i] in root.labels: Rectangle {
+                height: 26px;
+                border-radius: 5px;
+                background: ita.has-hover ? Theme.panel-3 : i == root.selected ? Theme.accent-soft : transparent;
+                Text {
+                    x: 8px;
+                    text: l;
+                    font-size: Theme.fs-small;
+                    color: i == root.selected ? Theme.accent : Theme.text;
+                }
+                ita := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.select(i); }
+                }
+            }
+        }
+    }
+}
+
+component Channel inherits HorizontalLayout {
+    in property <int> deck;
+    in property <float> mx: 1;
+    property <DeckCtl> ctl: Dj.ctl[deck];
+    property <color> dcol: Theme.deck-color(deck);
+    spacing: 6px * mx;
+    // Knobs on the outside, fader towards the middle.
+    if root.deck == 1: HorizontalLayout {
+        spacing: 4px;
+        Fader {
+            vertical: true;
+            width: 22px;
+            value: root.ctl.volume;
+            color: root.dcol;
+            tip: "Channel volume (double-click for full)";
+            moved(v) => { Dj.deck-set(root.deck, "volume", v); }
+            reset => { Dj.deck-set(root.deck, "volume", 1); }
+        }
+        Meter { width: 5px * root.mx; level: Dj.level-b; hot: Dj.clip-b; }
+    }
+    VerticalLayout {
+        spacing: 1px * root.mx;
+        alignment: start;
+        Knob { size: 30px * root.mx; label: "GAIN"; value: root.ctl.gain; color: root.dcol; bipolar: true; moved(v) => { Dj.deck-set(root.deck, "gain", v); } }
+        Knob { size: 30px * root.mx; label: "HI"; value: root.ctl.hi; color: root.dcol; bipolar: true; tip: "High EQ (turn all the way down to kill)"; moved(v) => { Dj.deck-set(root.deck, "high", v); } }
+        Knob { size: 30px * root.mx; label: "MID"; value: root.ctl.mid; color: root.dcol; bipolar: true; moved(v) => { Dj.deck-set(root.deck, "mid", v); } }
+        Knob { size: 30px * root.mx; label: "LOW"; value: root.ctl.low; color: root.dcol; bipolar: true; tip: "Low EQ (turn all the way down to kill the bass)"; moved(v) => { Dj.deck-set(root.deck, "low", v); } }
+        Knob { size: 30px * root.mx; label: "FILTER"; value: root.ctl.filter; color: root.dcol; bipolar: true; tip: "Filter: left = low-pass, right = high-pass. Double-click to centre."; moved(v) => { Dj.deck-set(root.deck, "filter", v); } }
+    }
+    if root.deck == 0: HorizontalLayout {
+        spacing: 4px;
+        Meter { width: 5px * root.mx; level: Dj.level-a; hot: Dj.clip-a; }
+        Fader {
+            vertical: true;
+            width: 22px;
+            value: root.ctl.volume;
+            color: root.dcol;
+            tip: "Channel volume (double-click for full)";
+            moved(v) => { Dj.deck-set(root.deck, "volume", v); }
+            reset => { Dj.deck-set(root.deck, "volume", 1); }
+        }
+    }
+}
+
+component Fx inherits HorizontalLayout {
+    in property <int> deck;
+    in property <float> mx: 1;
+    property <DeckCtl> ctl: Dj.ctl[deck];
+    property <color> dcol: Theme.deck-color(deck);
+    spacing: 6px;
+    alignment: start;
+    if root.deck == 0: Knob {
+        size: 26px * root.mx;
+        label: "ECHO";
+        value: root.ctl.echo;
+        default-value: 0;
+        color: root.dcol;
+        tip: "Echo amount (synced to the beat). Turn it up, then pull the fader down for an echo-out.";
+        moved(v) => { Dj.deck-set(root.deck, "echo", v); }
+    }
+    VerticalLayout {
+        alignment: center;
+        Pill {
+            height: 16px;
+            pad-x: 5px;
+            radius: 4px;
+            text: root.ctl.echo-label;
+            font-size: 9px;
+            weight: 800;
+            fill: Theme.panel-3;
+            outline: false;
+            tip: "Echo time in beats";
+            clicked => {
+                Dj.deck-set(root.deck, "echo_beats", root.ctl.echo-beats < 0.3 ? 0.5 : root.ctl.echo-beats < 0.6 ? 0.75 : root.ctl.echo-beats < 0.9 ? 1 : root.ctl.echo-beats < 1.5 ? 2 : 0.25);
+            }
+        }
+    }
+    Knob {
+        size: 26px * root.mx;
+        label: "VERB";
+        value: root.ctl.reverb;
+        default-value: 0;
+        color: root.dcol;
+        tip: "Reverb amount";
+        moved(v) => { Dj.deck-set(root.deck, "reverb", v); }
+    }
+    if root.deck == 1: Knob {
+        size: 26px * root.mx;
+        label: "ECHO";
+        value: root.ctl.echo;
+        default-value: 0;
+        color: root.dcol;
+        tip: "Echo amount (synced to the beat). Turn it up, then pull the fader down for an echo-out.";
+        moved(v) => { Dj.deck-set(root.deck, "echo", v); }
+    }
+}
+
+component Pfl inherits Pill {
+    in property <int> deck;
+    height: 22px;
+    radius: 5px;
+    pad-x: 8px;
+    text: "🎧 " + (deck == 0 ? "A" : "B");
+    font-size: Theme.fs-tiny;
+    weight: 700;
+    on: Dj.ctl[deck].pfl;
+    on-bg: Theme.deck-color(deck);
+    on-fg: Theme.deck-text(deck);
+    fill: Theme.panel-3;
+    outline: false;
+    tip: "Headphone cue for deck " + (deck == 0 ? "A" : "B") + ": hear it in your cue ear before the crowd does";
+    clicked => { Dj.deck-set(deck, "pfl", Dj.ctl[deck].pfl ? 0 : 1); }
+}
+
+component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.border;
+}
+
+export component Mixer inherits Rectangle {
+    in property <float> mx: 1;
+    in property <bool> compact;
+    property <bool> extra: !compact || Dj.mx-more;
+    background: Theme.glass-2;
+    border-radius: Theme.radius-sm;
+    VerticalLayout {
+        padding: 8px * root.mx;
+        padding-left: 12px * root.mx;
+        padding-right: 12px * root.mx;
+        spacing: 6px * root.mx;
+        HorizontalLayout {
+            alignment: space-around;
+            Channel { deck: 0; mx: root.mx; }
+            Channel { deck: 1; mx: root.mx; }
+        }
+        if root.compact: HorizontalLayout {
+            alignment: center;
+            Pill {
+                height: 18px;
+                text: "FX & cue " + (Dj.mx-more ? "▴" : "▾");
+                font-size: 9px;
+                weight: 800;
+                on: Dj.mx-more;
+                on-bg: Theme.panel-3;
+                on-fg: Theme.text;
+                fill: Theme.panel-3;
+                outline: false;
+                clicked => { Dj.set-mx-more(!Dj.mx-more); }
+            }
+        }
+        if root.extra: HorizontalLayout {
+            spacing: 6px;
+            Fx { deck: 0; mx: root.mx; }
+            Text {
+                text: "FX";
+                font-size: 8.5px;
+                font-weight: 800;
+                letter-spacing: 1px;
+                color: Theme.text-faint;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Fx { deck: 1; mx: root.mx; }
+        }
+        if root.extra: HorizontalLayout {
+            spacing: 6px;
+            Pfl { deck: 0; }
+            Rectangle { horizontal-stretch: 1; }
+            Pill {
+                height: 22px;
+                text: "Split cue " + (Dj.cue-split ? "on" : "off");
+                on: Dj.cue-split;
+                font-size: Theme.fs-tiny;
+                tip: "Split cue for one pair of earphones: LEFT ear = what the crowd hears (master), RIGHT ear = decks with 🎧 on";
+                clicked => { Dj.set-cue-mode(!Dj.cue-split, Dj.cue-volume); }
+            }
+            if Dj.cue-split: Knob {
+                size: 22px;
+                value: Dj.cue-volume / 1.2;
+                default-value: 0.8 / 1.2;
+                tip: "Cue volume";
+                moved(v) => { Dj.set-cue-mode(true, v * 1.2); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Pfl { deck: 1; }
+        }
+        Divider { }
+        // Beat match: tempo difference and phase.
+        VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Text {
+                    text: Dj.bm-text;
+                    font-size: Theme.fs-tiny;
+                    color: Theme.text-dim;
+                }
+                if Dj.bm-locked: Text {
+                    text: "IN SYNC";
+                    font-size: Theme.fs-tiny;
+                    font-weight: 800;
+                    letter-spacing: 0.6px;
+                    color: Theme.ok;
+                }
+            }
+            Rectangle {
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.glass-3;
+                Rectangle {
+                    x: (parent.width - 2px) / 2;
+                    y: -2px;
+                    width: 2px;
+                    height: parent.height + 4px;
+                    background: Theme.text-faint;
+                }
+                if Dj.bm-phase-on: Rectangle {
+                    x: parent.width * (0.5 + Dj.bm-phase) - 4px;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Dj.bm-locked ? Theme.ok : Theme.accent2;
+                    drop-shadow-blur: Dj.bm-locked ? 8px : 0;
+                    drop-shadow-color: Theme.ok;
+                }
+            }
+        }
+        // Crossfader.
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "A"; font-size: Theme.fs-tiny; font-weight: 800; color: Theme.text-faint; vertical-alignment: center; }
+            Fader {
+                height: 20px;
+                horizontal-stretch: 1;
+                minimum: -1;
+                maximum: 1;
+                center: true;
+                value: Dj.xf;
+                track-size: 6px * root.mx;
+                thumb-long: 20px * root.mx;
+                track: @linear-gradient(90deg, Theme.accent 0%, Theme.panel-3 40%, Theme.panel-3 60%, Theme.accent2 100%);
+                show-fill: false;
+                color: Theme.text;
+                tip: "Crossfader (double-click to centre)";
+                moved(v) => { Dj.set-xf(v); }
+                reset => { Dj.set-xf(0); }
+            }
+            Text { text: "B"; font-size: Theme.fs-tiny; font-weight: 800; color: Theme.text-faint; vertical-alignment: center; }
+        }
+        Divider { }
+        // Mix button / progress.
+        if Dj.mixing: VerticalLayout {
+            spacing: 3px;
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.panel-3;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * Dj.mix-progress;
+                    background: @linear-gradient(90deg, Theme.accent 0%, Theme.accent2 100%);
+                }
+            }
+            Text {
+                text: "Mixing into " + (Dj.mixing-to == 0 ? "A" : "B") + "… " + Math.round(Dj.mix-progress * 100) + "%";
+                font-size: Theme.fs-small;
+                color: Theme.text;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Pill {
+                    text: "Cancel";
+                    outline: false;
+                    fill: transparent;
+                    tip: "Stop the automatic mix where it is";
+                    clicked => { Dj.mix-cancel(); }
+                }
+            }
+        }
+        if !Dj.mixing: VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                // Both playing: either could be the one to keep.
+                if Dj.playing[0] && Dj.playing[1]: Pill {
+                    text: "◂ Mix A";
+                    on: true;
+                    tip: "Both decks are playing: mix across into A (B fades out)";
+                    clicked => { Dj.mix-to(0); }
+                }
+                if Dj.playing[0] && Dj.playing[1]: Pill {
+                    text: "Mix B ▸";
+                    on: true;
+                    on-bg: Theme.accent2;
+                    on-fg: Theme.accent2-text;
+                    tip: "Both decks are playing: mix across into B (A fades out)";
+                    clicked => { Dj.mix-to(1); }
+                }
+                if !(Dj.playing[0] && Dj.playing[1]): Pill {
+                    property <int> to: Dj.playing[0] ? 1 : Dj.playing[1] ? 0 : -1;
+                    text: to < 0 ? "Mix ▸" : "Mix ▸ " + (to == 0 ? "A" : "B");
+                    on: true;
+                    enabled: to >= 0 && Dj.info[to].loaded;
+                    tip: self.enabled ? "Ease both decks to " + (to == 0 ? "A" : "B") + "'s tempo, drop it on the beat and mix across over " + Dj.mix-bars + " bars" : "Play one deck and load the other to mix";
+                    clicked => { Dj.mix-to(to); }
+                }
+                Seg {
+                    items: ["4", "8", "16", "32"];
+                    tips: ["4 bars", "8 bars", "16 bars", "32 bars"];
+                    selected: Dj.mix-bars == 4 ? 0 : Dj.mix-bars == 8 ? 1 : Dj.mix-bars == 16 ? 2 : 3;
+                    select(i) => { Dj.set-mix-bars(i == 0 ? 4 : i == 1 ? 8 : i == 2 ? 16 : 32); }
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Choice {
+                    labels: ["Auto", "Bass swap", "Fade", "Filter", "Stems"];
+                    tips: ["As Auto DJ mixes: a stem blend when both tracks have stems, otherwise a bass swap", "Incoming bass stays cut until halfway, then the basslines swap on the beat", "Plain crossfade", "The outgoing track is filtered away as it fades", "On separated stems: drums and music first, vocals handed over, basslines swap halfway, old drums go last"];
+                    selected: Dj.mix-style == "bass" ? 1 : Dj.mix-style == "fade" ? 2 : Dj.mix-style == "filter" ? 3 : Dj.mix-style == "stems" ? 4 : 0;
+                    tip: "How the Mix button blends the two tracks";
+                    list-width: 140px;
+                    up: true;
+                    select(i) => { Dj.set-mix-style(i == 1 ? "bass" : i == 2 ? "fade" : i == 3 ? "filter" : i == 4 ? "stems" : "auto"); }
+                }
+                Rectangle {
+                    preferred-width: rtl.preferred-width + 20px;
+                    height: 22px;
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Rectangle {
+                            y: (parent.height - 14px) / 2;
+                            width: 14px;
+                            height: 14px;
+                            border-radius: 3px;
+                            background: Dj.restore-tempo ? Theme.accent : transparent;
+                            border-width: 1px;
+                            border-color: Dj.restore-tempo ? Theme.accent : Theme.text-faint;
+                            if Dj.restore-tempo: Text { text: "✓"; font-size: 10px; color: Theme.accent-text; }
+                        }
+                        rtl := Text {
+                            text: "↩ BPM";
+                            font-size: Theme.fs-tiny;
+                            color: rta.has-hover ? Theme.text : Theme.text-dim;
+                            vertical-alignment: center;
+                        }
+                    }
+                    rta := TouchArea {
+                        changed has-hover => { Dj.hint(self.has-hover, "After the mix, slowly bring the new track back to its own BPM (Auto DJ and Mix)", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+                        mouse-cursor: pointer;
+                        clicked => { Dj.set-restore-tempo(!Dj.restore-tempo); }
+                    }
+                }
+            }
+        }
+        Divider { }
+        // Recording and Auto DJ.
+        VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Rectangle {
+                    height: 24px;
+                    preferred-width: rec.preferred-width + 30px;
+                    border-radius: 12px;
+                    background: Dj.recording ? Theme.danger : recta.has-hover ? Theme.panel-3.brighter(0.15) : Theme.panel-3;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        spacing: 5px;
+                        alignment: center;
+                        Rectangle {
+                            y: (parent.height - 8px) / 2;
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: Dj.recording ? Theme.bg : Theme.danger;
+                            opacity: Dj.recording && Math.mod(animation-tick() / 1ms, 1000) > 500 ? 0.4 : 1;
+                        }
+                        rec := Text {
+                            text: Dj.recording ? Dj.rec-time : "REC";
+                            font-size: Theme.fs-tiny;
+                            font-weight: 800;
+                            color: Dj.recording ? Theme.bg : Theme.text-dim;
+                            vertical-alignment: center;
+                        }
+                    }
+                    recta := TouchArea {
+                        changed has-hover => { Dj.hint(self.has-hover, Dj.recording ? "Stop recording" : "Record your mix (master output) to a WAV file in Music/Skylark Recordings", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+                        mouse-cursor: pointer;
+                        clicked => { Dj.record(); }
+                    }
+                }
+                Pill {
+                    text: "Auto DJ " + (Dj.auto ? "on" : "off");
+                    on: Dj.auto;
+                    tip: "Auto DJ: the queue mixes itself using the crossfade settings. Loading a deck by hand turns it off.";
+                    clicked => { Dj.set-auto(!Dj.auto); }
+                }
+                if Dj.focus-label != "": Pill {
+                    text: Dj.focus-label + "  ✕";
+                    font-size: Theme.fs-tiny;
+                    max-width: 120px;
+                    tip: "Auto DJ's radio keeps to this mix. Click to go back to everything.";
+                    clicked => { Dj.clear-focus(); }
+                }
+            }
+            if Dj.auto: Text {
+                text: Dj.auto-what;
+                font-size: Theme.fs-tiny;
+                font-weight: 600;
+                color: Theme.text-dim;
+                horizontal-alignment: center;
+            }
+            if Dj.auto && Dj.auto-why != "": Text {
+                text: Dj.auto-why;
+                font-size: Theme.fs-tiny * 0.95;
+                color: Theme.text-faint;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: Theme.fs-tiny * 2.8;
+            }
+        }
+    }
+}

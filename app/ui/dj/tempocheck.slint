@@ -1,0 +1,202 @@
+// Rate borderline songs' tempos by ear: a clip plays with a click at one of the likely tempos,
+// and you pick the one that matches the beat. Open it with Dj.tc-start() (whole library) or,
+// from Rust, bridge::dj::tempo_check(songs). Show `TempoCheckDialog` where `Dj.tc-open` is true.
+
+import { Theme } from "../theme.slint";
+import { Dj } from "state.slint";
+import { Pill } from "controls.slint";
+
+export component TempoCheckDialog inherits Rectangle {
+    background: #00000080;
+    TouchArea { clicked => { Dj.tc-close(); } }
+    fs := FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == " " || e.text == "t" || e.text == "T" {
+                if !e.repeat { Dj.tc-tap(); }
+                return accept;
+            }
+            if e.text == Key.Return && Dj.tc-pick > 0 {
+                Dj.tc-answer(Dj.tc-pick);
+                return accept;
+            }
+            if e.text == Key.Escape {
+                Dj.tc-close();
+                return accept;
+            }
+            if e.text == "1" && Dj.tc-options.length >= 1 { Dj.tc-preview(Dj.tc-options[0].bpm); return accept; }
+            if e.text == "2" && Dj.tc-options.length >= 2 { Dj.tc-preview(Dj.tc-options[1].bpm); return accept; }
+            if e.text == "3" && Dj.tc-options.length >= 3 { Dj.tc-preview(Dj.tc-options[2].bpm); return accept; }
+            if e.text == "4" && Dj.tc-options.length >= 4 { Dj.tc-preview(Dj.tc-options[3].bpm); return accept; }
+            if e.text == "5" && Dj.tc-options.length >= 5 { Dj.tc-preview(Dj.tc-options[4].bpm); return accept; }
+            accept
+        }
+    }
+    Rectangle {
+        width: min(560px, root.width - 40px);
+        height: min(root.height - 40px, body.preferred-height);
+        background: Theme.panel-solid;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000080;
+        clip: true;
+        TouchArea { clicked => { fs.focus(); } }
+        body := VerticalLayout {
+            padding: 20px;
+            padding-left: 22px;
+            padding-right: 22px;
+            spacing: 12px;
+            Text { text: "Check tempos by ear"; font-size: Theme.fs-h1 * 0.8; font-weight: 700; color: Theme.text; }
+            if Dj.tc-status != "": Text { text: Dj.tc-status; color: Theme.text-dim; wrap: word-wrap; }
+            if Dj.tc-title != "" && !Dj.tc-done: VerticalLayout {
+                spacing: 12px;
+                Text {
+                    text: Dj.tc-count + ". Try the clicks and pick the tempo that matches the beat you'd nod your head or count along to.";
+                    color: Theme.text-dim;
+                    font-size: Theme.fs-small;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        width: 64px;
+                        height: 64px;
+                        border-radius: 8px;
+                        background: Theme.panel-3;
+                        clip: true;
+                        Image { width: parent.width; height: parent.height; source: Dj.tc-cover; image-fit: cover; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Text { text: Dj.tc-title; font-weight: 700; color: Theme.text; overflow: elide; }
+                        Text { text: Dj.tc-artist; color: Theme.text-dim; overflow: elide; }
+                        Text { text: Dj.tc-album; color: Theme.text-dim; font-size: Theme.fs-small; overflow: elide; }
+                    }
+                }
+                wave := Rectangle {
+                    height: 64px;
+                    border-radius: 6px;
+                    background: Theme.panel-2;
+                    clip: true;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: Dj.tc-wave;
+                        colorize: Theme.text-dim.with-alpha(0.55);
+                        image-fit: fill;
+                    }
+                    for c in Dj.tc-clicks: Rectangle {
+                        x: c * wave.width - 1px;
+                        width: 2px;
+                        background: Theme.accent;
+                    }
+                    if Dj.tc-ready: Rectangle {
+                        x: Dj.tc-play * wave.width - 1px;
+                        width: 2px;
+                        background: Theme.text;
+                    }
+                    if !Dj.tc-ready: Text { text: "Loading a clip…"; color: Theme.text-dim; font-size: Theme.fs-small; }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        width: 84px;
+                        height: 56px;
+                        border-radius: 10px;
+                        property <bool> hit: Dj.tc-flash > 0 && tapta.pressed;
+                        background: hit ? Theme.accent : tapta.has-hover ? Theme.panel-3 : Theme.panel-2;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        opacity: Dj.tc-ready ? 1 : 0.4;
+                        Text { text: "TAP"; font-weight: 800; letter-spacing: 1.5px; color: parent.hit ? Theme.accent-text : Theme.text; }
+                        tapta := TouchArea {
+                            enabled: Dj.tc-ready;
+                            mouse-cursor: pointer;
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                    Dj.tc-tap();
+                                }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Text { text: Dj.tc-tap-bpm; font-size: Theme.fs-h2; font-weight: 700; color: Theme.text; }
+                        Text { text: Dj.tc-tap-note; color: Theme.text-dim; font-size: Theme.fs-small; wrap: word-wrap; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for o[i] in Dj.tc-options: opt := Rectangle {
+                        height: 54px;
+                        horizontal-stretch: 1;
+                        border-radius: 8px;
+                        property <bool> on: abs(Dj.tc-pick - o.bpm) < 0.01;
+                        background: on ? Theme.accent : ota.has-hover ? Theme.panel-3 : Theme.panel-2;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        opacity: Dj.tc-ready ? 1 : 0.4;
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: Math.round(o.bpm); font-size: Theme.fs-h2; font-weight: 750; color: opt.on ? Theme.accent-text : Theme.text; horizontal-alignment: center; }
+                            Text { text: o.label; font-size: Theme.fs-tiny; color: opt.on ? Theme.accent-text : Theme.text-dim; horizontal-alignment: center; }
+                        }
+                        ota := TouchArea {
+                            enabled: Dj.tc-ready;
+                            mouse-cursor: pointer;
+                            clicked => { Dj.tc-preview(parent.on ? 0 : o.bpm); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Pill {
+                        height: 30px;
+                        text: Dj.tc-pick > 0 ? "It's " + Math.round(Dj.tc-pick) + " BPM" : "Pick a tempo above";
+                        on: true;
+                        enabled: Dj.tc-pick > 0;
+                        tip: "Enter";
+                        clicked => { Dj.tc-answer(Dj.tc-pick); }
+                    }
+                    if Dj.tc-tap-use: Pill {
+                        height: 30px;
+                        text: "Use my taps: " + Dj.tc-tap-bpm;
+                        clicked => { Dj.tc-use-taps(); }
+                    }
+                    Pill {
+                        height: 30px;
+                        text: "Can't tell";
+                        tip: "None fits, or several feel right";
+                        clicked => { Dj.tc-answer(0); }
+                    }
+                    Pill {
+                        height: 30px;
+                        text: "Skip";
+                        tip: "Leave this one out";
+                        clicked => { Dj.tc-skip(); }
+                    }
+                }
+                Text {
+                    text: "Your answer becomes this song's BPM, and the answers will be used to tune the detector.";
+                    color: Theme.text-dim;
+                    font-size: Theme.fs-small;
+                    wrap: word-wrap;
+                }
+            }
+            if Dj.tc-done: Text { text: Dj.tc-done-text; color: Theme.text; wrap: word-wrap; }
+            HorizontalLayout {
+                alignment: end;
+                Pill {
+                    height: 30px;
+                    text: Dj.tc-done ? "Close" : "Stop here";
+                    clicked => { Dj.tc-close(); }
+                }
+            }
+        }
+    }
+}

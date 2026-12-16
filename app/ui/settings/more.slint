@@ -1,0 +1,388 @@
+// Settings → Streaming & offline, Updates, Fix metadata, desktop, local music, server.
+
+import { AboutSlint, Palette } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Nav } from "../globals.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Seg, Btn, TextBtn, Input, Spinner, TipBox, Link } from "../widgets/controls.slint";
+import { Local } from "../library/state.slint";
+import { SetCard, SetRow, SetCheck, SetNote, Callout, Bar } from "parts.slint";
+import { Settings } from "state.slint";
+
+export component StreamingCard inherits SetCard {
+    title: "Streaming & offline";
+    icon: "wifi-off";
+    SetRow {
+        label: "Streaming quality";
+        tip: "Your server converts songs to MP3 on the fly when asked: less data on a slow or metered connection";
+        Seg {
+            options: [{ label: "Auto" }, { label: "Original" }, { label: "320" }, { label: "192" }, { label: "128" }, { label: "64" }];
+            current: Settings.stream-quality == "original" ? 1 : Settings.stream-quality == "320" ? 2 : Settings.stream-quality == "192" ? 3 : Settings.stream-quality == "128" ? 4 : Settings.stream-quality == "64" ? 5 : 0;
+            picked(i) => { Settings.set-str("stream-quality", ["auto", "original", "320", "192", "128", "64"][i]); }
+        }
+        Rectangle { }
+    }
+    SetNote { text: Settings.stream-note; }
+    SetRow {
+        label: "Download as";
+        Seg {
+            options: [{ label: "Original" }, { label: "High" }, { label: "Standard" }, { label: "Space saver" }];
+            current: Settings.download-quality == "320" ? 1 : Settings.download-quality == "192" ? 2 : Settings.download-quality == "128" ? 3 : 0;
+            picked(i) => { Settings.set-str("download-quality", ["original", "320", "192", "128"][i]); }
+        }
+        Rectangle { }
+    }
+    SetNote { text: Settings.download-note; }
+    SetCheck {
+        text: "Offline mode";
+        hint: "Only downloads play and the library shows what's downloaded; nothing streams. Skylark also switches to this by itself when it can't reach your server.";
+        checked: Settings.offline-forced;
+        toggled(v) => { Settings.set-bool("offline", v); }
+    }
+    HorizontalLayout {
+        alignment: end;
+        TextBtn {
+            text: "Manage downloads →";
+            clicked => { Nav.navigate("downloads"); }
+        }
+    }
+}
+
+export component UpdatesCard inherits SetCard {
+    title: "Updates";
+    icon: "refresh";
+    // The "Made with Slint" badge (Slint's royalty-free licence) follows the theme's light/dark.
+    property <bool> light: Theme.light;
+    init => { Palette.color-scheme = Theme.light ? ColorScheme.light : ColorScheme.dark; }
+    changed light => { Palette.color-scheme = self.light ? ColorScheme.light : ColorScheme.dark; }
+    SetRow {
+        label: "Version";
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: "Skylark " + (Settings.upd-version == "" ? "…" : Settings.upd-version) + (Settings.upd-up-to-date ? " · up to date" : "");
+                color: Theme.text;
+            }
+            if Settings.upd-checked != "": Text {
+                text: "Checked " + Settings.upd-checked;
+                color: Theme.text-dim;
+                font-size: Theme.fs-small;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                text: Settings.upd-checking ? "Checking…" : "Check now";
+                enabled: !Settings.upd-checking && !Settings.upd-installing;
+                clicked => { Settings.act("update-check"); }
+            }
+        }
+    }
+    SetCheck {
+        text: "Check for updates automatically";
+        hint: "At start and every six hours. Nothing installs without asking you.";
+        checked: Settings.upd-auto-check;
+        toggled(v) => { Settings.set-bool("update-auto", v); }
+    }
+    SetRow {
+        label: "Built with";
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            AboutSlint { max-height: 96px; }
+        }
+    }
+    if Settings.upd-error != "": Callout { error: true; text: Settings.upd-error; }
+    if Settings.upd-available: Rectangle {
+        border-radius: 10px;
+        background: Theme.glass-2;
+        border-width: 1px;
+        border-color: Theme.accent.transparentize(0.6);
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Skylark " + Settings.upd-latest;
+                    font-weight: 700;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: Settings.upd-latest-date + (Settings.upd-skipped ? " · skipped" : "");
+                    color: Theme.text-dim;
+                    font-size: Theme.fs-small;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if Settings.upd-latest-url != "": TextBtn {
+                    text: "Release page ↗";
+                    clicked => { Settings.act("update-page"); }
+                }
+            }
+            Rectangle {
+                height: min(260px, notes.preferred-height);
+                clip: true;
+                fl := Flickable {
+                    content-height: notes.preferred-height;
+                    notes := VerticalLayout {
+                        width: fl.width;
+                        spacing: 3px;
+                        for l in Settings.upd-notes: Text {
+                            text: l.kind == 2 ? "•  " + l.text : l.text;
+                            color: l.kind == 1 ? Theme.text : Theme.text-dim;
+                            font-weight: l.kind == 1 ? 650 : 400;
+                            font-size: Theme.fs-small;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+            if Settings.upd-cant-install != "": Callout { text: Settings.upd-cant-install; }
+            if !Settings.upd-has-asset: Callout {
+                text: "This release has no download for this system yet (the macOS build can take a few minutes after a release). Check again shortly.";
+            }
+            if Settings.upd-installing && Settings.upd-progress >= 0: VerticalLayout {
+                spacing: 4px;
+                Bar { value: Settings.upd-progress; }
+                Text { text: Settings.upd-progress-text; color: Theme.text-dim; font-size: Theme.fs-small; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Btn {
+                    accent: true;
+                    icon: "download";
+                    text: Settings.upd-installing ? "Installing…" : "Install " + Settings.upd-latest;
+                    enabled: !Settings.upd-installing && Settings.upd-has-asset && Settings.upd-cant-install == "";
+                    clicked => { Settings.act("update-install"); }
+                }
+                if !Settings.upd-skipped: Btn {
+                    text: "Skip this version";
+                    enabled: !Settings.upd-installing;
+                    clicked => { Settings.act("update-skip"); }
+                }
+                if Settings.upd-skipped: Btn {
+                    text: "Don't skip";
+                    clicked => { Settings.act("update-unskip"); }
+                }
+            }
+        }
+    }
+}
+
+export component MetaFixCard inherits SetCard {
+    title: "Fix metadata";
+    icon: "album";
+    intro: "Skylark can look your albums up on MusicBrainz and fix genres, release dates, cover art, names and track numbers in the files on your server, then have Navidrome rescan. It needs to reach the files: choose the folder Navidrome scans, as this computer sees it (the same machine, or a mounted share).";
+    SetRow {
+        label: "Music folder";
+        fi := Input {
+            horizontal-stretch: 1;
+            placeholder: "/mnt/music";
+            text: Settings.meta-folder;
+            edited(t) => { Settings.meta-folder = t; }
+            accepted(t) => { Settings.set-str("meta-folder", t); }
+            changed has-focus => {
+                if !self.has-focus {
+                    Settings.set-str("meta-folder", self.text);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                text: "Browse…";
+                icon: "folder";
+                clicked => { Settings.act("meta-browse"); }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        padding-left: 186px;
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                accent: true;
+                text: "Find albums to fix";
+                enabled: Settings.meta-folder-set;
+                clicked => { Nav.navigate("metadata"); }
+            }
+        }
+        SetNote {
+            vertical-alignment: center;
+            text: "or open any album and choose Fix metadata. Rescans need a Navidrome admin account.";
+        }
+    }
+    if Settings.meta-history.length > 0: VerticalLayout {
+        spacing: 4px;
+        Text { text: "Recent fixes"; color: Theme.text-dim; font-size: Theme.fs-small; }
+        for h in Settings.meta-history: Rectangle {
+            height: 34px;
+            border-radius: 7px;
+            background: hta.has-hover ? Theme.glass-3 : transparent;
+            hta := TouchArea { }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 4px;
+                spacing: 8px;
+                Text {
+                    text: h.album;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    max-width: 260px;
+                }
+                Text {
+                    text: h.detail;
+                    color: Theme.text-dim;
+                    font-size: Theme.fs-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        small: true;
+                        text: "Undo";
+                        tip: "Put back the tags (and cover) this fix replaced";
+                        clicked => { Settings.act-arg("meta-undo", h.id); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component DesktopCard inherits SetCard {
+    title: "Other apps & your desktop";
+    icon: "keyboard";
+    intro: "Skylark announces what it's playing to your desktop (media keys, now-playing widgets) and plays nicely with other media apps.";
+    SetRow {
+        label: "When another app plays";
+        Seg {
+            options: [{ label: "Pause Skylark" }, { label: "Lower volume" }, { label: "Keep playing" }];
+            current: Settings.other-media == "duck" ? 1 : Settings.other-media == "ignore" ? 2 : 0;
+            picked(i) => { Settings.set-str("other-media", ["pause", "duck", "ignore"][i]); }
+        }
+        Rectangle { }
+    }
+    SetCheck {
+        text: "Pause other players when Skylark starts";
+        checked: Settings.pause-others;
+        toggled(v) => { Settings.set-bool("pause-others", v); }
+    }
+    SetCheck {
+        text: "Keep the screen awake while music plays";
+        checked: Settings.inhibit-idle;
+        toggled(v) => { Settings.set-bool("inhibit-idle", v); }
+    }
+}
+
+export component LocalCard inherits SetCard {
+    title: "Local music";
+    icon: "folder";
+    intro: "Folders on this computer. Local tracks show up under Local Files and in search, and work in DJ mode.";
+    for f in Local.folders: Rectangle {
+        height: 32px;
+        border-radius: 8px;
+        background: Theme.glass-3;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 4px;
+            spacing: 8px;
+            Icon { name: "folder"; size: 14px; color: Theme.text-dim; }
+            Text {
+                text: f;
+                font-family: "Noto Sans Mono";
+                font-size: Theme.fs-small;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                TextBtn {
+                    text: "Remove";
+                    clicked => { Local.remove-folder(f); }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Btn {
+            text: "Add folder…";
+            icon: "plus";
+            small: true;
+            accent: Local.folders.length == 0;
+            clicked => { Local.add-folder(); }
+        }
+        if Local.folders.length > 0: Btn {
+            text: "Rescan";
+            icon: "refresh";
+            small: true;
+            enabled: !Local.scanning;
+            clicked => { Local.rescan(); }
+        }
+        if Local.scanning: VerticalLayout {
+            alignment: center;
+            Spinner { }
+        }
+        Text {
+            text: Local.status;
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component ServerCard inherits SetCard {
+    title: "Server";
+    icon: "music";
+    if Settings.connected: SetRow {
+        label: "Connected to";
+        Text {
+            text: Settings.session-text;
+            color: Theme.text;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                small: true;
+                danger: true;
+                text: "Sign out";
+                clicked => { Settings.act("logout"); }
+            }
+        }
+    }
+    if !Settings.connected: SetRow {
+        label: "Not connected";
+        SetNote {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            text: "Connect to a Navidrome (or other Subsonic) server to stream your whole library.";
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                small: true;
+                accent: true;
+                text: "Connect to a server…";
+                clicked => { Settings.act("connect"); }
+            }
+        }
+    }
+}

@@ -1,0 +1,438 @@
+// Settings → Appearance and Layout.
+
+import { Theme, ThemeConfig } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Seg, Btn, TextBtn, TipArea } from "../widgets/controls.slint";
+import { ColorWell } from "../widgets/colorpicker.slint";
+import { Ui } from "../shell/state.slint";
+import { SetCard, SetRow, SetCheck, SetSlider, SetNote, Callout } from "parts.slint";
+import { Settings, PresetSwatch } from "state.slint";
+
+component Swatch inherits Rectangle {
+    in property <PresetSwatch> p;
+    in property <bool> on;
+    callback clicked();
+    height: 70px;
+    border-radius: 10px;
+    background: root.p.bg;
+    border-width: 2px;
+    border-color: root.on ? root.p.accent : ta.has-hover ? root.p.text.transparentize(0.6) : Theme.border;
+    animate border-color { duration: 120ms; }
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        Rectangle {
+            height: 30px;
+            border-radius: 6px;
+            background: root.p.panel;
+            HorizontalLayout {
+                padding: 5px;
+                spacing: 4px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: end;
+                    Rectangle { width: 16px; height: 6px; border-radius: 3px; background: root.p.accent; }
+                }
+                VerticalLayout {
+                    alignment: end;
+                    Rectangle { width: 16px; height: 6px; border-radius: 3px; background: root.p.accent2; }
+                }
+            }
+        }
+        HorizontalLayout {
+            Text {
+                text: root.p.name;
+                color: root.p.text;
+                font-weight: 600;
+                font-size: Theme.fs-small;
+                vertical-alignment: center;
+            }
+            if root.on: Icon { name: "check"; size: 13px; color: root.p.accent; }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One of the 16 pywal colours.
+component WalPicker inherits Rectangle {
+    in property <int> value;
+    callback picked(int);
+    height: Math.ceil(Settings.wal-colors.length / max(1, root.per-row)) * 23px;
+    property <int> per-row: max(1, Math.floor((root.width + 3px) / 23px));
+    for c[i] in Settings.wal-colors: Rectangle {
+        x: mod(i, root.per-row) * 23px;
+        y: Math.floor(i / root.per-row) * 23px;
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        background: c;
+        border-width: 2px;
+        border-color: i == root.value ? Theme.text : wta.has-hover ? Theme.text-faint : transparent;
+        wta := TipArea {
+            text: "color" + i;
+            mouse-cursor: pointer;
+            clicked => { root.picked(i); }
+        }
+    }
+}
+
+export component AppearanceCard inherits SetCard {
+    title: "Appearance";
+    icon: "sparkle";
+    pure function pct(v: float) -> string { return Math.round(v * 100) + "%"; }
+
+    SetRow {
+        label: "Colours from";
+        Seg {
+            options: Settings.is-windows ? [{ label: "Theme" }] : [{ label: "Theme" }, { label: "Pywal" }];
+            current: ThemeConfig.source == "pywal" ? 1 : 0;
+            picked(i) => {
+                ThemeConfig.source = i == 1 ? "pywal" : "preset";
+                ThemeConfig.apply();
+                Settings.act("wal-refresh");
+            }
+        }
+        Rectangle { }
+    }
+
+    if ThemeConfig.source != "pywal": Rectangle {
+        property <int> cols: max(1, Math.floor((self.width + 8px) / 128px));
+        property <length> w: (self.width - (self.cols - 1) * 8px) / self.cols;
+        height: Math.ceil(Settings.presets.length / self.cols) * 78px - 8px;
+        for p[i] in Settings.presets: Swatch {
+            x: mod(i, parent.cols) * (parent.w + 8px);
+            y: Math.floor(i / parent.cols) * 78px;
+            width: parent.w;
+            p: p;
+            on: ThemeConfig.preset == p.name;
+            clicked => {
+                ThemeConfig.preset = p.name;
+                ThemeConfig.apply();
+            }
+        }
+    }
+
+    if ThemeConfig.source == "pywal": VerticalLayout {
+        spacing: 12px;
+        if ThemeConfig.wal-error != "": Callout { error: true; text: ThemeConfig.wal-error; }
+        if ThemeConfig.wal-error == "": SetNote {
+            text: "Following ~/.cache/wal/colors.json. Re-run wal and Skylark follows within a few seconds.";
+        }
+        if ThemeConfig.wal-error == "": SetRow {
+            label: "Accent";
+            WalPicker {
+                horizontal-stretch: 1;
+                value: ThemeConfig.wal-accent;
+                picked(i) => {
+                    ThemeConfig.wal-accent = i;
+                    ThemeConfig.accent = "";
+                    ThemeConfig.apply();
+                }
+            }
+        }
+        if ThemeConfig.wal-error == "": SetRow {
+            label: "Deck B accent";
+            VerticalLayout {
+                alignment: center;
+                Btn {
+                    small: true;
+                    text: "Auto";
+                    accent: ThemeConfig.wal-accent2 < 0;
+                    tip: "Pick the palette colour most different from the main accent";
+                    clicked => {
+                        ThemeConfig.wal-accent2 = -1;
+                        ThemeConfig.accent2 = "";
+                        ThemeConfig.apply();
+                    }
+                }
+            }
+            WalPicker {
+                horizontal-stretch: 1;
+                value: ThemeConfig.wal-accent2;
+                picked(i) => {
+                    ThemeConfig.wal-accent2 = i;
+                    ThemeConfig.accent2 = "";
+                    ThemeConfig.apply();
+                }
+            }
+        }
+        if ThemeConfig.wal-error == "": SetCheck {
+            text: "Show the wallpaper behind the panels";
+            hint: "Your pywal wallpaper, blurred, behind see-through panels.";
+            checked: ThemeConfig.wallpaper;
+            toggled(v) => {
+                ThemeConfig.wallpaper = v;
+                ThemeConfig.apply();
+            }
+        }
+        if ThemeConfig.wal-error == "" && ThemeConfig.wallpaper && !ThemeConfig.see-through: VerticalLayout {
+            spacing: 10px;
+            SetSlider {
+                label: "Wallpaper blur";
+                minimum: 0;
+                maximum: 60;
+                step: 1;
+                value: ThemeConfig.wall-blur;
+                shown: Math.round(ThemeConfig.wall-blur) + "px";
+                released(v) => {
+                    ThemeConfig.wall-blur = v;
+                    ThemeConfig.apply();
+                }
+            }
+            SetSlider {
+                label: "Wallpaper dim";
+                minimum: 0;
+                maximum: 0.9;
+                step: 0.05;
+                value: ThemeConfig.wall-dim;
+                shown: pct(ThemeConfig.wall-dim);
+                moved(v) => {
+                    ThemeConfig.wall-dim = v;
+                    ThemeConfig.apply();
+                }
+            }
+            SetSlider {
+                label: "Panel opacity";
+                minimum: 0.4;
+                maximum: 1;
+                step: 0.02;
+                value: ThemeConfig.panel-alpha;
+                shown: pct(ThemeConfig.panel-alpha);
+                moved(v) => {
+                    ThemeConfig.panel-alpha = v;
+                    ThemeConfig.apply();
+                }
+            }
+        }
+    }
+
+    SetRow {
+        label: "Accent colours";
+        VerticalLayout {
+            alignment: center;
+            ColorWell {
+                value: Theme.accent;
+                tip: "Main accent / deck A";
+                swatches: Settings.wal-colors;
+                picked(c) => { Settings.set-color("accent", c, false); }
+                done(c) => { Settings.set-color("accent", c, true); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            ColorWell {
+                value: Theme.accent2;
+                tip: "Second accent / deck B";
+                swatches: Settings.wal-colors;
+                picked(c) => { Settings.set-color("accent2", c, false); }
+                done(c) => { Settings.set-color("accent2", c, true); }
+            }
+        }
+        if ThemeConfig.accent != "" || ThemeConfig.accent2 != "": VerticalLayout {
+            alignment: center;
+            TextBtn {
+                text: "Use theme accents";
+                clicked => {
+                    ThemeConfig.accent = "";
+                    ThemeConfig.accent2 = "";
+                    ThemeConfig.apply();
+                }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+
+    if !Settings.is-mac: SetCheck {
+        text: "See-through window";
+        hint: "Show the real desktop behind Skylark (your compositor can blur it).";
+        checked: ThemeConfig.see-through;
+        enabled: ThemeConfig.see-through-supported;
+        toggled(v) => {
+            ThemeConfig.see-through = v;
+            ThemeConfig.apply();
+            Settings.act("niri-refresh");
+        }
+    }
+    if !Settings.is-mac && ThemeConfig.see-through: VerticalLayout {
+        spacing: 10px;
+        SetSlider {
+            label: "Background tint";
+            minimum: 0;
+            maximum: 0.95;
+            step: 0.05;
+            value: ThemeConfig.tint;
+            shown: pct(ThemeConfig.tint);
+            moved(v) => {
+                ThemeConfig.tint = v;
+                ThemeConfig.apply();
+            }
+        }
+        SetSlider {
+            label: "Panel opacity";
+            minimum: 0.2;
+            maximum: 1;
+            step: 0.02;
+            value: ThemeConfig.panel-alpha;
+            shown: pct(ThemeConfig.panel-alpha);
+            moved(v) => {
+                ThemeConfig.panel-alpha = v;
+                ThemeConfig.apply();
+            }
+        }
+        if Settings.niri-available: SetRow {
+            label: "Blur behind";
+            Seg {
+                options: [{ label: "Off" }, { label: "Windows behind" }, { label: "Wallpaper only" }];
+                current: Settings.niri-mode == "windows" ? 1 : Settings.niri-mode == "wallpaper" ? 2 : 0;
+                picked(i) => { Settings.set-str("niri-mode", i == 1 ? "windows" : i == 2 ? "wallpaper" : "off"); }
+            }
+            Rectangle { }
+        }
+        if Settings.niri-available: SetSlider {
+            label: "Blur strength";
+            minimum: 1;
+            maximum: 5;
+            step: 1;
+            value: ThemeConfig.blur-strength > 0 ? ThemeConfig.blur-strength : 3;
+            value-width: 80px;
+            shown: ThemeConfig.blur-strength <= 0 ? "niri's own" : ["", "Light", "Soft", "Medium", "Strong", "Heavy"][ThemeConfig.blur-strength];
+            released(v) => { Settings.set-num("niri-strength", v); }
+        }
+        if Settings.niri-available: SetNote {
+            text: "Blur is done by niri, in ~/.config/niri/skylark.kdl. niri has one blur strength for every window, so the strength also changes other apps' blur.";
+        }
+        if !Settings.niri-available: SetNote {
+            text: "To blur what's behind the window, use your desktop's blur setting for the app \"skylark\".";
+        }
+        if ThemeConfig.niri-note != "": SetNote { text: ThemeConfig.niri-note; }
+    }
+
+    SetCheck {
+        text: "Ambient visualiser behind the player bar";
+        hint: "A quiet spectrum glows behind the controls while music plays.";
+        checked: Settings.ambient;
+        toggled(v) => { Settings.set-bool("ambient", v); }
+    }
+    SetSlider {
+        label: "Panel gaps";
+        minimum: 0;
+        maximum: 20;
+        step: 1;
+        value: ThemeConfig.gap;
+        shown: Math.round(ThemeConfig.gap) + "px";
+        moved(v) => {
+            ThemeConfig.gap = v;
+            ThemeConfig.apply();
+        }
+    }
+    SetSlider {
+        label: "Corner radius";
+        minimum: 0;
+        maximum: 24;
+        step: 1;
+        value: ThemeConfig.radius;
+        shown: Math.round(ThemeConfig.radius) + "px";
+        moved(v) => {
+            ThemeConfig.radius = v;
+            ThemeConfig.apply();
+        }
+    }
+    SetSlider {
+        label: "Text size";
+        minimum: 0.85;
+        maximum: 1.25;
+        step: 0.05;
+        value: ThemeConfig.font-scale;
+        shown: pct(ThemeConfig.font-scale);
+        released(v) => {
+            ThemeConfig.font-scale = v;
+            ThemeConfig.apply();
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        TextBtn {
+            text: "Reset appearance";
+            clicked => { ThemeConfig.reset(); }
+        }
+    }
+}
+
+component PanelTick inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled();
+    height: 24px;
+    width: lay.preferred-width;
+    opacity: root.enabled ? 1 : 0.5;
+    lay := HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 4px;
+                background: root.checked ? Theme.accent : Theme.glass-2;
+                border-width: root.checked ? 0 : 1.5px;
+                border-color: pta.has-hover && root.enabled ? Theme.accent : Theme.text-faint;
+                if root.checked: Icon { name: "check"; size: 12px; color: Theme.accent-text; }
+            }
+        }
+        Text { text: root.text; color: Theme.text; vertical-alignment: center; }
+    }
+    pta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
+export component LayoutCard inherits SetCard {
+    title: "Layout";
+    icon: "sidebar";
+    intro: "Drag a panel by its grip (top-right, on hover). Drop it on a window edge to dock it there, next to another panel to stack with it, or anywhere else to float it.";
+    HorizontalLayout {
+        spacing: 22px;
+        alignment: start;
+        PanelTick { text: "Library"; checked: true; enabled: false; }
+        PanelTick { text: "Player"; checked: true; enabled: false; }
+        PanelTick { text: "Queue"; checked: Ui.queue-open; toggled => { Ui.toggle-panel("queue"); } }
+        PanelTick { text: "Equalizer"; checked: Ui.eq-open; toggled => { Ui.toggle-panel("eq"); } }
+        PanelTick { text: "Now Playing"; checked: Ui.np-open; toggled => { Ui.toggle-panel("nowplaying"); } }
+    }
+    SetRow {
+        label: "Sidebar";
+        Seg {
+            options: [{ label: "Auto" }, { label: "Icons only" }, { label: "Full" }];
+            current: Ui.nav-mode == "rail" ? 1 : Ui.nav-mode == "full" ? 2 : 0;
+            picked(i) => { Ui.set-nav-mode(i == 1 ? "rail" : i == 2 ? "full" : "auto"); }
+        }
+        Text {
+            text: "Auto shows icons when the window is narrow";
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+    SetCheck {
+        text: "Lock the layout";
+        hint: "Hides the panel grips so nothing moves by accident.";
+        checked: Ui.locked;
+        toggled(v) => { Settings.set-bool("layout-locked", v); }
+    }
+    HorizontalLayout {
+        alignment: end;
+        TextBtn {
+            text: "Reset layout";
+            tip: "Panels, and the order of the pages in the sidebar";
+            clicked => { Settings.act("layout-reset"); }
+        }
+    }
+}

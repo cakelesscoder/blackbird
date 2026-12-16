@@ -1,0 +1,95 @@
+// Downloads (views/Downloads.tsx): what's downloading, and everything saved, by album and
+// playlist. While offline it's the library. bridge/downloads.rs fills `Dl`.
+
+import { CardData } from "../widgets/media.slint";
+
+export struct DlRow {
+    id: string,
+    title: string,
+    sub: string,
+    // queued | downloading | waiting | error
+    state: string,
+    frac: float,
+    status: string,
+    tip: string,
+    can-retry: bool,
+}
+
+export struct DlCard {
+    key: string,
+    data: CardData,
+    // Still downloading: how far (0..1); -1 when complete.
+    frac: float,
+    failed: bool,
+}
+
+export global Dl {
+    in property <string> title: "Downloads";
+    in property <string> summary;
+    in property <bool> offline;
+    in property <bool> forced;
+    in property <bool> server;
+    in property <bool> has-songs;
+    in property <bool> can-sync;
+    in property <bool> syncing;
+    in property <bool> empty;
+    // Activity.
+    in property <bool> active;
+    in property <string> head;
+    in property <string> sub;
+    in property <bool> waiting;
+    in property <bool> paused;
+    in property <float> frac;
+    in property <int> going;
+    in property <int> failed;
+    in property <[DlRow]> rows;
+    in property <string> rows-more;
+    in property <bool> details: true;
+    // Library.
+    in-out property <string> query;
+    in property <int> found;
+    in property <bool> searching;
+    in property <[DlCard]> cards;
+    in property <int> singles;
+    // One collection open.
+    in property <string> open;
+    in property <string> c-kind;
+    in property <string> c-name;
+    in property <string> c-meta;
+    in property <image> c-cover;
+    in property <bool> c-has-cover;
+    in property <int> c-songs;
+    in property <int> c-missing;
+    in property <int> c-going;
+    in property <string> c-quality;
+    in property <bool> c-playlist;
+    in property <bool> c-sync;
+    in property <bool> c-album;
+
+    // The page is on screen (route and parameter: offline, server pages land here).
+    callback shown(string, string);
+    callback set-query(string);
+    callback toggle-details();
+    callback play-all();
+    callback shuffle-all();
+    callback sync();
+    callback set-offline(bool);
+    callback pause(bool);
+    callback retry(string);
+    callback dismiss(string);
+    callback cancel(string);
+    callback cancel-all();
+    callback go-online();
+    callback open-card(string);
+    callback play-card(string);
+    callback card-menu(string, length, length);
+    callback back();
+    // In a collection.
+    callback c-play();
+    callback c-shuffle();
+    callback c-download-rest();
+    callback c-stop();
+    callback c-quality-menu(length, length);
+    callback c-set-sync(bool);
+    callback c-remove();
+}

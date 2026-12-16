@@ -1,0 +1,410 @@
+// Library pages' state (bridge/library.rs). Long lists stay in Rust: views ask for the rows they
+// show (`Lib.track-row`, `Lib.card`) and re-ask when `Lib.ver` moves.
+
+import { CardData } from "../widgets/media.slint";
+
+export struct TrackRow {
+    // A "Disc 2" heading instead of a song.
+    disc: bool,
+    num: string,
+    title: string,
+    artist: string,
+    artist-id: string,
+    album: string,
+    album-id: string,
+    genre: string,
+    bpm: string,
+    // From the file's tags (not analysed yet): dimmer.
+    bpm-tagged: bool,
+    // Close to what's playing.
+    bpm-near: bool,
+    key: string,
+    key-color: color,
+    key-fit: int,
+    rating: int,
+    can-rate: bool,
+    downloaded: bool,
+    dur: string,
+    selected: bool,
+    playing: bool,
+    // Offline and not downloaded.
+    unavailable: bool,
+}
+
+export global Lib {
+    // Bumped when rows or cards change (data, selection, covers arriving, what's playing).
+    in-out property <int> ver;
+    // DJ mode: BPM and key columns.
+    in-out property <bool> dj;
+    in-out property <bool> server: true;
+    in-out property <bool> offline;
+    pure callback track-row(string, int, int) -> TrackRow;
+    // list, index, cover size in physical pixels, ver
+    pure callback card(string, int, int, int) -> CardData;
+    // "col:dir" of a table's sort ("" = list order).
+    pure callback sort-state(string, int) -> string;
+    callback sort(string, string);
+    // list, index, ctrl, shift
+    callback track-click(string, int, bool, bool);
+    callback track-play(string, int);
+    callback track-menu(string, int, length, length);
+    callback track-drag(string, int);
+    callback track-rate(string, int, int);
+    callback select-none(string);
+    callback open-artist(string);
+    callback open-album(string);
+    callback open-genre(string);
+    callback card-open(string, int);
+    callback card-play(string, int);
+    callback card-menu(string, int, length, length);
+    callback card-sub(string, int);
+    // Detect BPM & key for a list (DJ mode).
+    callback analyse(string);
+    // Rate borderline tempos by ear (the DJ view's tempo check, for a list).
+    callback tempo-check(string);
+}
+
+export global Home {
+    in-out property <string> greeting: "Good evening";
+    // recent, newest, frequent, random
+    in-out property <[int]> counts: [0, 0, 0, 0];
+    in-out property <[bool]> loading: [true, true, true, true];
+    in-out property <[string]> errors: ["", "", "", ""];
+    callback random-mix();
+    callback see-all();
+}
+
+export global Albums {
+    in-out property <[string]> sorts: ["Name", "Artist", "Recently added", "Recently played", "Most played", "Random", "Year"];
+    in-out property <int> sort;
+    in-out property <int> count;
+    in-out property <bool> loading;
+    in-out property <bool> done;
+    in-out property <string> error;
+    in-out property <bool> shelf: true;
+    in-out property <length> shelf-h: 300px;
+    callback set-sort(int);
+    callback more();
+    callback set-shelf(bool);
+    callback set-shelf-h(length);
+    // Cover flow: the album in the middle.
+    in-out property <int> cf-center;
+    in-out property <CardData> cf-current;
+    // Resets the shelf to the start (new sort).
+    in-out property <int> cf-reset;
+    callback cf-centered(int);
+    callback cf-play(int, bool);
+    // The 3D shelf: a frame at this (fractional) position and physical size, and the album at
+    // a physical point of the last frame (-1: none). The int is Lib.ver (covers arriving).
+    pure callback cf-frame(float, int, int, int) -> image;
+    callback cf-hit(float, float) -> int;
+}
+
+export global Songs {
+    in-out property <int> count;
+    in-out property <int> total;
+    in-out property <bool> done;
+    in-out property <string> error;
+    in-out property <string> filter;
+    in-out property <[string]> sorts: ["Recently added", "Title", "Artist", "Album", "Genre", "Year", "Length", "Most played", "BPM"];
+    in-out property <int> sort;
+    in-out property <int> reset;
+    callback set-filter(string);
+    callback set-sort(int);
+    callback play();
+    callback shuffle();
+}
+
+export struct ArtistRowData {
+    // A letter heading ("A"), or a row of artists from `start`.
+    letter: string,
+    start: int,
+    n: int,
+}
+
+export struct ArtistItem {
+    id: string,
+    name: string,
+    albums: string,
+    cover: image,
+    has-cover: bool,
+    initials: string,
+    hue: color,
+}
+
+export global Artists {
+    in-out property <bool> loading: true;
+    in-out property <string> error;
+    in-out property <int> total;
+    in-out property <string> filter;
+    // 0 A–Z, 1 most albums
+    in-out property <int> sort;
+    // 0 cards, 1 list
+    in-out property <int> view;
+    in-out property <float> size: 130;
+    in-out property <[string]> letters;
+    in-out property <int> rows;
+    in-out property <length> height;
+    in-out property <int> reset;
+    callback set-filter(string);
+    callback set-sort(int);
+    callback set-view(int);
+    callback set-size(float);
+    // Columns that fit: the rows are rebuilt for them.
+    callback set-cols(int, length);
+    pure callback row(int, int) -> ArtistRowData;
+    pure callback row-y(int, int) -> length;
+    pure callback row-at(length, int) -> int;
+    pure callback item(int, int, int) -> ArtistItem;
+    pure callback letter-y(string, int) -> length;
+    pure callback letter-at(length, int) -> string;
+    callback open(int);
+    callback shuffle(int);
+    callback menu(int, length, length);
+}
+
+export global Detail {
+    // "album" | "artist" | "playlist"
+    in-out property <string> kind;
+    in-out property <string> id;
+    in-out property <bool> loading;
+    in-out property <string> error;
+    in-out property <string> eyebrow;
+    in-out property <string> title;
+    in-out property <string> artist;
+    in-out property <string> artist-id;
+    in-out property <string> info;
+    in-out property <string> quality;
+    in-out property <image> cover;
+    // The same cover, tiny: stretched behind the hero it looks blurred.
+    in-out property <image> cover-bg;
+    in-out property <bool> has-cover;
+    in-out property <bool> local;
+    in-out property <bool> starred;
+    in-out property <int> tracks;
+    // Rows of the main table (album / playlist).
+    in-out property <int> rows;
+    // Artist page: top tracks, albums (grid) and discography blocks.
+    in-out property <int> top-rows;
+    in-out property <int> albums;
+    in-out property <bool> disco-loading;
+    // 0 discography (albums + tracks), 1 grid
+    in-out property <int> artist-mode;
+    in-out property <bool> newest-first;
+    in-out property <string> download-label: "Download";
+    in-out property <bool> downloaded;
+    callback play();
+    callback shuffle();
+    callback radio();
+    callback add-to-queue();
+    callback mix-into-queue();
+    callback download();
+    callback fix-metadata();
+    callback rename();
+    callback more(length, length);
+    callback menu(length, length);
+    callback set-artist-mode(int);
+    callback set-newest-first(bool);
+    callback open-artist();
+}
+
+// One release in an artist's discography.
+export struct DiscoBlock {
+    id: string,
+    title: string,
+    year: string,
+    info: string,
+    cover: image,
+    has-cover: bool,
+    rows: int,
+    // Position and height in the discography (px).
+    y: length,
+    h: length,
+    show-artist: bool,
+}
+
+export global Disco {
+    in-out property <int> count;
+    in-out property <length> height;
+    pure callback block(int, int, int) -> DiscoBlock;
+    pure callback block-at(length, int) -> int;
+    callback open(int);
+    callback play(int);
+    callback menu(int, length, length);
+}
+
+export global Playlists {
+    in-out property <int> count;
+    in-out property <bool> loading;
+    in-out property <string> error;
+    callback create();
+}
+
+export global Favorites {
+    in-out property <bool> loading;
+    in-out property <string> error;
+    in-out property <int> albums;
+    in-out property <int> rows;
+    callback play-all();
+}
+
+export global Search {
+    in-out property <string> query;
+    in-out property <bool> loading;
+    in-out property <int> artists;
+    in-out property <int> albums;
+    in-out property <int> rows;
+}
+
+export struct GenreChip {
+    name: string,
+    count: string,
+    on: bool,
+    // Distance class: 0 same … 4 far; -1 not in a mix.
+    d: int,
+    wide: bool,
+    tip: string,
+}
+
+export struct GenreFamily {
+    name: string,
+    wide: [GenreChip],
+    chips: [GenreChip],
+}
+
+export global Genres {
+    in-out property <bool> loading: true;
+    in-out property <string> error;
+    in-out property <int> total;
+    in-out property <string> filter;
+    in-out property <[GenreFamily]> families;
+    // The mixer.
+    in-out property <string> seed;
+    in-out property <string> seed-info;
+    in-out property <int> width: 1;
+    in-out property <[string]> width-labels;
+    in-out property <string> width-hint;
+    in-out property <[GenreChip]> matched;
+    in-out property <string> matched-more;
+    in-out property <bool> covered;
+    in-out property <string> summary;
+    in-out property <string> matched-note;
+    in-out property <bool> busy;
+    in-out property <bool> browsing;
+    in-out property <bool> loading-songs;
+    in-out property <int> rows;
+    in-out property <string> browse-note;
+    in-out property <string> focus-text;
+    in-out property <bool> radio-off;
+    in-out property <string> radio-note;
+    callback set-filter(string);
+    callback pick(string);
+    callback pick-wide(string);
+    callback deselect();
+    callback set-width(int);
+    callback play();
+    callback browse();
+    callback leave();
+    callback radio-on();
+}
+
+export struct EraBar {
+    year: int,
+    h: float,
+    on: bool,
+    focus: bool,
+    tip: string,
+}
+
+export struct EraDecade {
+    label: string,
+    start: int,
+    span: int,
+    on: bool,
+}
+
+export struct EraMonth {
+    label: string,
+    h: float,
+    on: bool,
+    enabled: bool,
+    tip: string,
+}
+
+export struct EraCover {
+    id: string,
+    cover: image,
+    has-cover: bool,
+    label: string,
+    tip: string,
+}
+
+export global Eras {
+    in-out property <bool> loading: true;
+    in-out property <string> error;
+    in-out property <string> summary;
+    in-out property <bool> empty;
+    // 0 north, 1 south
+    in-out property <int> hemi;
+    in-out property <[EraBar]> bars;
+    in-out property <[EraDecade]> decades;
+    in-out property <int> year;
+    in-out property <string> year-info;
+    in-out property <[GenreChip]> seasons;
+    in-out property <[EraMonth]> months;
+    in-out property <bool> has-range;
+    in-out property <string> label;
+    in-out property <string> picked;
+    in-out property <int> loose;
+    in-out property <bool> loose-on;
+    in-out property <string> loose-text;
+    in-out property <[EraCover]> covers;
+    in-out property <string> covers-more;
+    in-out property <bool> busy;
+    in-out property <bool> browsing;
+    in-out property <bool> loading-songs;
+    in-out property <int> rows;
+    in-out property <string> browse-note;
+    in-out property <string> focus-text;
+    callback set-hemi(int);
+    callback refresh();
+    // year, shift
+    callback bar-down(int, bool);
+    callback bar-enter(int);
+    callback bar-up();
+    callback decade(int, bool);
+    callback set-year(int);
+    callback season(int, bool);
+    callback month(int, bool);
+    callback clear();
+    callback set-loose(bool);
+    callback open-album(string);
+    callback play();
+    callback browse();
+    callback leave();
+}
+
+export global Local {
+    in-out property <bool> empty;
+    // 0 albums, 1 artists, 2 tracks
+    in-out property <int> tab;
+    in-out property <[string]> sorts: ["Name", "Artist", "Recently added", "Year", "Random"];
+    in-out property <int> sort: 1;
+    in-out property <string> filter;
+    in-out property <string> status;
+    in-out property <[string]> folders;
+    in-out property <bool> scanning;
+    in-out property <bool> show-folders;
+    in-out property <int> albums;
+    in-out property <int> artists;
+    in-out property <int> rows;
+    callback set-tab(int);
+    callback set-sort(int);
+    callback set-filter(string);
+    callback shuffle-all();
+    callback play-all();
+    callback add-folder();
+    callback remove-folder(string);
+    callback rescan();
+    callback set-show-folders(bool);
+}

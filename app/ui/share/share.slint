@@ -1,0 +1,370 @@
+// Share the party dialog and the Cast picker. The player bar's buttons set Ui.share-open /
+// Ui.cast-open; the shell shows these while they're true.
+
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Btn, TextBtn, IconButton, Seg, Slider, Spinner, TipArea } from "../widgets/controls.slint";
+import { Ui } from "../shell/state.slint";
+import { SetCheck, SetNote, Callout, CodeLine, Clipboard } from "../settings/parts.slint";
+import { Share, CastDev } from "state.slint";
+
+export { Share }
+
+component Tick inherits Rectangle {
+    in property <bool> checked;
+    in property <string> text;
+    callback toggled(bool);
+    height: 24px;
+    HorizontalLayout {
+        spacing: 9px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 4px;
+                background: root.checked ? Theme.accent : Theme.glass-2;
+                border-width: root.checked ? 0 : 1.5px;
+                border-color: tta.has-hover ? Theme.accent : Theme.text-faint;
+                if root.checked: Icon { name: "check"; size: 12px; color: Theme.accent-text; }
+            }
+        }
+        Text { text: root.text; color: Theme.text; vertical-alignment: center; }
+    }
+    tta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+component Label inherits Text {
+    color: Theme.text-faint;
+    font-size: Theme.fs-tiny;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+// Share dialog (Share.tsx ShareDialog). Fills the window.
+export component ShareDialog inherits Rectangle {
+    background: #00000080;
+    init => { Share.opened(true); }
+    clip := Clipboard { }
+    TouchArea {
+        clicked => {
+            Share.opened(false);
+            Ui.share-open = false;
+        }
+    }
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                Share.opened(false);
+                Ui.share-open = false;
+                return accept;
+            }
+            reject
+        }
+    }
+    Rectangle {
+        width: min(Share.on ? 640px : 460px, root.width - 40px);
+        height: lay.preferred-height;
+        background: Theme.panel-solid;
+        border-radius: Theme.radius + 4px;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000088;
+        drop-shadow-offset-y: 16px;
+        TouchArea { }
+        lay := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon { name: "share"; size: 18px; color: Theme.accent; }
+                }
+                Text {
+                    text: "Share the party";
+                    font-size: Theme.fs-h2 * 1.2;
+                    font-weight: 700;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                IconButton {
+                    icon: "close";
+                    tip: "Close";
+                    clicked => {
+                        Share.opened(false);
+                        Ui.share-open = false;
+                    }
+                }
+            }
+            if !Share.on: VerticalLayout {
+                spacing: 14px;
+                Text {
+                    text: "Starts a small web page on this computer. Anyone on the same Wi-Fi can scan a QR code to see what's playing, open it in Spotify, edit the queue and add songs, and even do some simple mixing from their phone. Nothing is sent outside your network.";
+                    color: Theme.text-dim;
+                    wrap: word-wrap;
+                }
+                if Share.error != "": Callout { error: true; text: Share.error; }
+                HorizontalLayout {
+                    alignment: start;
+                    Btn { accent: true; icon: "share"; text: "Start sharing"; clicked => { Share.start(); } }
+                }
+            }
+            if Share.on: HorizontalLayout {
+                spacing: 20px;
+                VerticalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 210px;
+                        height: 210px;
+                        border-radius: 12px;
+                        background: #ffffff;
+                        Image {
+                            width: 186px;
+                            height: 186px;
+                            source: Share.qr;
+                            image-rendering: pixelated;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 10px;
+                    horizontal-stretch: 1;
+                    Text { text: "Scan with a phone camera on the same Wi-Fi, or open:"; color: Theme.text-dim; font-size: Theme.fs-small; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        CodeLine { text: Share.url; horizontal-stretch: 1; }
+                        VerticalLayout {
+                            alignment: center;
+                            Btn { small: true; text: Share.copied ? "Copied" : "Copy"; clicked => { clip.copy(Share.url); Share.copy-url(); } }
+                        }
+                    }
+                    if Share.firewall != "" && Share.clients.length == 0: Rectangle {
+                        border-radius: Theme.radius-sm;
+                        background: Theme.warn.transparentize(0.88);
+                        border-width: 1px;
+                        border-color: Theme.warn.transparentize(0.6);
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 6px;
+                            Text { text: "Phone shows a blank page or can't connect?"; font-weight: 700; color: Theme.text; font-size: Theme.fs-small; }
+                            Text {
+                                text: "This computer's firewall (" + Share.firewall + ") is on and probably blocks it. Allow your local network once (this also lets Cast speakers be found):";
+                                color: Theme.text-dim;
+                                font-size: Theme.fs-small;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                CodeLine { text: Share.firewall-cmd; horizontal-stretch: 1; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Btn { small: true; text: Share.fw-copied ? "Copied" : "Copy"; clicked => { clip.copy(Share.firewall-cmd); Share.copy-firewall(); } }
+                                }
+                            }
+                        }
+                    }
+                    Label { text: "GUESTS CAN"; }
+                    Tick { text: "Edit the queue and add songs"; checked: Share.q-queue; toggled(v) => { Share.set-perm("queue", v); } }
+                    Tick { text: "Play, pause, skip and seek"; checked: Share.q-playback; toggled(v) => { Share.set-perm("playback", v); } }
+                    Tick { text: "Mix (crossfader, decks, Auto DJ)"; checked: Share.q-mix; toggled(v) => { Share.set-perm("mix", v); } }
+                    Label { text: "CONNECTED"; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        if Share.clients.length == 0 && Share.listeners == 0: Text { text: "Nobody yet"; color: Theme.text-dim; font-size: Theme.fs-small; }
+                        for c in Share.clients: Rectangle {
+                            height: 22px;
+                            width: ct.preferred-width + 16px;
+                            border-radius: 11px;
+                            background: Theme.glass-3;
+                            ct := Text { text: c; color: Theme.text; font-size: Theme.fs-small; }
+                        }
+                        if Share.listeners > 0: Rectangle {
+                            height: 22px;
+                            width: lt.preferred-width + 34px;
+                            border-radius: 11px;
+                            background: Theme.accent-soft;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                spacing: 5px;
+                                VerticalLayout { alignment: center; Icon { name: "headphones"; size: 12px; color: Theme.accent; } }
+                                lt := Text { text: Share.listeners + " listening"; color: Theme.accent; font-size: Theme.fs-small; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        padding-top: 4px;
+                        Btn { text: "Stop sharing"; clicked => { Share.stop(); } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component DevRow inherits Rectangle {
+    in property <string> name;
+    in property <string> detail;
+    in property <string> icon: "cast";
+    callback clicked();
+    height: 38px;
+    border-radius: 8px;
+    background: dta.has-hover ? Theme.glass-3 : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 9px;
+        VerticalLayout { alignment: center; Icon { name: root.icon; size: 15px; color: dta.has-hover ? Theme.accent : Theme.text-dim; } }
+        Text { text: root.name; color: Theme.text; font-weight: 600; vertical-alignment: center; overflow: elide; }
+        Text { text: root.detail; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+    }
+    dta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Cast picker (Share.tsx CastPop). The shell places it above the player bar's cast button.
+export component CastPopover inherits Rectangle {
+    init => { Share.cast-opened(); }
+    background: Theme.panel-solid;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 30px;
+    drop-shadow-color: #00000088;
+    drop-shadow-offset-y: 10px;
+    TouchArea { }
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text { text: "Cast to a speaker"; font-weight: 700; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+            if Share.searching: VerticalLayout { alignment: center; Spinner { } }
+            IconButton {
+                icon: "refresh";
+                size: 26px;
+                icon-size: 14px;
+                tip: "Search again";
+                enabled: !Share.searching;
+                clicked => { Share.search(); }
+            }
+            IconButton {
+                icon: "close";
+                size: 26px;
+                icon-size: 14px;
+                tip: "Close";
+                clicked => { Ui.cast-open = false; }
+            }
+        }
+        if Share.state == "playing" || Share.state == "connecting": Rectangle {
+            border-radius: Theme.radius-sm;
+            background: Theme.accent-soft;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text { text: Share.active-name; font-weight: 700; color: Theme.text; overflow: elide; }
+                        Text {
+                            text: Share.active-status;
+                            color: Share.lag-level == "bad" ? Theme.danger : Share.lag-level == "mid" ? Theme.warn : Theme.text-dim;
+                            font-size: Theme.fs-small;
+                            overflow: elide;
+                            TipArea { text: Share.lag-tip; }
+                        }
+                    }
+                    if Share.state == "playing": VerticalLayout {
+                        alignment: center;
+                        Btn { small: true; text: "Resync"; tip: "Jump back to live"; clicked => { Share.resync(); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Btn { small: true; text: "Stop"; clicked => { Share.cast-stop(); } }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Icon { name: "volume"; size: 14px; color: Theme.text-dim; }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        vs := Slider {
+                            minimum: 0;
+                            maximum: 1;
+                            init => { self.value = Share.volume; }
+                            moved(v) => { Share.set-volume(v); }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 60px;
+            Flickable {
+                content-height: dl.preferred-height;
+                dl := VerticalLayout {
+                    alignment: start;
+                    spacing: 2px;
+                    for d in Share.devices: DevRow {
+                        name: d.name;
+                        detail: d.detail;
+                        clicked => { Share.cast-start(d.id); }
+                    }
+                    if Share.searching && Share.devices.length == 0: Text { text: "Looking for speakers…"; color: Theme.text-dim; font-size: Theme.fs-small; }
+                    if !Share.searching && Share.searched && Share.devices.length == 0: Text { text: "No speakers found on this network."; color: Theme.text-dim; font-size: Theme.fs-small; }
+                    if Share.ma == "setup": DevRow {
+                        name: "Music Assistant";
+                        detail: "· set up";
+                        clicked => { Share.open-ma(); }
+                    }
+                    if Share.ma != "" && Share.ma != "setup": HorizontalLayout {
+                        spacing: 6px;
+                        Text { text: "Music Assistant: " + Share.ma; color: Theme.danger; font-size: Theme.fs-small; wrap: word-wrap; horizontal-stretch: 1; }
+                        TextBtn { text: "Fix"; clicked => { Share.open-ma(); } }
+                    }
+                }
+            }
+        }
+        if Share.cast-error != "": Text { text: Share.cast-error; color: Theme.danger; font-size: Theme.fs-small; wrap: word-wrap; }
+        Rectangle { height: 1px; background: Theme.border; }
+        Tick { text: "Mute this computer while casting"; checked: Share.mute-local; toggled(v) => { Share.set-mute-local(v); } }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "Playback"; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+            Seg {
+                mini: true;
+                options: [{ label: "Low latency" }, { label: "Smooth" }];
+                current: Share.smooth ? 1 : 0;
+                picked(i) => { Share.set-smooth(i == 1); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "On TVs"; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+            Seg {
+                mini: true;
+                tip: "Video needs ffmpeg";
+                options: [{ label: "Video" }, { label: "Sound only" }];
+                current: Share.video ? 0 : 1;
+                picked(i) => { Share.set-video(i == 0); }
+            }
+        }
+        if Share.note != "": SetNote { text: Share.note; }
+        SetNote { text: "Plays the whole live mix, under 1 s behind (TV video: about 6 s). Smooth adds a few seconds for weak Wi-Fi."; }
+        if Share.last-error != "": Text { text: "Last attempt: " + Share.last-error; color: Theme.danger; font-size: Theme.fs-small; wrap: word-wrap; }
+    }
+}

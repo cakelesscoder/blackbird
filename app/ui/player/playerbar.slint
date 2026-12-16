@@ -1,0 +1,910 @@
+// The player bar (PlayerBar.tsx): Listen mode's transport, or DJ mode's two mini decks with a
+// small mixer between them.
+
+import { Tip } from "../widgets/services.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { IconButton, Btn, TextBtn, Slider, CheckBox, Link, DeckChip, TipBox } from "../widgets/controls.slint";
+import { Cover, KeyChip, Stars, DropZone } from "../widgets/media.slint";
+import { Player, MiniDeck } from "state.slint";
+import { Ui } from "../shell/state.slint";
+import { Win } from "../globals.slint";
+import { HoverTip } from "../widgets/controls.slint";
+import { AmbientViz } from "../viz/viz.slint";
+
+component Volume inherits HorizontalLayout {
+    in property <length> slider-w: 90px;
+    // Tight bars: just the mute button (the wheel over it still sets the volume).
+    in property <bool> slider: true;
+    spacing: 4px;
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            icon: Player.volume <= 0 ? "mute" : "volume";
+            tip: "Mute (M)";
+            clicked => { Player.toggle-mute(); }
+        }
+    }
+    if root.slider: VerticalLayout {
+        alignment: center;
+        Slider {
+            width: root.slider-w;
+            value: Player.volume;
+            wheel-step: 0.05;
+            tip: "Volume";
+            moved(v) => { Player.set-volume(v); }
+        }
+    }
+}
+
+// Transitions popover (CrossfadePop).
+component MixPopover inherits Rectangle {
+    in property <bool> up: true;
+    property <float> secs: Player.crossfade;
+    width: 290px;
+    height: lay.preferred-height;
+    background: Theme.panel-solid;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 36px;
+    drop-shadow-color: #00000077;
+    drop-shadow-offset-y: 12px;
+    TouchArea { }
+    lay := VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        Text {
+            text: "Transitions";
+            font-weight: 700;
+            color: Theme.text;
+        }
+        if !Player.dj-mode: Text {
+            text: "Listen mode is gapless: every song plays to its end and the next one starts straight after, exactly as the album intends. Crossfades and Auto DJ mixing are in DJ mode.";
+            wrap: word-wrap;
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+        }
+        if Player.dj-mode: HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: root.secs < 0.5 ? "Crossfade: auto" : "Crossfade " + Math.round(root.secs) + "s";
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                Slider {
+                    width: 130px;
+                    minimum: 0;
+                    maximum: 16;
+                    step: 1;
+                    wheel-step: 1;
+                    value: root.secs;
+                    moved(v) => { root.secs = v; }
+                    released(v) => { Player.set-crossfade(v, Player.sync-mix); }
+                }
+            }
+        }
+        if Player.dj-mode: CheckBox {
+            text: "Beat-match crossfades (auto-DJ)";
+            checked: Player.sync-mix;
+            toggled(v) => { Player.set-crossfade(root.secs, v); }
+        }
+        if Player.dj-mode: CheckBox {
+            text: "Return to original tempo after mixing";
+            checked: Player.restore-tempo;
+            tip: "After a beat-matched mix, slowly bring the new track back to its own BPM";
+            toggled(v) => { Player.set-restore-tempo(v); }
+        }
+        CheckBox {
+            text: "Radio when the queue ends";
+            checked: Player.radio;
+            tip: "When the queue runs out, Auto DJ adds songs like the one playing";
+            toggled(v) => { Player.set-radio(v); }
+        }
+        if Player.dj-mode: Text {
+            text: Player.sync-mix
+                ? (root.secs < 0.5 ? "Auto DJ picks each mix's length (about 16 s, whole bars) and its in and out points from the tracks. " : "") + "The outgoing track eases to the next track's BPM, then it drops in on the beat (half/double time aware). Silence at the ends is trimmed."
+                : "Plain crossfade. Silence at the ends is trimmed.";
+            wrap: word-wrap;
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+        }
+    }
+}
+
+component MixButton inherits Rectangle {
+    in property <bool> up: true;
+    width: 30px;
+    height: 30px;
+    IconButton {
+        icon: "mix";
+        on: Player.mix-on || pop.is-open;
+        tip: Player.dj-mode ? "Transitions: crossfade length, beat-matching, radio" : "Transitions (gapless)";
+        clicked => { pop.show(); }
+    }
+    pop := PopupWindow {
+        x: 30px - 290px + 40px;
+        y: root.up ? -self.height - 8px : 38px;
+        close-policy: close-on-click-outside;
+        MixPopover { }
+    }
+}
+
+component CastShare inherits HorizontalLayout {
+    IconButton {
+        icon: "cast";
+        on: Player.casting;
+        tip: Player.casting ? "Casting" : "Cast to a speaker";
+        clicked => { Ui.cast-open = !Ui.cast-open; }
+    }
+    IconButton {
+        icon: "share";
+        on: Player.sharing;
+        tip: Player.sharing ? "Sharing on the network" : "Share: let people on your Wi-Fi see and add to the queue";
+        clicked => { Ui.share-open = true; }
+    }
+}
+
+component SeekBar inherits Rectangle {
+    in property <float> pos;
+    in property <float> buf;
+    in property <bool> enabled;
+    callback seek(float);
+    height: 14px;
+    property <float> drag: -1;
+    property <float> shown: root.drag >= 0 ? root.drag : root.pos;
+    Rectangle {
+        y: 5px;
+        height: 4px;
+        border-radius: 2px;
+        clip: true;
+        background: Theme.glass-3;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.buf;
+            background: Theme.text-faint.with-alpha(0.35);
+        }
+        Rectangle {
+            x: 0;
+            width: parent.width * root.shown;
+            background: Theme.accent;
+        }
+    }
+    if ta.has-hover || ta.pressed: Rectangle {
+        x: root.shown * root.width - 6px;
+        y: 1px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.text;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.drag = clamp(self.mouse-x / root.width, 0, 1);
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag >= 0 {
+                root.seek(root.drag);
+                root.drag = -1;
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.drag = clamp(self.mouse-x / root.width, 0, 1);
+            }
+        }
+    }
+}
+
+export component ListenBar inherits Rectangle {
+    in property <bool> narrow: root.width < 640px;
+    min-height: root.narrow ? 150px : 66px;
+    preferred-height: root.narrow ? 150px : 66px;
+    // Columns like the old grid (1fr 1.6fr 1fr), but the buttons on the right always fit.
+    property <length> avail: root.width - 28px - 32px;
+    property <length> right-w: max(rgt.preferred-width, root.avail / 3.6);
+    property <length> now-w: clamp(root.avail / 3.6, 150px, max(150px, root.avail - root.right-w - 260px));
+    // Left: what's playing.
+    now := HorizontalLayout {
+        x: 14px;
+        y: root.narrow ? 8px : (root.height - 48px) / 2;
+        width: root.narrow ? root.width - 28px : root.now-w;
+        height: 48px;
+        spacing: 10px;
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            Cover {
+                source: Player.cover;
+                has: Player.has-cover;
+            }
+            TouchArea {
+                changed has-hover => {
+                    if self.has-hover {
+                        Tip.show("Now playing: lyrics and visualiser (V)", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                    } else {
+                        Tip.hide("Now playing: lyrics and visualiser (V)");
+                    }
+                }
+                mouse-cursor: pointer;
+                clicked => { Player.open-fullscreen(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: Player.title;
+                    font-weight: 700;
+                    color: Theme.text;
+                    overflow: elide;
+                    horizontal-stretch: 0;
+                    min-width: 30px;
+                }
+                if Player.bpm != "": Text {
+                    text: Player.bpm;
+                    font-size: Theme.fs-tiny;
+                    font-weight: 700;
+                    font-italic: Player.bpm-provisional;
+                    color: Theme.text-dim;
+                    opacity: Player.bpm-provisional ? 0.6 : 1;
+                    vertical-alignment: center;
+                }
+                if Player.key != "": VerticalLayout {
+                    alignment: center;
+                    KeyChip {
+                        text: Player.key;
+                        chip-color: Player.key-color;
+                    }
+                }
+                if Player.can-rate: VerticalLayout {
+                    alignment: center;
+                    Stars {
+                        rating: Player.rating;
+                        rate(n) => { Player.rate(n); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                if Player.artist != "": Link {
+                    text: Player.artist;
+                    font-size: Theme.fs-small;
+                    enabled: Player.artist-id != "";
+                    horizontal-stretch: 0;
+                    clicked => { Player.open-artist(Player.artist-id); }
+                }
+                if Player.album != "": Text {
+                    text: " · ";
+                    font-size: Theme.fs-small;
+                    color: Theme.text-dim;
+                }
+                if Player.album != "": Link {
+                    text: Player.album;
+                    font-size: Theme.fs-small;
+                    enabled: Player.album-id != "";
+                    horizontal-stretch: 0;
+                    clicked => { Player.open-album(Player.album-id); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+    // Centre: transport and seek.
+    mid := VerticalLayout {
+        x: root.narrow ? 14px : now.x + now.width + 16px;
+        y: root.narrow ? 60px : (root.height - self.preferred-height) / 2;
+        width: root.narrow ? root.width - 28px : root.avail - root.now-w - root.right-w;
+        spacing: 3px;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            IconButton {
+                icon: "shuffle";
+                icon-size: 15px;
+                on: Player.shuffle;
+                tip: "Shuffle";
+                clicked => { Player.set-shuffle(!Player.shuffle); }
+            }
+            IconButton {
+                icon: "prev";
+                tip: "Previous (Ctrl+←)";
+                clicked => { Player.prev(); }
+            }
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: Theme.text;
+                opacity: Player.buffering ? 0.6 : 1;
+                transform-scale: pta.has-hover ? 1.06 : 1;
+                animate transform-scale { duration: 100ms; }
+                Icon {
+                    name: Player.playing ? "pause" : "play";
+                    size: 16px;
+                    color: Theme.panel-solid;
+                }
+                pta := TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            Tip.show("Play/Pause (Space)", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                        } else {
+                            Tip.hide("Play/Pause (Space)");
+                        }
+                    }
+                    mouse-cursor: pointer;
+                    clicked => { Player.toggle-play(); }
+                }
+            }
+            IconButton {
+                icon: "next";
+                tip: "Next (Ctrl+→)";
+                clicked => { Player.next(); }
+            }
+            IconButton {
+                icon: "repeat";
+                icon-size: 15px;
+                on: Player.repeat != "off";
+                badge: Player.repeat == "one" ? "1" : "";
+                tip: "Repeat: " + Player.repeat;
+                clicked => { Player.cycle-repeat(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                min-width: 38px;
+                text: Player.time;
+                font-size: Theme.fs-tiny;
+                color: Theme.text-faint;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            SeekBar {
+                horizontal-stretch: 1;
+                pos: Player.pos;
+                buf: Player.buf;
+                enabled: Player.duration > 0;
+                seek(f) => { Player.seek(f); }
+            }
+            Text {
+                min-width: 38px;
+                text: Player.remain;
+                font-size: Theme.fs-tiny;
+                color: Theme.text-faint;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+    // Right: transitions, EQ, queue, cast, share, volume.
+    rgt := HorizontalLayout {
+        x: root.narrow ? (root.width - self.preferred-width) / 2 : mid.x + mid.width + 16px;
+        y: root.narrow ? 112px : (root.height - 30px) / 2;
+        width: root.narrow ? self.preferred-width : root.width - 14px - self.x;
+        height: 30px;
+        alignment: root.narrow ? center : end;
+        spacing: 2px;
+        MixButton { }
+        IconButton {
+            icon: "sliders";
+            on: Ui.eq-open;
+            tip: "Equalizer";
+            clicked => { Ui.toggle-panel("eq"); }
+        }
+        IconButton {
+            icon: "queue";
+            on: Ui.queue-open;
+            tip: "Queue";
+            clicked => { Ui.toggle-panel("queue"); }
+        }
+        CastShare { }
+        Volume { }
+    }
+}
+
+// One deck in DJ mode's bar (MiniDeck). Deck B is mirrored.
+component MiniDeckView inherits Rectangle {
+    in property <int> deck;
+    in property <MiniDeck> d;
+    in property <bool> show-art: true;
+    property <bool> b: root.deck == 1;
+    DropZone {
+        key: "deck-" + root.deck;
+        label: root.deck == 0 ? "Load to deck A" : "Load to deck B";
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        // Mirror deck B: play and art on the right.
+        if !root.b: VerticalLayout {
+            alignment: center;
+            play-a := Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                background: root.d.playing ? Theme.accent : Theme.glass-3;
+                opacity: !root.d.loaded ? 0.4 : root.d.buffering ? 0.6 : 1;
+                Icon {
+                    name: root.d.playing ? "pause" : "play";
+                    size: 14px;
+                    color: root.d.playing ? Theme.accent-text : Theme.text;
+                }
+                TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            Tip.show("Play/pause deck A", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                        } else {
+                            Tip.hide("Play/pause deck A");
+                        }
+                    }
+                    enabled: root.d.loaded;
+                    mouse-cursor: pointer;
+                    clicked => { Player.deck-toggle(root.deck); }
+                }
+            }
+        }
+        if !root.b && root.show-art: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                Cover {
+                    radius: 5px;
+                    source: root.d.cover;
+                    has: root.d.has-cover;
+                    label: "A";
+                }
+                TouchArea {
+                    enabled: root.d.has-cover;
+                    mouse-cursor: pointer;
+                    clicked => { Player.open-fullscreen(); }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 6px;
+                if root.b: Rectangle { horizontal-stretch: 1; }
+                if root.b: dsb := Rectangle {
+                    width: 36px;
+                    height: 16px;
+                    border-radius: 4px;
+                    border-width: root.d.synced ? 0 : 1px;
+                    border-color: Theme.glass-3;
+                    background: root.d.synced ? Theme.accent2 : transparent;
+                    opacity: root.d.can-sync ? 1 : 0.35;
+                    Text {
+                        text: "SYNC";
+                        font-size: 8.5px;
+                        font-weight: 700;
+                        color: root.d.synced ? Theme.accent2-text : Theme.text-dim;
+                    }
+                    TouchArea {
+                        changed has-hover => {
+                            if self.has-hover {
+                                Tip.show("Sync to the other deck", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                            } else {
+                                Tip.hide("Sync to the other deck");
+                            }
+                        }
+                        enabled: root.d.can-sync;
+                        mouse-cursor: pointer;
+                        clicked => { Player.deck-sync(root.deck); }
+                    }
+                }
+                if root.b && root.d.key != "": VerticalLayout {
+                    alignment: center;
+                    KeyChip {
+                        text: root.d.key;
+                        chip-color: root.d.key-color;
+                        fit: root.d.key-fit;
+                    }
+                }
+                if root.b && root.d.bpm != "": Text {
+                    text: root.d.bpm;
+                    font-size: Theme.fs-small;
+                    font-weight: 700;
+                    font-italic: root.d.bpm-provisional;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.d.has-song ? root.d.title : (root.b ? "Deck B - drop a track" : "Deck A - drop a track");
+                    font-weight: 700;
+                    color: root.d.has-song ? Theme.text : Theme.text-dim;
+                    overflow: elide;
+                    horizontal-alignment: root.b ? right : left;
+                    horizontal-stretch: root.b ? 0 : 1;
+                    min-width: 20px;
+                }
+                if !root.b && root.d.bpm != "": Text {
+                    text: root.d.bpm;
+                    font-size: Theme.fs-small;
+                    font-weight: 700;
+                    font-italic: root.d.bpm-provisional;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    HoverTip { text: root.d.bpm-tip; }
+                }
+                if !root.b && root.d.key != "": VerticalLayout {
+                    alignment: center;
+                    KeyChip {
+                        text: root.d.key;
+                        chip-color: root.d.key-color;
+                        fit: root.d.key-fit;
+                    }
+                }
+                if !root.b: Rectangle {
+                    width: 36px;
+                    height: 16px;
+                    border-radius: 4px;
+                    border-width: root.d.synced ? 0 : 1px;
+                    border-color: Theme.glass-3;
+                    background: root.d.synced ? Theme.accent : transparent;
+                    opacity: root.d.can-sync ? 1 : 0.35;
+                    Text {
+                        text: "SYNC";
+                        font-size: 8.5px;
+                        font-weight: 700;
+                        color: root.d.synced ? Theme.accent-text : Theme.text-dim;
+                    }
+                    TouchArea {
+                        changed has-hover => {
+                            if self.has-hover {
+                                Tip.show("Sync to the other deck", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                            } else {
+                                Tip.hide("Sync to the other deck");
+                            }
+                        }
+                        enabled: root.d.can-sync;
+                        mouse-cursor: pointer;
+                        clicked => { Player.deck-sync(root.deck); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: root.b ? end : start;
+                Link {
+                    text: root.d.artist;
+                    font-size: Theme.fs-small;
+                    enabled: root.d.artist-id != "";
+                    clicked => { Player.open-artist(root.d.artist-id); }
+                }
+            }
+            seek := Rectangle {
+                height: 12px;
+                border-radius: 3px;
+                clip: true;
+                background: Theme.glass-3;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.d.buf;
+                    background: Theme.text.with-alpha(0.10);
+                }
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.d.pos;
+                    background: (root.b ? Theme.accent2 : Theme.accent).with-alpha(0.7);
+                }
+                if root.d.am-in >= 0: Rectangle {
+                    x: parent.width * root.d.am-in;
+                    width: 2px;
+                    background: Theme.text.with-alpha(0.75);
+                }
+                if root.d.am-out >= 0: Rectangle {
+                    x: parent.width * root.d.am-out;
+                    width: max(2px, parent.width * root.d.am-w);
+                    background: Theme.text.with-alpha(0.22);
+                    Rectangle {
+                        x: 0;
+                        width: 2px;
+                        background: Theme.text.with-alpha(0.75);
+                    }
+                }
+                Text {
+                    x: root.b ? 4px : parent.width - self.width - 4px;
+                    text: root.d.remain;
+                    font-size: 9px;
+                    color: Theme.text;
+                }
+                TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            Tip.show(root.d.am-tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                        } else {
+                            Tip.hide(root.d.am-tip);
+                        }
+                    }
+                    enabled: root.d.loaded;
+                    mouse-cursor: pointer;
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                            Player.deck-seek(root.deck, clamp(self.mouse-x / self.width, 0, 1), !e.modifiers.shift);
+                        }
+                    }
+                }
+            }
+        }
+        if root.b && root.show-art: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                Cover {
+                    radius: 5px;
+                    source: root.d.cover;
+                    has: root.d.has-cover;
+                    label: "B";
+                }
+                TouchArea {
+                    enabled: root.d.has-cover;
+                    mouse-cursor: pointer;
+                    clicked => { Player.open-fullscreen(); }
+                }
+            }
+        }
+        if root.b: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                background: root.d.playing ? Theme.accent2 : Theme.glass-3;
+                opacity: !root.d.loaded ? 0.4 : root.d.buffering ? 0.6 : 1;
+                Icon {
+                    name: root.d.playing ? "pause" : "play";
+                    size: 14px;
+                    color: root.d.playing ? Theme.accent2-text : Theme.text;
+                }
+                TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            Tip.show("Play/pause deck B", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                        } else {
+                            Tip.hide("Play/pause deck B");
+                        }
+                    }
+                    enabled: root.d.loaded;
+                    mouse-cursor: pointer;
+                    clicked => { Player.deck-toggle(root.deck); }
+                }
+            }
+        }
+    }
+}
+
+// Auto DJ keeping to a genre or era (GenreFocusChip, compact).
+export component FocusChip inherits Rectangle {
+    height: 22px;
+    width: min(130px, lay.preferred-width);
+    border-radius: 11px;
+    background: Theme.accent-soft;
+    border-width: 1px;
+    border-color: Theme.accent.with-alpha(0.35);
+    HoverTip {
+        text: Player.focus-tip;
+        lay := HorizontalLayout {
+            padding-left: 8px;
+            spacing: 4px;
+            Icon {
+                name: Player.focus-kind == "era" ? "calendar" : "mix";
+                size: 11px;
+                color: Theme.accent;
+            }
+            Text {
+                text: Player.focus-label;
+                font-size: Theme.fs-tiny;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Player.open-focus(); }
+                }
+            }
+            Rectangle {
+                width: 20px;
+                Icon {
+                    name: "close";
+                    size: 10px;
+                    color: xta.has-hover ? Theme.text : Theme.text-dim;
+                }
+                xta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Player.clear-focus(); }
+                }
+            }
+        }
+    }
+}
+
+// Crossfader, Mix and Auto DJ between the decks (MiniMixer).
+component MiniMixer inherits VerticalLayout {
+    spacing: 5px;
+    alignment: center;
+    HorizontalLayout {
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            DeckChip { deck: 0; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Slider {
+                minimum: -1;
+                maximum: 1;
+                centered: true;
+                value: Player.crossfader;
+                wheel-step: 0.05;
+                tip: "Crossfader (double-click to centre)";
+                moved(v) => { Player.set-crossfader(v); }
+                reset => {
+                    self.value = 0;
+                    Player.set-crossfader(0);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            DeckChip { deck: 1; }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: center;
+        if Player.mixing: VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                clip: true;
+                background: Theme.glass-3;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * Player.mix-progress;
+                    background: @linear-gradient(90deg, Theme.accent 0%, Theme.accent2 100%);
+                }
+            }
+        }
+        if Player.mixing: VerticalLayout {
+            alignment: center;
+            TextBtn {
+                text: "Cancel";
+                tip: "Stop the mix where it is";
+                clicked => { Player.mix-cancel(); }
+            }
+        }
+        if !Player.mixing: Btn {
+            small: true;
+            accent: true;
+            enabled: Player.mix-to >= 0;
+            text: Player.mix-to == 0 ? "◂ Mix A" : Player.mix-to == 1 ? "Mix B ▸" : "Mix";
+            tip: Player.mix-tip;
+            clicked => { Player.mix(); }
+        }
+        Btn {
+            small: true;
+            on: Player.auto;
+            text: Player.auto ? "Auto on" : "Auto off";
+            tip: "Auto DJ: the queue mixes itself, and carries on with similar songs when it runs out (radio)";
+            clicked => { Player.set-auto(!Player.auto); }
+        }
+        if Player.focus-kind != "": FocusChip { }
+    }
+}
+
+// Shuffle, repeat, radio and the transitions popover, for DJ mode.
+component PlayModes inherits HorizontalLayout {
+    spacing: 2px;
+    IconButton {
+        icon: "shuffle";
+        icon-size: 15px;
+        on: Player.shuffle;
+        tip: "Shuffle " + (Player.shuffle ? "on" : "off");
+        clicked => { Player.set-shuffle(!Player.shuffle); }
+    }
+    IconButton {
+        icon: "repeat";
+        icon-size: 15px;
+        on: Player.repeat != "off";
+        badge: Player.repeat == "one" ? "1" : "";
+        tip: "Repeat: " + Player.repeat + " (click to change)";
+        clicked => { Player.cycle-repeat(); }
+    }
+    VerticalLayout {
+        alignment: center;
+        TextBtn {
+            text: Player.radio-blocked ? "Radio ⚠" : "Radio";
+            on: Player.radio && !Player.radio-blocked;
+            opacity: Player.radio ? 1 : 0.65;
+            tip: Player.radio-tip;
+            clicked => { Player.set-radio(!Player.radio); }
+        }
+    }
+    MixButton { }
+}
+
+export component DjBar inherits Rectangle {
+    property <bool> narrow: root.width < 900px;
+    // Not narrow, but short of room for everything: drop the covers and the volume slider.
+    property <bool> tight: root.width < 1180px;
+    min-height: 66px;
+    preferred-height: 66px;
+    property <length> mid-w: root.narrow ? 170px : clamp(root.width * 0.17, 190px, 240px);
+    property <length> right-w: root.narrow ? 0px : right.preferred-width;
+    property <length> deck-w: (root.width - 28px - root.mid-w - root.right-w - (root.narrow ? 24px : 36px)) / 2;
+    MiniDeckView {
+        x: 14px;
+        y: 8px;
+        width: root.deck-w;
+        height: root.height - 16px;
+        deck: 0;
+        d: Player.decks[0];
+        show-art: !root.tight;
+    }
+    MiniMixer {
+        x: 14px + root.deck-w + 12px;
+        y: 8px;
+        width: root.mid-w;
+        height: root.height - 16px;
+    }
+    MiniDeckView {
+        x: 14px + root.deck-w + 12px + root.mid-w + 12px;
+        y: 8px;
+        width: root.deck-w;
+        height: root.height - 16px;
+        deck: 1;
+        d: Player.decks[1];
+        show-art: !root.tight;
+    }
+    right := HorizontalLayout {
+        visible: !root.narrow;
+        x: root.width - 14px - self.preferred-width;
+        y: (root.height - 30px) / 2;
+        width: self.preferred-width;
+        height: 30px;
+        spacing: 2px;
+        PlayModes { }
+        IconButton {
+            icon: "queue";
+            on: Ui.queue-open;
+            tip: "Queue";
+            clicked => { Ui.toggle-panel("queue"); }
+        }
+        CastShare { }
+        Volume { slider-w: 64px; slider: !root.tight; }
+    }
+}
+
+export component PlayerBar inherits Rectangle {
+    // The window was hidden / shown: position updates stop / start again.
+    property <bool> win-visible: Win.visible;
+    changed win-visible => { Player.visible-changed(self.win-visible); }
+    min-height: Player.dj-mode || root.width >= 640px ? 66px : 150px;
+    preferred-height: self.min-height;
+    // Settings → Appearance → Ambient visualiser: a quiet spectrum behind the controls.
+    AmbientViz {
+        width: parent.width;
+        height: parent.height;
+        border-radius: Theme.radius;
+        clip: true;
+    }
+    DropZone {
+        key: Player.dj-mode ? "" : "play";
+        label: "Play now";
+        show-highlight: true;
+    }
+    if !Player.dj-mode: ListenBar { }
+    if Player.dj-mode: DjBar { }
+}

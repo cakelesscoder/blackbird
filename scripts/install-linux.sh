@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Install the release build under ~/Programs/Skylark with a desktop entry and icons.
-# Usage: scripts/install-linux.sh   (after `npm run tauri build -- --no-bundle`)
+# Usage: scripts/install-linux.sh   (after `cargo build --release -p skylark`)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-bin="$root/src-tauri/target/release/skylark"
+bin="$root/target/release/skylark-native"
 dest="$HOME/Programs/Skylark"
 [ -x "$bin" ] || { echo "no release build at $bin" >&2; exit 1; }
 
@@ -11,15 +11,15 @@ mkdir -p "$dest"
 # Keep the previous binary for a quick rollback.
 [ -f "$dest/skylark" ] && cp -f "$dest/skylark" "$dest/skylark.old"
 install -m755 "$bin" "$dest/skylark"
-install -m644 "$root/src-tauri/icons/icon.png" "$dest/icon.png"
+install -m644 "$root/core/icons/icon.png" "$dest/icon.png"
 
 for size in 32 128; do
-  src="$root/src-tauri/icons/${size}x${size}.png"
+  src="$root/core/icons/${size}x${size}.png"
   d="$HOME/.local/share/icons/hicolor/${size}x${size}/apps"
   mkdir -p "$d" && install -m644 "$src" "$d/skylark.png"
 done
 d="$HOME/.local/share/icons/hicolor/256x256/apps"
-mkdir -p "$d" && install -m644 "$root/src-tauri/icons/128x128@2x.png" "$d/skylark.png"
+mkdir -p "$d" && install -m644 "$root/core/icons/128x128@2x.png" "$d/skylark.png"
 
 mkdir -p "$HOME/.local/share/applications"
 cat > "$HOME/.local/share/applications/skylark.desktop" <<DESKTOP

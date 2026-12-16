@@ -1,0 +1,88 @@
+// USB DAC EQ (views/DacEq.tsx): the hardware parametric EQ of WalkPlay USB DACs.
+// bridge/settings/dac.rs fills `Dac`.
+
+export struct DacBand {
+    // 0 peak, 1 low shelf, 2 high shelf
+    kind: int,
+    freq: float,
+    gain: float,
+    q: float,
+    // Where its dot sits on the graph (0..1 across, 0..1 down).
+    x: float,
+    y: float,
+    idle: bool,
+    tip: string,
+}
+
+export global Dac {
+    in property <bool> loaded;
+    in property <[string]> devices;
+    in property <int> device;
+    in property <bool> has-device;
+    in property <bool> access: true;
+    in property <bool> can-grant;
+    in property <string> grant-cmd;
+    in property <bool> granting;
+    // Editor.
+    in property <bool> ready;
+    in property <string> status;
+    in property <string> error;
+    in property <string> name;
+    in property <string> info;
+    in property <bool> dirty;
+    in property <bool> busy;
+    in property <string> state-text;
+    in property <float> preamp;
+    in property <[DacBand]> bands;
+    in property <string> boost-text;
+    in property <bool> clip-warn;
+    // The graph (SVG path commands in a 1000 × 240 box).
+    in property <string> curve;
+    in property <string> curve-pre;
+    in property <string> curve-one;
+    in-out property <int> hover: -1;
+    in property <bool> can-copy-app;
+    // The profile as Equalizer APO / AutoEQ text (Copy as text).
+    in property <string> as-text;
+    // ["My presets…", names…] and ["Delete…", names…]
+    in property <[string]> presets;
+    in property <[string]> presets-del;
+    // Import box.
+    in-out property <bool> importing;
+    in-out property <string> import-text;
+    in property <string> import-error;
+    // DAC settings.
+    in property <bool> has-gain;
+    in property <bool> high-gain;
+    in property <bool> has-filter;
+    // 0..4 = filters 1..5
+    in property <int> filter;
+
+    callback shown();
+    callback pick-device(int);
+    callback grant();
+    callback copy-command();
+    callback reload();
+    callback save();
+    callback set-preamp(float);
+    callback auto-preamp();
+    callback set-kind(int, int);
+    callback set-freq(int, float);
+    callback set-gain(int, float);
+    callback set-q(int, float);
+    // Dragged a dot to (x, y) as fractions of the graph.
+    callback drag(int, float, float);
+    callback wheel(int, bool);
+    // The hovered band changed (its own curve is drawn).
+    callback hovered();
+    callback flat();
+    callback copy-app-eq();
+    callback copy-text();
+    callback load-preset(int);
+    callback save-preset();
+    callback delete-preset(int);
+    callback do-import(string);
+    callback open-file();
+    callback set-high-gain(bool);
+    callback set-filter(int);
+}

@@ -1,0 +1,387 @@
+// The overlay layer: right-click menu, toasts, the text / confirm dialog and the drag ghost.
+// The shell puts `Overlays {}` last so it draws over everything.
+
+import { Theme } from "../theme.slint";
+import { Icon } from "icons.slint";
+import { Btn, Input, DeckChip } from "controls.slint";
+import { Stars, Cover } from "media.slint";
+import { Menu, MenuEntry, Toasts, Prompt, Dnd, Tip } from "services.slint";
+
+component MenuRow inherits Rectangle {
+    in property <MenuEntry> e;
+    in property <int> rating;
+    out property <bool> hovered: ta.has-hover;
+    callback activate();
+    callback rate(int);
+    callback hover();
+    height: root.e.kind == "sep" ? 9px : 30px;
+    border-radius: 6px;
+    background: root.e.kind != "sep" && root.e.kind != "rating" && ta.has-hover ? Theme.accent-soft : transparent;
+    if root.e.kind == "sep": Rectangle {
+        x: 2px;
+        width: parent.width - 4px;
+        height: 1px;
+        background: Theme.border;
+    }
+    if root.e.kind == "rating": HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text {
+            text: "Rating";
+            color: Theme.text-dim;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Stars {
+                rating: root.rating;
+                size: 14px;
+                rate(n) => { root.rate(n); }
+            }
+        }
+    }
+    if root.e.kind != "sep" && root.e.kind != "rating": HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 8px;
+        Rectangle {
+            width: 16px;
+            if root.e.kind == "deck-a" || root.e.kind == "deck-b": DeckChip {
+                deck: root.e.kind == "deck-a" ? 0 : 1;
+            }
+            if root.e.icon != "": Icon {
+                name: root.e.icon;
+                size: 14px;
+                color: root.e.danger ? Theme.danger : ta.has-hover ? Theme.accent : Theme.text-dim;
+            }
+        }
+        Text {
+            text: root.e.label;
+            vertical-alignment: center;
+            overflow: elide;
+            color: root.e.danger ? Theme.danger : Theme.text;
+            horizontal-stretch: 1;
+        }
+        if root.e.more: Icon {
+            name: "forward";
+            size: 12px;
+            color: Theme.text-faint;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.e.kind != "sep" && root.e.kind != "rating";
+        changed has-hover => {
+            if self.has-hover {
+                root.hover();
+            }
+        }
+        clicked => { root.activate(); }
+    }
+}
+
+component MenuBox inherits Rectangle {
+    in property <[MenuEntry]> entries;
+    in property <string> title;
+    in property <string> title-icon;
+    background: Theme.panel-solid;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 32px;
+    drop-shadow-color: #00000080;
+    drop-shadow-offset-y: 12px;
+    @children
+}
+
+export component MenuOverlay inherits Rectangle {
+    property <length> w: 240px;
+    property <length> sub-w: 230px;
+    property <length> mx: clamp(Menu.x, 8px, root.width - root.w - 8px);
+    property <length> my: clamp(Menu.y, 8px, max(8px, root.height - main.height - 8px));
+    // Submenu to the left when there's no room on the right.
+    property <bool> flip: root.mx + root.w + root.sub-w > root.width - 8px;
+    property <length> sub-y: 0px;
+    // Swallow every press outside the menu: close.
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                Menu.close();
+            }
+        }
+        scroll-event(e) => {
+            Menu.close();
+            accept
+        }
+    }
+    main := MenuBox {
+        x: root.mx;
+        y: root.my;
+        width: root.w;
+        height: lay.preferred-height;
+        lay := VerticalLayout {
+            padding: 4px;
+            if Menu.title != "": Rectangle {
+                height: 29px;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    if Menu.title-icon != "": Icon {
+                        name: Menu.title-icon;
+                        size: 12px;
+                        color: Theme.text-faint;
+                    }
+                    Text {
+                        text: Menu.title;
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-small;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+            if Menu.title != "": Rectangle { height: 4px; }
+            for e[i] in Menu.entries: row := MenuRow {
+                e: e;
+                rating: Menu.rating;
+                hover => {
+                    if e.more {
+                        root.sub-y = self.absolute-position.y - root.absolute-position.y;
+                        Menu.open-sub(e.id, i);
+                    } else {
+                        Menu.sub-open = false;
+                    }
+                }
+                activate => {
+                    if e.more {
+                        root.sub-y = self.absolute-position.y - root.absolute-position.y;
+                        Menu.open-sub(e.id, i);
+                    } else {
+                        Menu.activate(e.id);
+                    }
+                }
+                rate(n) => { Menu.rate(n); }
+            }
+        }
+    }
+    if Menu.sub-open: MenuBox {
+        x: root.flip ? root.mx - root.sub-w + 4px : root.mx + root.w - 4px;
+        y: clamp(root.sub-y - 5px, 8px, max(8px, root.height - self.height - 8px));
+        width: root.sub-w;
+        height: min(sub-lay.preferred-height, root.height * 0.6);
+        clip: true;
+        Flickable {
+            content-height: sub-lay.preferred-height;
+            mouse-drag-pan-enabled: false;
+            sub-lay := VerticalLayout {
+                padding: 4px;
+                for e in Menu.sub-entries: MenuRow {
+                    e: e;
+                    activate => { Menu.activate(e.id); }
+                }
+            }
+        }
+    }
+}
+
+export component ToastStack inherits Rectangle {
+    // Distance from the bottom of the window (above the player bar).
+    in property <length> bottom: 110px;
+    VerticalLayout {
+        x: (root.width - self.width) / 2;
+        y: root.height - root.bottom - self.preferred-height;
+        width: min(root.width - 40px, max(self.preferred-width, 200px));
+        height: self.preferred-height;
+        spacing: 6px;
+        alignment: end;
+        for t in Toasts.items: Rectangle {
+            height: 34px;
+            border-radius: 17px;
+            background: Theme.panel-solid;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000066;
+            drop-shadow-offset-y: 8px;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 12px;
+                alignment: center;
+                Text {
+                    text: t.text;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if t.action != "": Text {
+                    text: t.action;
+                    color: ata.has-hover ? Theme.accent.brighter(0.2) : Theme.accent;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    ata := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Toasts.act(t.id); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component PromptDialog inherits Rectangle {
+    background: #00000073;
+    TouchArea {
+        clicked => { Prompt.done(false, ""); }
+    }
+    Rectangle {
+        width: min(420px, root.width * 0.9);
+        height: lay.preferred-height;
+        background: Theme.panel-solid;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000088;
+        drop-shadow-offset-y: 16px;
+        TouchArea { }
+        lay := VerticalLayout {
+            padding: 20px;
+            padding-left: 22px;
+            padding-right: 22px;
+            spacing: 14px;
+            Text {
+                text: Prompt.title;
+                font-size: Theme.fs-h2;
+                font-weight: 700;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if Prompt.message != "": Text {
+                text: Prompt.message;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+            if !Prompt.confirm: inp := Input {
+                text: Prompt.value;
+                edited(t) => { Prompt.value = t; }
+                accepted(t) => {
+                    if t != "" {
+                        Prompt.done(true, t);
+                    }
+                }
+                escaped => { Prompt.done(false, ""); }
+                init => {
+                    self.focus-input();
+                    self.select-all();
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Btn {
+                    text: "Cancel";
+                    clicked => { Prompt.done(false, ""); }
+                }
+                Btn {
+                    text: Prompt.ok;
+                    accent: !Prompt.confirm;
+                    danger: Prompt.confirm && Prompt.danger;
+                    enabled: Prompt.confirm || Prompt.value != "";
+                    clicked => { Prompt.done(true, Prompt.value); }
+                }
+            }
+        }
+    }
+}
+
+export component DragGhost inherits Rectangle {
+    x: Dnd.x + 14px;
+    y: Dnd.y + 10px;
+    width: min(300px, lay.preferred-width);
+    height: 48px;
+    background: Theme.panel-solid;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Dnd.target != "" ? Theme.accent : Theme.border;
+    drop-shadow-blur: 30px;
+    drop-shadow-color: #00000080;
+    drop-shadow-offset-y: 12px;
+    lay := HorizontalLayout {
+        padding: 6px;
+        padding-right: 12px;
+        spacing: 8px;
+        Cover {
+            width: 36px;
+            height: 36px;
+            radius: 6px;
+            source: Dnd.cover;
+            has: Dnd.has-cover;
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 4px;
+                Text {
+                    text: Dnd.title;
+                    font-weight: 700;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                if Dnd.extra > 0: Text {
+                    text: "+" + Dnd.extra;
+                    color: Theme.text-dim;
+                }
+            }
+            Text {
+                text: Dnd.target != "" ? Dnd.target-label : "Drop on a deck, the queue or the player";
+                font-size: Theme.fs-small;
+                color: Theme.text-dim;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// The window's tooltip (see Tip): after a short hover, under the element (above it near the
+// bottom of the window), kept inside the window.
+export component TipOverlay inherits Rectangle {
+    Timer {
+        interval: 550ms;
+        running: Tip.pending && !Tip.shown;
+        triggered => { Tip.shown = true; }
+    }
+    if Tip.shown && Tip.text != "": Rectangle {
+        property <bool> above: Tip.y + Tip.h + 8px + self.height > root.height - 4px;
+        x: clamp(Tip.x + Tip.w / 2 - self.width / 2, 6px, root.width - self.width - 6px);
+        y: self.above ? Tip.y - self.height - 6px : Tip.y + Tip.h + 6px;
+        width: min(340px, tl.preferred-width);
+        height: tl.preferred-height;
+        background: Theme.panel-solid;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000066;
+        drop-shadow-offset-y: 4px;
+        tl := HorizontalLayout {
+            padding-top: 5px;
+            padding-bottom: 5px;
+            padding-left: 9px;
+            padding-right: 9px;
+            Text {
+                text: Tip.text;
+                color: Theme.text;
+                font-size: Theme.fs-small;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

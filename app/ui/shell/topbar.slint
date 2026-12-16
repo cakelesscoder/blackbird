@@ -1,0 +1,192 @@
+// The bar at the top of the main panel (App.tsx TopBar): back / forward, search, status pills,
+// and the Listen / DJ switch.
+
+import { Tip } from "../widgets/services.slint";
+import { Theme } from "../theme.slint";
+import { Nav } from "../globals.slint";
+import { Icon } from "../widgets/icons.slint";
+import { IconButton, Input, Seg, TextBtn, Spinner, TipBox } from "../widgets/controls.slint";
+import { Ui } from "state.slint";
+import { HoverTip } from "../widgets/controls.slint";
+
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> strong;
+    in property <bool> accent-text;
+    in property <string> tip;
+    callback clicked();
+    height: 26px;
+    width: lay.preferred-width;
+    border-radius: 13px;
+    background: root.strong ? Theme.accent : Theme.glass-2;
+    border-width: root.strong ? 0 : 1px;
+    border-color: Theme.border;
+    lay := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        if root.icon != "": Icon {
+            name: root.icon;
+            size: 13px;
+            color: t.color;
+        }
+        t := Text {
+            text: root.text;
+            font-size: Theme.fs-small;
+            font-weight: 700;
+            vertical-alignment: center;
+            color: root.strong ? Theme.accent-text : root.accent-text ? Theme.accent : ta.has-hover ? Theme.text : Theme.text-dim;
+        }
+    }
+    ta := TouchArea {
+        changed has-hover => {
+            if self.has-hover {
+                Tip.show(root.tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+            } else {
+                Tip.hide(root.tip);
+            }
+        }
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component TopBar inherits Rectangle {
+    height: 44px;
+    public function focus-search() {
+        search.focus-input();
+        search.select-all();
+    }
+    public function blur-search() {
+        search.blur();
+    }
+    out property <bool> search-focused: search.has-focus;
+    property <int> req: Ui.search-focus-req;
+    changed req => { root.focus-search(); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 6px;
+        spacing: 4px;
+        IconButton {
+            icon: "back";
+            enabled: Nav.can-back;
+            tip: "Back (Alt+←)";
+            clicked => { Nav.back(); }
+        }
+        IconButton {
+            icon: "forward";
+            enabled: Nav.can-forward;
+            tip: "Forward (Alt+→)";
+            clicked => { Nav.forward(); }
+        }
+        Rectangle { width: 6px; }
+        search := Input {
+            pill: true;
+            icon: "search";
+            max-width: 420px;
+            horizontal-stretch: 1;
+            placeholder: "Search artists, albums, tracks  (Ctrl+F)";
+            text: Ui.search-text;
+            edited(t) => {
+                Ui.search-text = t;
+                Ui.search-edited(t);
+            }
+            focused => { Ui.search-focused(); }
+            escaped => {
+                Ui.search-escape();
+                self.blur();
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if Ui.server && Ui.offline: VerticalLayout {
+            alignment: center;
+            Pill {
+                icon: Ui.offline-forced ? "plane" : "wifi-off";
+                text: Ui.offline-forced ? "Offline mode" : "Offline";
+                strong: Ui.offline-forced;
+                tip: Ui.offline-forced ? "Offline mode: only downloads play. Turn it off on the Downloads page" : "Can't reach your server: playing downloads only. Skylark reconnects by itself";
+                clicked => { Nav.navigate("downloads"); }
+            }
+        }
+        if Ui.server && !Ui.offline && Ui.downloads-active > 0: VerticalLayout {
+            alignment: center;
+            Pill {
+                text: "↓ " + Ui.downloads-active;
+                accent-text: true;
+                tip: "Downloads in progress";
+                clicked => { Nav.navigate("downloads"); }
+            }
+        }
+        if Ui.update-version != "": VerticalLayout {
+            alignment: center;
+            Pill {
+                text: "Update to " + Ui.update-version;
+                strong: true;
+                tip: "A new version of Skylark is ready to install";
+                clicked => { Ui.open-update(); }
+            }
+        }
+        if Ui.analyse-text != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 26px;
+                width: al.preferred-width;
+                border-radius: 13px;
+                background: Theme.glass-2;
+                border-width: 1px;
+                border-color: Theme.border;
+                HoverTip {
+                    text: Ui.analyse-tip;
+                    al := HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 4px;
+                        spacing: 8px;
+                        // A still mark, not a spinner: analysis can run for an hour, and an
+                        // animation would redraw the window all that time.
+                        Icon {
+                            name: "sparkle";
+                            size: 12px;
+                            color: Theme.accent;
+                        }
+                        Text {
+                            text: Ui.analyse-text;
+                            font-size: Theme.fs-small;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            TextBtn {
+                                text: "Stop";
+                                clicked => { Ui.analyse-stop(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { width: 6px; }
+        VerticalLayout {
+            alignment: center;
+            Seg {
+                tip: "Listen is lean; DJ analyses tracks for BPM, key and waveforms";
+                options: [{ label: "Listen", icon: "" }, { label: "DJ", icon: "deck" }];
+                current: Nav.mode == "dj" ? 1 : 0;
+                picked(i) => {
+                    if i == 1 {
+                        Nav.set-mode("dj");
+                        Nav.navigate("dj");
+                    } else {
+                        Nav.set-mode("listen");
+                        if Nav.route == "dj" {
+                            Nav.navigate("home");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

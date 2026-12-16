@@ -1,0 +1,71 @@
+// Where the visualiser's frames are shown. The frames are drawn in Rust (app/src/viz) at a size
+// that fits a pixel budget, and stretched smooth over the surface here.
+
+import { Theme } from "../theme.slint";
+import { Viz } from "state.slint";
+import { Win } from "../globals.slint";
+
+export { Viz }
+
+// The full-screen player's visualiser. `cover-*`: where the cover sits (round styles centre on it).
+export component VizSurface inherits Rectangle {
+    in property <length> cover-x;
+    in property <length> cover-y;
+    in property <length> cover-w;
+    property <string> key: self.width / 1px + "x" + self.height / 1px + "@" + root.cover-x / 1px + "," + root.cover-y / 1px + "," + root.cover-w / 1px;
+    // Size, place, and the window being seen or focused (the frame rate follows).
+    property <string> win: (Win.visible ? "v" : "h") + (Win.focused ? "f" : "u");
+    changed key => { Viz.surface("np", self.width, self.height, root.cover-x, root.cover-y, root.cover-w); }
+    changed win => { Viz.surface("np", self.width, self.height, root.cover-x, root.cover-y, root.cover-w); }
+    init => { Viz.surface("np", self.width, self.height, root.cover-x, root.cover-y, root.cover-w); }
+    // Again now and then: a layout change doesn't always come through `changed` (the cover
+    // appearing inside the column moves it without the bound values being re-read).
+    Timer {
+        interval: 400ms;
+        running: Win.visible;
+        triggered => {
+            Viz.surface("np", root.width, root.height, root.cover-x, root.cover-y, root.cover-w);
+        }
+    }
+    if Viz.lava: Rectangle {
+        background: @linear-gradient(180deg, Viz.liquid-top 0%, Viz.liquid-mid 60%, Viz.liquid-bottom 100%);
+    }
+    if Viz.lava: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height * 1.05 - self.height / 2;
+        width: parent.height * (1.4 + Viz.bass * 0.4);
+        height: self.width;
+        background: @radial-gradient(circle, Viz.bulb 0%, Viz.bulb.transparentize(1) 70%);
+    }
+    if Viz.glow && Viz.has-frame && !Viz.lava: Image {
+        width: parent.width;
+        height: parent.height;
+        source: Viz.glow-frame;
+        image-fit: fill;
+        opacity: 0.9;
+    }
+    if Viz.has-frame: Image {
+        width: parent.width;
+        height: parent.height;
+        source: Viz.frame;
+        image-fit: fill;
+    }
+}
+
+// A quiet spectrum behind the player bar (Settings → Appearance → Ambient visualiser). Place it
+// behind the bar's content; it draws nothing while the setting is off.
+export component AmbientViz inherits Rectangle {
+    property <string> key: self.width / 1px + "x" + self.height / 1px + (Win.visible ? "v" : "h") + (Viz.ambient ? "a" : "");
+    changed key => { Viz.surface("amb", self.width, self.height, 0, 0, 0); }
+    init => {
+        Viz.surface("amb", self.width, self.height, 0, 0, 0);
+        Viz.ambient-shown();
+    }
+    if Viz.ambient && Viz.ambient-has-frame: Image {
+        width: parent.width;
+        height: parent.height;
+        source: Viz.ambient-frame;
+        image-fit: fill;
+        opacity: 0.35;
+    }
+}

@@ -1,0 +1,88 @@
+// Page scaffolding shared by the library views (.page, .page-head, .shelf-head, .hero).
+
+import { Theme } from "../theme.slint";
+import { Cover } from "../widgets/media.slint";
+
+export component PageTitle inherits Text {
+    font-size: Theme.fs-h1 * 1.05;
+    font-weight: 700;
+    color: Theme.text;
+    letter-spacing: -0.4px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component SectionTitle inherits Text {
+    font-size: Theme.fs-h2;
+    font-weight: 700;
+    color: Theme.text;
+    vertical-alignment: center;
+}
+
+export component Dim inherits Text {
+    color: Theme.text-dim;
+    vertical-alignment: center;
+}
+
+// Big cover and details at the top of album / artist / playlist pages (.hero).
+export component Hero inherits Rectangle {
+    in property <image> cover;
+    in property <image> backdrop;
+    in property <bool> has-cover;
+    in property <bool> round;
+    in property <string> placeholder;
+    callback menu(length, length);
+    min-height: 190px;
+    // Soft blurred colour behind (.hero-bg): the cover, faint.
+    if root.has-cover: Image {
+        x: -20px;
+        y: -20px;
+        width: parent.width + 40px;
+        height: parent.height + 40px;
+        source: root.backdrop;
+        image-fit: ImageFit.cover;
+        opacity: 0.3;
+    }
+    TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 22px;
+        alignment: start;
+        VerticalLayout {
+            alignment: end;
+            Rectangle {
+                width: 190px;
+                height: 190px;
+                background: Theme.glass-2;
+                drop-shadow-blur: 30px;
+                drop-shadow-color: #00000066;
+                drop-shadow-offset-y: 14px;
+                border-radius: root.round ? 95px : Theme.radius-sm;
+                Cover {
+                    source: root.cover;
+                    has: root.has-cover;
+                    round: root.round;
+                    label: root.placeholder;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: end;
+            spacing: 8px;
+            horizontal-stretch: 1;
+            @children
+        }
+    }
+}
+
+export component Eyebrow inherits Text {
+    font-size: Theme.fs-tiny;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    color: Theme.text-faint;
+}

@@ -1,0 +1,186 @@
+// Controllers (MIDI): connected devices, presets and MIDI Learn (views/Midi.tsx). Shown as a card
+// on the Settings page; bridge/settings/midi.rs fills the `Midi` global.
+
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Btn, TextBtn, TipArea } from "../widgets/controls.slint";
+import { SetCard, SetNote } from "../settings/parts.slint";
+
+export struct MidiDevice {
+    name: string,
+    preset: string,
+    full: string,
+}
+
+export struct MidiRow {
+    action: string,
+    label: string,
+    deck: int,
+    // The control it's bound to ("" = not bound).
+    key: string,
+    learning: bool,
+    // A fader or knob (it can be inverted).
+    abs: bool,
+    invert: bool,
+}
+
+export global Midi {
+    in property <[MidiDevice]> devices;
+    in property <[MidiRow]> deck-a;
+    in property <[MidiRow]> deck-b;
+    in property <[MidiRow]> global-rows;
+    in-out property <int> open: -1;
+    callback learn(string, int);
+    callback clear(string, int);
+    callback invert(string, bool);
+}
+
+component Row inherits Rectangle {
+    in property <MidiRow> r;
+    height: 32px;
+    border-radius: 6px;
+    background: root.r.learning ? Theme.accent-soft : rta.has-hover ? Theme.glass-3 : transparent;
+    rta := TouchArea { }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 10px;
+        Text {
+            width: 190px;
+            text: root.r.label;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.r.learning ? "move a control…" : root.r.key;
+            color: root.r.learning ? Theme.accent : Theme.text-dim;
+            font-family: root.r.learning ? "Noto Sans" : "Noto Sans Mono";
+            font-size: Theme.fs-small;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.r.key != "" && root.r.abs: Rectangle {
+            width: inv.preferred-width;
+            inv := HorizontalLayout {
+                spacing: 5px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 14px;
+                        height: 14px;
+                        border-radius: 3px;
+                        background: root.r.invert ? Theme.accent : Theme.glass-2;
+                        border-width: root.r.invert ? 0 : 1px;
+                        border-color: Theme.text-faint;
+                        if root.r.invert: Icon { name: "check"; size: 11px; color: Theme.accent-text; }
+                    }
+                }
+                Text { text: "invert"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+            }
+            TipArea {
+                text: "Flip the direction of this fader or knob";
+                mouse-cursor: pointer;
+                clicked => { Midi.invert(root.r.key, !root.r.invert); }
+            }
+        }
+        if root.r.key != "": VerticalLayout {
+            alignment: center;
+            TextBtn {
+                text: "Clear";
+                clicked => { Midi.clear(root.r.action, root.r.deck); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                small: true;
+                accent: root.r.learning;
+                text: root.r.learning ? "Cancel" : "Learn";
+                clicked => { Midi.learn(root.r.learning ? "" : root.r.action, root.r.deck); }
+            }
+        }
+    }
+}
+
+component Group inherits VerticalLayout {
+    in property <string> title;
+    in property <int> index;
+    in property <[MidiRow]> rows;
+    property <bool> open: Midi.open == root.index;
+    spacing: 2px;
+    Rectangle {
+        height: 30px;
+        border-radius: 6px;
+        background: gta.has-hover ? Theme.glass-3 : transparent;
+        HorizontalLayout {
+            padding-left: 4px;
+            spacing: 6px;
+            Icon {
+                name: root.open ? "chevron-down" : "forward";
+                size: 13px;
+                color: Theme.text-dim;
+            }
+            Text {
+                text: root.title;
+                font-weight: 650;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.rows.length + " controls";
+                color: Theme.text-faint;
+                font-size: Theme.fs-small;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+        }
+        gta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Midi.open = root.open ? -1 : root.index; }
+        }
+    }
+    if root.open: VerticalLayout {
+        spacing: 1px;
+        padding-bottom: 6px;
+        for r in root.rows: Row { r: r; }
+    }
+}
+
+export component MidiCard inherits SetCard {
+    title: "Controllers (MIDI)";
+    icon: "sliders";
+    if Midi.devices.length == 0: SetNote {
+        text: "No controller connected. Plug one in and it's picked up automatically. The Pioneer DDJ-FLX4 and Hercules DJControl Inpulse 200 work out of the box; anything else can be set up with Learn below.";
+    }
+    for d in Midi.devices: HorizontalLayout {
+        spacing: 9px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.ok;
+                drop-shadow-blur: 6px;
+                drop-shadow-color: Theme.ok;
+            }
+        }
+        Text { text: d.name; color: Theme.text; vertical-alignment: center; }
+        Text {
+            text: d.preset != "" ? "· " + d.preset + " preset" : "· no preset (use Learn)";
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+    SetNote { text: "Learn: click Learn, then move the knob or press the button on your controller. Your own bindings override the preset."; }
+    VerticalLayout {
+        spacing: 2px;
+        Group { title: "Deck A"; index: 0; rows: Midi.deck-a; }
+        Group { title: "Deck B"; index: 1; rows: Midi.deck-b; }
+        Group { title: "Mixer, sampler & global"; index: 2; rows: Midi.global-rows; }
+    }
+}

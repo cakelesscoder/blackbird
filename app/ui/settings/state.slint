@@ -1,0 +1,134 @@
+// Settings screen state (bridge/settings.rs keeps it up to date). Small generic callbacks keep
+// the wiring short: `set-bool("dj-mode", true)`, `set-str("normalize", "track")`,
+// `set-num("crossfade", 4)`, `act("update-check")`.
+
+export struct StemModelRow {
+    id: string,
+    name: string,
+    // "Full quality" / "Fast" and a line about it.
+    title: string,
+    blurb: string,
+    size: string,
+    memory: string,
+    downloaded: bool,
+    in-use: bool,
+    // The one the setting asks for (Auto's pick under Auto).
+    chosen: bool,
+    // Download in progress: 0..1 (-1 = not downloading).
+    progress: float,
+    progress-text: string,
+}
+
+export struct UndoRow {
+    id: string,
+    album: string,
+    detail: string,
+}
+
+// A line of release notes: kind 0 text, 1 heading, 2 bullet.
+export struct NoteLine {
+    kind: int,
+    text: string,
+}
+
+export struct PresetSwatch {
+    name: string,
+    bg: color,
+    panel: color,
+    text: color,
+    accent: color,
+    accent2: color,
+}
+
+export global Settings {
+    // ---- platform ----
+    in property <bool> is-windows;
+    in property <bool> is-mac;
+    in property <bool> has-player: true;
+    in property <bool> connected;
+    in property <string> session-text;
+
+    // ---- appearance (the rest is on ThemeConfig) ----
+    in property <[PresetSwatch]> presets;
+    in property <[color]> wal-colors;
+    in property <bool> ambient;
+    in property <bool> niri-available;
+    // "off" | "windows" | "wallpaper"
+    in property <string> niri-mode: "off";
+
+    // ---- playback ----
+    in property <bool> dj-mode;
+    in property <bool> hires-out;
+    in property <string> normalize: "off";
+    in property <float> crossfade;
+    in property <bool> sync-mix;
+    in property <bool> restore-tempo;
+    in property <string> mix-play: "varied";
+    in property <int> mix-cue;
+    in property <bool> mix-stems: true;
+    in property <bool> mix-live: true;
+    in property <bool> radio;
+    in property <int> outdated;
+
+    // ---- stems ----
+    in property <bool> stems-auto;
+    in property <int> stems-parallel;
+    in property <bool> use-gpu: true;
+    // "auto" | "full" | "fast"
+    in property <string> stems-setting: "auto";
+    in property <[StemModelRow]> stems-models;
+    // Plain words: what Auto picked here and why, and what's in use.
+    in property <string> stems-auto-line;
+    in property <string> stems-status;
+    in property <bool> stems-ready;
+    in property <string> stems-cache;
+    in property <string> machine-note;
+    in property <string> gpu-api;
+    in property <string> gpu-note;
+
+    // ---- streaming & offline ----
+    in property <string> stream-quality: "auto";
+    in property <string> download-quality: "original";
+    in property <string> stream-note;
+    in property <string> download-note;
+    in property <bool> offline-forced;
+
+    // ---- updates ----
+    in property <string> upd-version;
+    in property <string> upd-checked;
+    in property <bool> upd-checking;
+    in property <bool> upd-auto-check: true;
+    in property <bool> upd-available;
+    in property <bool> upd-up-to-date;
+    in property <string> upd-latest;
+    in property <string> upd-latest-date;
+    in property <string> upd-latest-url;
+    in property <bool> upd-skipped;
+    in property <[NoteLine]> upd-notes;
+    in property <string> upd-error;
+    in property <string> upd-cant-install;
+    in property <bool> upd-has-asset;
+    in property <bool> upd-installing;
+    in property <float> upd-progress: -1;
+    in property <string> upd-progress-text;
+
+    // ---- fix metadata ----
+    in-out property <string> meta-folder;
+    in property <bool> meta-folder-set;
+    in property <[UndoRow]> meta-history;
+
+    // ---- desktop ----
+    in property <string> other-media: "pause";
+    in property <bool> pause-others;
+    in property <bool> inhibit-idle;
+
+    // The page is on screen (refresh what's slow to read).
+    callback shown();
+    callback set-bool(string, bool);
+    callback set-str(string, string);
+    callback set-num(string, float);
+    // "accent" | "accent2" (theme accents, saved when `done` is true).
+    callback set-color(string, color, bool);
+    callback act(string);
+    callback act-arg(string, string);
+}

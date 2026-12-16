@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = ["core", "app", "shelf3d"]
+
+# Decoding/DSP is painfully slow unoptimised; keep deps fast in dev builds.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
+
+# The UI crate is ~600k lines of Slint-generated Rust: optimising it or giving it full
+# debug info makes each dev build take an hour and gigabytes of RAM. Deps stay at 3.
+# The shelf renderer is per-pixel work: fast even in dev builds.
+[profile.dev.package.shelf3d]
+opt-level = 3
+
+[profile.dev.package.skylark]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.release]
+# Thin LTO: fat LTO over the ~600k-line generated UI takes hours and gigabytes for little gain.
+lto = "thin"
+codegen-units = 1
+
+# The UI crate: optimise for size (it's bindings and layout, not hot loops) and let it split.
+[profile.release.package.skylark]
+opt-level = "s"
+codegen-units = 16

@@ -1,0 +1,108 @@
+// The visualiser (components/Visualizer.tsx, lib/viz.ts, lib/lava.ts): its settings, and the
+// frames app/src/viz draws for it. Frames are only drawn while a surface shows them and the
+// window can be seen.
+
+export struct VizStyleItem {
+    id: string,
+    name: string,
+}
+
+export struct LampItem {
+    name: string,
+    wax: color,
+    liquid: color,
+}
+
+export struct LyLine {
+    text: string,
+    // A pause between sung lines (drawn as dots).
+    gap: bool,
+}
+
+export global Viz {
+    // ---- settings (saved as "skylark-viz-cfg") ----
+    in property <string> style: "radial";
+    in property <string> palette: "art";
+    in property <color> c1: #8b7cff;
+    in property <color> c2: #4fd1c5;
+    in property <int> bands: 56;
+    in property <float> sensitivity: 1;
+    in property <float> smoothing: 0.45;
+    in property <bool> peaks: true;
+    in property <bool> glow: true;
+    in property <bool> pulse: true;
+    in property <bool> spin: true;
+    in property <bool> full;
+    in property <int> cycle;
+    in property <string> lamp;
+    in property <bool> ambient;
+    in property <[VizStyleItem]> styles;
+    in property <[VizStyleItem]> classic;
+    in property <[LampItem]> lamps;
+    // A classic style (always full screen).
+    in property <bool> is-classic;
+    // Round styles centred on the cover.
+    in property <bool> centred;
+    // The two colours in use (album art, theme, rainbow or your own).
+    in property <color> col-a: #7c5cff;
+    in property <color> col-b: #00d1b2;
+    // Settings: "style", "palette", "lamp" (string); "bands", "cycle" (int as float);
+    // "sensitivity", "smoothing" (float); "peaks", "glow", "pulse", "spin", "full" (bool).
+    callback set-str(string, string);
+    callback set-num(string, float);
+    callback set-bool(string, bool);
+    callback set-color(string, color);
+    callback step-style(int);
+    callback reset();
+
+    // ---- frames ----
+    in property <image> frame;
+    in property <image> glow-frame;
+    in property <bool> has-frame;
+    // The lava lamp's liquid and the bulb's glow (drawn behind the wax).
+    in property <bool> lava;
+    in property <color> liquid-top;
+    in property <color> liquid-mid;
+    in property <color> liquid-bottom;
+    in property <color> bulb;
+    in property <float> bass;
+    in property <image> ambient-frame;
+    in property <bool> ambient-has-frame;
+    // A surface's size in logical pixels, and (full-screen player) where the cover sits:
+    // id, width, height, cover centre x, y, cover width.
+    callback surface(string, length, length, length, length, length);
+    // The ambient surface came into view (the player bar shows it).
+    callback ambient-shown();
+    // Headless test runs (no sound card): feed the visualiser a made-up signal.
+    callback demo(bool);
+
+    // ---- the full-screen player ----
+    in property <image> backdrop;
+    in property <bool> has-backdrop;
+    in property <image> art;
+    in property <bool> has-art;
+    in property <string> deck-label: "Now playing";
+    in-out property <string> side: "lyrics";
+    in-out property <bool> idle;
+    callback set-side(string);
+    callback opened(bool);
+
+    // ---- lyrics ----
+    in property <[LyLine]> ly-lines;
+    in property <bool> ly-synced;
+    in property <bool> ly-loading;
+    in property <bool> ly-instrumental;
+    in property <string> ly-empty;
+    in property <string> ly-source;
+    in property <bool> ly-online: true;
+    in property <string> ly-offset: "±0";
+    // The line being sung (-1 none, -2 the dots before the first line) and how far into it.
+    in property <int> ly-cur: -1;
+    in property <float> ly-prog;
+    in property <bool> ly-intro;
+    callback ly-seek(int);
+    callback ly-nudge(float);
+    callback ly-reset-offset();
+    callback ly-set-online(bool);
+    callback ly-reload();
+}

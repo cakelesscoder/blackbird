@@ -1,0 +1,298 @@
+// The track list (TrackTable.tsx): compact rows, sortable columns that drop out as it narrows,
+// click / Ctrl / Shift to select, double-click plays, right-click for the menu, drag onto the
+// queue, the player or a deck. Only the rows in view exist; their data comes from Rust.
+
+import { Tip } from "../widgets/services.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Link, TipBox } from "../widgets/controls.slint";
+import { KeyChip, Stars } from "../widgets/media.slint";
+import { Dnd } from "../widgets/services.slint";
+import { Lib, TrackRow } from "state.slint";
+
+export global TableMetrics {
+    out property <length> row-h: 34px;
+    out property <length> head-h: 33px;
+    pure public function height(rows: int) -> length {
+        return self.head-h + rows * self.row-h + 6px;
+    }
+}
+
+component HeadCell inherits Rectangle {
+    in property <string> list;
+    in property <string> column;
+    in property <string> label;
+    in property <string> sorted;
+    in property <bool> align-right;
+    in property <string> tip;
+    property <bool> on: root.sorted == root.column + ":1" || root.sorted == root.column + ":-1";
+    Text {
+        width: parent.width;
+        text: root.label + (root.sorted == root.column + ":1" ? " ▲" : root.sorted == root.column + ":-1" ? " ▼" : "");
+        font-size: Theme.fs-tiny;
+        letter-spacing: 0.6px;
+        font-weight: root.on ? 700 : 400;
+        color: root.on ? Theme.text : hta.has-hover ? Theme.text-dim : Theme.text-faint;
+        vertical-alignment: center;
+        horizontal-alignment: root.align-right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+        overflow: elide;
+    }
+    hta := TouchArea {
+        changed has-hover => {
+            if self.has-hover {
+                Tip.show(root.tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+            } else {
+                Tip.hide(root.tip);
+            }
+        }
+        mouse-cursor: pointer;
+        clicked => { Lib.sort(root.list, root.column); }
+    }
+}
+
+export component TrackTable inherits Rectangle {
+    in property <string> list;
+    in property <int> count;
+    // How far the table's top has scrolled above the visible area, and the visible height.
+    in property <length> view-top;
+    in property <length> view-h: 800px;
+    in property <bool> want-artist: true;
+    in property <bool> want-album: true;
+    in property <bool> has-genre;
+    in property <bool> numbered-by-track;
+    height: TableMetrics.height(root.count);
+
+    property <bool> show-album: root.want-album && root.width >= 720px;
+    property <bool> show-genre: root.has-genre && root.width >= 900px;
+    property <bool> artist-inline: root.want-artist && root.width < 500px;
+    property <bool> show-artist: root.want-artist && !root.artist-inline;
+    property <bool> dj: Lib.dj;
+    property <length> g: 10px;
+    property <int> ncols: 6 + (root.show-artist ? 1 : 0) + (root.show-album ? 1 : 0) + (root.show-genre ? 1 : 0) + (root.dj ? 2 : 0);
+    property <length> fixed: 36px + (root.dj ? 86px : 0px) + 74px + 22px + 54px + (root.ncols - 1) * root.g + 20px;
+    property <float> units: 2 + (root.show-artist ? 1.2 : 0) + (root.show-album ? 1.2 : 0) + (root.show-genre ? 0.8 : 0);
+    property <length> unit: max(40px, root.width - root.fixed) / root.units;
+    // Column x positions.
+    property <length> x-title: 10px + 36px + root.g;
+    property <length> w-title: 2 * root.unit;
+    property <length> x-artist: root.x-title + root.w-title + root.g;
+    property <length> w-artist: root.show-artist ? 1.2 * root.unit : 0px;
+    property <length> x-album: root.x-artist + (root.show-artist ? root.w-artist + root.g : 0px);
+    property <length> w-album: root.show-album ? 1.2 * root.unit : 0px;
+    property <length> x-genre: root.x-album + (root.show-album ? root.w-album + root.g : 0px);
+    property <length> w-genre: root.show-genre ? 0.8 * root.unit : 0px;
+    property <length> x-bpm: root.x-genre + (root.show-genre ? root.w-genre + root.g : 0px);
+    property <length> x-key: root.x-bpm + 46px + root.g;
+    property <length> x-rate: root.dj ? root.x-key + 40px + root.g : root.x-bpm;
+    property <length> x-dl: root.x-rate + 74px + root.g;
+    property <length> x-time: root.x-dl + 22px + root.g;
+
+    property <string> sorted: Lib.sort-state(root.list, Lib.ver);
+    property <int> first: max(0, Math.floor((root.view-top - TableMetrics.head-h) / TableMetrics.row-h) - 6);
+    property <int> shown: min(max(0, root.count - root.first), Math.ceil(root.view-h / TableMetrics.row-h) + 12);
+
+    // Header.
+    Rectangle {
+        y: 0;
+        height: 28px;
+        HeadCell { x: 10px; width: 36px; list: root.list; column: "num"; label: "#"; sorted: root.sorted; align-right: true; tip: "Original order"; }
+        HeadCell { x: root.x-title; width: root.w-title; list: root.list; column: "title"; label: "TITLE"; sorted: root.sorted; tip: "Sort by title"; }
+        if root.show-artist: HeadCell { x: root.x-artist; width: root.w-artist; list: root.list; column: "artist"; label: "ARTIST"; sorted: root.sorted; tip: "Sort by artist"; }
+        if root.show-album: HeadCell { x: root.x-album; width: root.w-album; list: root.list; column: "album"; label: "ALBUM"; sorted: root.sorted; tip: "Sort by album"; }
+        if root.show-genre: HeadCell { x: root.x-genre; width: root.w-genre; list: root.list; column: "genre"; label: "GENRE"; sorted: root.sorted; tip: "Sort by genre (relatives sit together)"; }
+        if root.dj: HeadCell { x: root.x-bpm; width: 46px; list: root.list; column: "bpm"; label: "BPM"; sorted: root.sorted; tip: "Sort by BPM"; }
+        if root.dj: HeadCell { x: root.x-key; width: 40px; list: root.list; column: "key"; label: "KEY"; sorted: root.sorted; tip: "Sort by key: what mixes with the playing track first"; }
+        HeadCell { x: root.x-rate; width: 74px; list: root.list; column: "rating"; label: "RATING"; sorted: root.sorted; tip: "Sort by rating"; }
+        HeadCell { x: root.x-time; width: 54px; list: root.list; column: "time"; label: "TIME"; sorted: root.sorted; align-right: true; tip: "Sort by length"; }
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.border;
+        }
+    }
+
+    for k in root.shown: row := Rectangle {
+        property <int> idx: root.first + k;
+        property <TrackRow> r: Lib.track-row(root.list, self.idx, Lib.ver);
+        property <bool> drag-live;
+        property <length> px0;
+        property <length> py0;
+        y: TableMetrics.head-h + self.idx * TableMetrics.row-h;
+        x: 0;
+        width: root.width;
+        height: TableMetrics.row-h;
+        border-radius: 7px;
+        background: self.r.disc ? transparent : self.r.selected ? Theme.accent-soft : rta.has-hover ? Theme.glass-2 : transparent;
+        opacity: self.r.unavailable ? 0.38 : 1;
+        rta := TouchArea {
+            enabled: !row.r.disc;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    row.px0 = self.mouse-x;
+                    row.py0 = self.mouse-y;
+                    row.drag-live = false;
+                } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                    if row.drag-live {
+                        row.drag-live = false;
+                        Dnd.end();
+                    } else {
+                        Lib.track-click(root.list, row.idx, e.modifiers.control || e.modifiers.meta, e.modifiers.shift);
+                    }
+                } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                    Lib.track-menu(root.list, row.idx, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                } else if e.kind == PointerEventKind.cancel && row.drag-live {
+                    row.drag-live = false;
+                    Dnd.cancel();
+                }
+            }
+            moved => {
+                if self.pressed {
+                    if !row.drag-live && (abs(self.mouse-x - row.px0) > 6px || abs(self.mouse-y - row.py0) > 6px) {
+                        row.drag-live = true;
+                        Lib.track-drag(root.list, row.idx);
+                    }
+                    if row.drag-live {
+                        Dnd.moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
+            double-clicked => { Lib.track-play(root.list, row.idx); }
+        if row.r.disc: Text {
+            x: 10px;
+            text: row.r.num;
+            color: Theme.text-dim;
+            font-weight: 700;
+            font-size: Theme.fs-small;
+            vertical-alignment: center;
+        }
+        if !row.r.disc: Rectangle {
+            // Number, or the play button on hover; a speaker on the playing row.
+            Rectangle {
+                x: 10px;
+                width: 36px;
+                if row.r.playing && !rta.has-hover: Icon {
+                    x: parent.width - 16px;
+                    name: "volume";
+                    size: 14px;
+                    color: Theme.accent;
+                }
+                if !row.r.playing && !rta.has-hover: Text {
+                    width: parent.width;
+                    text: row.r.num;
+                    color: Theme.text-faint;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+                if rta.has-hover: Rectangle {
+                    x: parent.width - 22px;
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: pta.has-hover ? Theme.accent : transparent;
+                    Icon {
+                        name: "play";
+                        size: 11px;
+                        color: pta.has-hover ? Theme.accent-text : Theme.text;
+                    }
+                    pta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Lib.track-play(root.list, row.idx); }
+                    }
+                }
+            }
+            if !root.artist-inline: Text {
+                x: root.x-title;
+                width: root.w-title;
+                text: row.r.title;
+                color: row.r.playing ? Theme.accent : Theme.text;
+                font-weight: row.r.playing ? 700 : 400;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.artist-inline: VerticalLayout {
+                x: root.x-title;
+                width: root.w-title;
+                alignment: center;
+                Text {
+                    text: row.r.title;
+                    color: row.r.playing ? Theme.accent : Theme.text;
+                    overflow: elide;
+                }
+                Link {
+                    text: row.r.artist;
+                    font-size: Theme.fs-small;
+                    enabled: row.r.artist-id != "";
+                    clicked => { Lib.open-artist(row.r.artist-id); }
+                }
+            }
+            if root.show-artist: Link {
+                x: root.x-artist;
+                width: min(root.w-artist, self.preferred-width);
+                y: (parent.height - self.height) / 2;
+                text: row.r.artist;
+                enabled: row.r.artist-id != "";
+                clicked => { Lib.open-artist(row.r.artist-id); }
+            }
+            if root.show-album: Link {
+                x: root.x-album;
+                width: min(root.w-album, self.preferred-width);
+                y: (parent.height - self.height) / 2;
+                text: row.r.album;
+                enabled: row.r.album-id != "";
+                clicked => { Lib.open-album(row.r.album-id); }
+            }
+            if root.show-genre: Link {
+                x: root.x-genre;
+                width: min(root.w-genre, self.preferred-width);
+                y: (parent.height - self.height) / 2;
+                text: row.r.genre;
+                enabled: row.r.genre != "";
+                clicked => { Lib.open-genre(row.r.genre); }
+            }
+            if root.dj: Text {
+                x: root.x-bpm;
+                width: 46px;
+                text: row.r.bpm == "" ? "–" : row.r.bpm;
+                color: row.r.bpm-near ? Theme.ok : row.r.bpm-tagged || row.r.bpm == "" ? Theme.text-faint : Theme.text-dim;
+                font-italic: row.r.bpm-tagged;
+                vertical-alignment: center;
+            }
+            if root.dj && row.r.key != "": KeyChip {
+                x: root.x-key;
+                y: (parent.height - self.height) / 2;
+                width: 34px;
+                text: row.r.key;
+                chip-color: row.r.key-color;
+                fit: row.r.key-fit;
+            }
+            if root.dj && row.r.key == "": Text {
+                x: root.x-key;
+                text: "–";
+                color: Theme.text-faint;
+                vertical-alignment: center;
+            }
+            if row.r.can-rate: Stars {
+                x: root.x-rate;
+                y: (parent.height - self.height) / 2;
+                rating: row.r.rating;
+                quiet: !rta.has-hover;
+                rate(n) => { Lib.track-rate(root.list, row.idx, n); }
+            }
+            if row.r.downloaded: Icon {
+                x: root.x-dl + 5px;
+                name: "check";
+                size: 12px;
+                color: Theme.accent2;
+            }
+            Text {
+                x: root.x-time;
+                width: 54px;
+                text: row.r.dur;
+                color: Theme.text-dim;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+        }
+    }
+}

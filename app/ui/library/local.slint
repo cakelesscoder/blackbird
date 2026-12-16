@@ -1,0 +1,197 @@
+// Local Files (views/Local.tsx): music folders on this computer.
+
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Btn, TextBtn, Input, Seg, Select, ScrollArea, Note } from "../widgets/controls.slint";
+import { Lib, Local } from "state.slint";
+import { TrackTable } from "tracktable.slint";
+import { CardGrid } from "grid.slint";
+import { PageTitle, SectionTitle, Dim } from "common.slint";
+
+component Folders inherits VerticalLayout {
+    spacing: 6px;
+    for f in Local.folders: Rectangle {
+        height: 32px;
+        border-radius: 8px;
+        background: Theme.glass-3;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 4px;
+            spacing: 8px;
+            Icon {
+                name: "folder";
+                size: 14px;
+                color: Theme.text-dim;
+            }
+            Text {
+                text: f;
+                font-family: "Noto Sans Mono";
+                font-size: Theme.fs-small;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                TextBtn {
+                    text: "Remove";
+                    clicked => { Local.remove-folder(f); }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Btn {
+            text: "Add folder…";
+            small: true;
+            accent: true;
+            clicked => { Local.add-folder(); }
+        }
+        if Local.folders.length > 0: Btn {
+            text: "Rescan";
+            small: true;
+            enabled: !Local.scanning;
+            clicked => { Local.rescan(); }
+        }
+        Dim {
+            text: Local.status;
+            font-size: Theme.fs-small;
+        }
+    }
+}
+
+export component LocalView inherits Rectangle {
+    property <int> tab: Local.tab;
+    changed tab => { sa.scroll-to(0); }
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 8px;
+            padding-bottom: 30px;
+            spacing: 16px;
+            HorizontalLayout {
+                spacing: 14px;
+                PageTitle {
+                    text: "Local Files";
+                    horizontal-stretch: 0;
+                }
+                if !Local.empty: VerticalLayout {
+                    alignment: center;
+                    Seg {
+                        options: [{ label: "Albums", icon: "" }, { label: "Artists", icon: "" }, { label: "Tracks", icon: "" }];
+                        current: Local.tab;
+                        picked(i) => { Local.set-tab(i); }
+                    }
+                }
+                if !Local.empty && Local.tab == 0: VerticalLayout {
+                    alignment: center;
+                    Select {
+                        options: Local.sorts;
+                        current: Local.sort;
+                        picked(i) => { Local.set-sort(i); }
+                    }
+                }
+                if !Local.empty: VerticalLayout {
+                    alignment: center;
+                    Input {
+                        width: 200px;
+                        placeholder: "Filter…";
+                        text: Local.filter;
+                        edited(t) => { Local.set-filter(t); }
+                        escaped => { Local.set-filter(""); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if !Local.empty: VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        text: "Shuffle all";
+                        icon: "shuffle";
+                        accent: true;
+                        clicked => { Local.shuffle-all(); }
+                    }
+                }
+            }
+            if Local.empty: Rectangle {
+                border-radius: Theme.radius;
+                background: Theme.glass-2;
+                border-width: 1px;
+                border-color: Theme.border;
+                height: el.preferred-height;
+                el := VerticalLayout {
+                    padding: 16px;
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 12px;
+                    SectionTitle { text: "Play music from this computer"; }
+                    Dim {
+                        text: "Add the folders where your music lives. Skylark reads the tags and cover art and keeps the index up to date when you rescan. Everything works the same as with your server, including DJ mode.";
+                        wrap: word-wrap;
+                    }
+                    Folders { }
+                }
+            }
+            if !Local.empty: VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Icon {
+                        name: Local.show-folders ? "chevron-down" : "forward";
+                        size: 12px;
+                        color: Theme.text-dim;
+                    }
+                    Dim {
+                        text: Local.folders.length + (Local.folders.length == 1 ? " folder · " : " folders · ") + Local.status;
+                        font-size: Theme.fs-small;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Local.set-show-folders(!Local.show-folders); }
+                        }
+                    }
+                }
+                if Local.show-folders: Folders { }
+            }
+            if !Local.empty && Local.tab == 0: CardGrid {
+                list: "local:albums";
+                count: Local.albums;
+                view-top: -sa.viewport-y - self.y;
+                view-h: sa.visible-height;
+            }
+            if !Local.empty && Local.tab == 1: CardGrid {
+                list: "local:artists";
+                count: Local.artists;
+                min-w: 130px;
+                centered: true;
+                play-icon: "shuffle";
+                play-tip: "Shuffle everything by them";
+                view-top: -sa.viewport-y - self.y;
+                view-h: sa.visible-height;
+            }
+            if !Local.empty && Local.tab == 2: VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    alignment: start;
+                    Btn {
+                        text: "Play all";
+                        icon: "play";
+                        small: true;
+                        clicked => { Local.play-all(); }
+                    }
+                }
+                TrackTable {
+                    list: "local";
+                    count: Local.rows;
+                    view-top: -sa.viewport-y - self.y - parent.y;
+                    view-h: sa.visible-height;
+                }
+            }
+        }
+    }
+}

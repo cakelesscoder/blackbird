@@ -1,0 +1,30 @@
+[package]
+name = "skylark"
+version = "0.4.0"
+edition = "2021"
+
+[[bin]]
+name = "skylark-native"
+path = "src/main.rs"
+
+[dependencies]
+shelf3d = { path = "../shelf3d" }
+skylark-core = { path = "../core" }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "software-renderer-systemfonts", "accessibility", "unstable-winit-030", "raw-window-handle-06"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+parking_lot = "0.12"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
+anyhow = "1"
+cpal = "0.15"
+# Settings, visualiser and sharing (bridge/settings, src/viz).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"

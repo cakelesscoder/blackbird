@@ -1,0 +1,387 @@
+// The DJ view: two scrolling waveforms, the coach, the console (deck, mixer, deck) and a track
+// browser; or the simple mixer. Wired up in app/src/bridge/dj.rs.
+
+import { Theme } from "../theme.slint";
+import { Nav, Win } from "../globals.slint";
+import { Dj, WheelCell } from "state.slint";
+import { Pill, Seg } from "controls.slint";
+import { ScrollingWave, MixScrub } from "waves.slint";
+import { DeckPanel } from "deck.slint";
+import { Mixer, Choice } from "mixer.slint";
+import { Browser, DropSpot } from "browser.slint";
+import { SimpleMix } from "simple.slint";
+import { TempoCheckDialog } from "tempocheck.slint";
+import { DropZone } from "../widgets/media.slint";
+
+export { Dj, TempoCheckDialog }
+
+component Counter inherits VerticalLayout {
+    in property <int> deck;
+    alignment: center;
+    spacing: 3px;
+    width: 64px;
+    HorizontalLayout {
+        alignment: center;
+        spacing: 5px;
+        Text {
+            text: root.deck == 0 ? "A" : "B";
+            font-size: Theme.fs-tiny * 0.85;
+            font-weight: 800;
+            color: Theme.deck-color(root.deck);
+            vertical-alignment: center;
+        }
+        Text {
+            text: Dj.bar-text[root.deck];
+            font-size: Theme.fs-tiny;
+            color: Dj.bar-text[root.deck] == "-" ? Theme.text-faint : Theme.text;
+            vertical-alignment: center;
+        }
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 1px;
+        for i in 16: Rectangle {
+            width: 3px;
+            height: 5px;
+            border-radius: 1px;
+            background: i < Dj.phrase[root.deck] ? Theme.deck-color(root.deck) : Theme.panel-3;
+        }
+    }
+}
+
+component Coach inherits Rectangle {
+    background: Dj.coach ? Theme.glass-2 : transparent;
+    border-radius: Theme.radius-sm;
+    min-height: Dj.coach ? 38px : 24px;
+    HorizontalLayout {
+        alignment: stretch;
+        padding: Dj.coach ? 5px : 0;
+        padding-left: Dj.coach ? 8px : 0;
+        padding-right: Dj.coach ? 8px : 0;
+        spacing: 10px;
+        Pill {
+            text: "🎓 Coach";
+            on: Dj.coach;
+            on-bg: Theme.accent-soft;
+            on-fg: Theme.accent;
+            fill: Theme.glass-3;
+            outline: false;
+            font-size: Theme.fs-tiny;
+            weight: 700;
+            tip: "Coach mode: live tips for learning to mix";
+            clicked => { Dj.set-coach(!Dj.coach); }
+        }
+        Pill {
+            text: "◐ Keys";
+            fill: Theme.glass-3;
+            outline: false;
+            font-size: Theme.fs-tiny;
+            weight: 700;
+            tip: "Key wheel: which keys mix with what's on the decks";
+            clicked => { Dj.key-wheel = true; }
+        }
+        if Dj.coach: Counter { deck: 0; }
+        if Dj.coach: Text {
+            horizontal-stretch: 1;
+            text: Dj.tip + (Dj.tip-more != "" ? "  ·  " + Dj.tip-more : "");
+            color: Dj.tip-tone == "good" ? Theme.ok : Dj.tip-tone == "warn" ? Theme.warn : Theme.text;
+            font-size: Theme.fs * 0.92;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+        if Dj.coach: Counter { deck: 1; }
+        if !Dj.coach: Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+component KeyWheel inherits Rectangle {
+    background: #00000080;
+    TouchArea { clicked => { Dj.key-wheel = false; } }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                Dj.key-wheel = false;
+                return accept;
+            }
+            reject
+        }
+        init => { self.focus(); }
+    }
+    Rectangle {
+        width: min(560px, root.width * 0.94);
+        height: min(root.height - 40px, body.preferred-height);
+        background: Theme.panel-solid;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000080;
+        clip: true;
+        TouchArea { }
+        body := VerticalLayout {
+            padding: 20px;
+            padding-left: 22px;
+            padding-right: 22px;
+            spacing: 12px;
+            HorizontalLayout {
+                Text { text: "Key wheel"; font-size: Theme.fs-h1 * 0.8; font-weight: 700; color: Theme.text; horizontal-stretch: 1; }
+                Pill {
+                    text: "✕";
+                    width: 28px;
+                    height: 28px;
+                    pad-x: 0;
+                    outline: false;
+                    fill: transparent;
+                    clicked => { Dj.key-wheel = false; }
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                wheel := Rectangle {
+                    width: min(380px, root.height - 330px);
+                    height: self.width;
+                    for c in Dj.wheel: Rectangle {
+                        opacity: c.dim ? 0.32 : 1;
+                        Path {
+                            width: wheel.width;
+                            height: wheel.height;
+                            viewbox-width: 400;
+                            viewbox-height: 400;
+                            fill: c.fill;
+                            stroke: c.here ? Theme.text : #00000059;
+                            stroke-width: c.here ? 3px : 1px;
+                            commands: c.commands;
+                        }
+                        Text {
+                            x: c.lx / 400 * wheel.width - 20px;
+                            y: c.ly / 400 * wheel.height - 15px;
+                            width: 40px;
+                            text: c.code;
+                            font-size: wheel.width / 31;
+                            font-weight: 800;
+                            color: #0b0b10;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            x: c.lx / 400 * wheel.width - 20px;
+                            y: c.ly / 400 * wheel.height + 0px;
+                            width: 40px;
+                            text: c.name;
+                            font-size: wheel.width / 40;
+                            font-weight: 600;
+                            color: #0b0b10c0;
+                            horizontal-alignment: center;
+                        }
+                        if c.decks != "": Rectangle {
+                            x: c.lx / 400 * wheel.width - 12px;
+                            y: c.ly / 400 * wheel.height + 14px;
+                            width: 24px;
+                            height: 13px;
+                            border-radius: 3px;
+                            background: #0b0b10;
+                            Text { text: c.decks; font-size: 9px; font-weight: 900; color: #ffffff; }
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width * 0.3;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: Theme.panel-solid;
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: "Camelot"; font-size: Theme.fs-small; font-weight: 700; color: Theme.text; horizontal-alignment: center; }
+                            Text { text: "outer B = major"; font-size: Theme.fs-tiny; color: Theme.text-dim; horizontal-alignment: center; }
+                            Text { text: "inner A = minor"; font-size: Theme.fs-tiny; color: Theme.text-dim; horizontal-alignment: center; }
+                        }
+                    }
+                }
+            }
+            Text {
+                text: "Mixes cleanly: the same code, one step either way around the wheel (8A → 7A or 9A), or straight in or out between the rings (8A ↔ 8B).";
+                wrap: word-wrap;
+                color: Theme.text;
+                font-size: Theme.fs-small;
+            }
+            Text {
+                text: "For energy: +1 around the wheel lifts the mood, −1 relaxes it. Two steps (+2, an \"energy boost\") can work in a drop. Anything further usually clashes.";
+                wrap: word-wrap;
+                color: Theme.text;
+                font-size: Theme.fs-small;
+            }
+            Text {
+                text: Dj.wheel-note;
+                wrap: word-wrap;
+                color: Theme.text-dim;
+                font-size: Theme.fs-small;
+            }
+        }
+    }
+}
+
+
+export component DjView inherits Rectangle {
+    property <bool> full: Dj.layout == "full";
+    property <bool> compact: self.width < 1100px;
+    // Console scale: as large as fits with the browser's minimum height below it.
+    property <float> mx: clamp(min((self.height - 24px - 32px - 38px - 190px - 18px) / 640px, self.width / 1180px), 0.8, 1.6);
+    init => { Dj.shown(); }
+    // Back on screen (the view kept alive while another route showed, or the window un-hidden).
+    property <bool> on-screen: Nav.route == "dj" && Win.visible;
+    changed on-screen => {
+        if self.on-screen {
+            Dj.shown();
+        }
+    }
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 6px;
+        spacing: 8px;
+        // Layout switch and toggles.
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            height: 24px;
+            Pill {
+                height: 22px;
+                text: "⇥ Cue mix";
+                font-size: Theme.fs-tiny;
+                weight: 700;
+                on: Dj.mix-cue > 0;
+                tip: Dj.mix-cue > 0 ? "Mixing on cue " + Dj.mix-cue + ": when the playing song reaches its hot cue " + Dj.mix-cue + ", the other deck comes in from its own cue " + Dj.mix-cue + " (Auto DJ uses them as each song's way out and in). Click to turn off." : "Mix on hot cues: songs mix out at a chosen hot cue, and the next one comes in from the same cue number";
+                clicked => { Dj.set-mix-cue(Dj.mix-cue > 0 ? 0 : -1); }
+            }
+            if Dj.mix-cue > 0: Choice {
+                labels: ["cue 1", "cue 2", "cue 3", "cue 4", "cue 5", "cue 6", "cue 7", "cue 8"];
+                selected: Dj.mix-cue - 1;
+                tip: "Which hot cue marks the way in and out";
+                list-width: 90px;
+                select(i) => { Dj.set-mix-cue(i + 1); }
+            }
+            if root.full: Pill {
+                height: 22px;
+                text: "⛓ Link scrub";
+                font-size: Theme.fs-tiny;
+                weight: 700;
+                on: Dj.scrub-link;
+                tip: Dj.scrub-link ? "Linked: grabbing either waveform or jog wheel scrubs both decks together, beat for beat. Click to unlink." : "Link the decks so grabbing one scrubs both, beat for beat (or hold Ctrl while you grab)";
+                clicked => { Dj.set-scrub-link(!Dj.scrub-link); }
+            }
+            Seg {
+                items: ["Full decks", "Simple mixer"];
+                tips: ["Every control: decks, mixer, pads", "A simple mixer for transitions and mashups"];
+                selected: root.full ? 0 : 1;
+                select(i) => { Dj.set-layout(i == 0 ? "full" : "simple"); }
+            }
+        }
+        if root.full: VerticalLayout {
+            spacing: 4px;
+            ScrollingWave {
+                deck: 0;
+                height: (root.compact ? 52px : 74px) * root.mx;
+                DropSpot { target: 0; tint: Theme.accent; }
+                DropZone { key: "deck-0"; label: "Load to deck A"; }
+            }
+            MixScrub { height: 16px * root.mx; }
+            ScrollingWave {
+                deck: 1;
+                height: (root.compact ? 52px : 74px) * root.mx;
+                DropSpot { target: 1; tint: Theme.accent2; }
+                DropZone { key: "deck-1"; label: "Load to deck B"; }
+            }
+        }
+        if root.full: Coach { }
+        if root.full: HorizontalLayout {
+            spacing: 8px * root.mx;
+            deck-a := DeckPanel {
+                deck: 0;
+                avail: (root.width - 24px - 16px * root.mx - (root.compact ? 236px : max(272px * root.mx, 264px))) / 2;
+                mx: root.mx;
+                compact: root.compact;
+                horizontal-stretch: 1;
+                min-width: 200px;
+                DropSpot { target: 0; tint: Theme.accent; }
+                DropZone { key: "deck-0"; label: "Load to deck A"; }
+            }
+            Mixer {
+                mx: root.mx;
+                compact: root.compact;
+                width: root.compact ? 236px : max(272px * root.mx, 264px);
+            }
+            deck-b := DeckPanel {
+                deck: 1;
+                avail: (root.width - 24px - 16px * root.mx - (root.compact ? 236px : max(272px * root.mx, 264px))) / 2;
+                mx: root.mx;
+                compact: root.compact;
+                horizontal-stretch: 1;
+                min-width: 200px;
+                DropSpot { target: 1; tint: Theme.accent2; }
+                DropZone { key: "deck-1"; label: "Load to deck B"; }
+            }
+        }
+        if !root.full: SimpleMix { vertical-stretch: 0; }
+        Browser {
+            vertical-stretch: 1;
+            min-height: 190px;
+        }
+    }
+
+    // While dragging a track: a ghost under the pointer.
+    if Dj.dragging: Rectangle {
+        x: Dj.drag-x - root.absolute-position.x + 12px;
+        y: Dj.drag-y - root.absolute-position.y + 8px;
+        width: min(gt.preferred-width + 20px, 280px);
+        height: 26px;
+        border-radius: 13px;
+        background: Theme.panel-solid;
+        border-width: 1px;
+        border-color: Dj.drag-target >= 0 ? Theme.accent : Theme.border;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000080;
+        gt := Text {
+            x: 10px;
+            width: parent.width - 20px;
+            text: (Dj.drag-target == 0 ? "Load to A · " : Dj.drag-target == 1 ? "Load to B · " : Dj.drag-target >= 100 ? "Load onto pad · " : "") + Dj.drag-title;
+            color: Theme.text;
+            font-size: Theme.fs-small;
+            overflow: elide;
+        }
+    }
+
+    // The shared hover tip: shows after a moment, follows from control to control at once.
+    property <bool> tip-shown;
+    property <bool> tip-want: Dj.hover-on;
+    changed tip-want => {
+        if !self.tip-want {
+            self.tip-shown = false;
+        }
+    }
+    Timer {
+        interval: 450ms;
+        running: Dj.hover-on && !root.tip-shown;
+        triggered => { root.tip-shown = true; }
+    }
+    if root.tip-shown && Dj.hover-on && !Dj.key-wheel && !Dj.tc-open: Rectangle {
+        property <length> below: Dj.hover-y - root.absolute-position.y + 6px;
+        x: clamp(Dj.hover-x - root.absolute-position.x - 12px, 4px, root.width - self.width - 4px);
+        y: below + self.height > root.height - 4px ? below - self.height - 40px : below;
+        width: min(tt.preferred-width + 20px, 360px);
+        height: tt.preferred-height + 12px;
+        border-radius: 6px;
+        background: Theme.panel-solid;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000070;
+        tt := Text {
+            x: 10px;
+            width: min(self.preferred-width, 340px);
+            text: Dj.hover-tip;
+            wrap: word-wrap;
+            font-size: Theme.fs-small;
+            color: Theme.text;
+        }
+    }
+    if Dj.key-wheel: KeyWheel { }
+    if Dj.tc-open: TempoCheckDialog { }
+}

@@ -1,0 +1,411 @@
+// Waveforms: the big scrolling ones at the top, the whole-track overview on each deck, and
+// the grip between the scrolling ones that scrubs both decks together.
+//
+// The waveform pictures are drawn by Rust (bridge/dj/wave.rs) once per track / zoom / size,
+// a few screens wide; playing just slides them along (one property per frame).
+
+import { Theme } from "../theme.slint";
+import { Dj, DeckInfo, DeckCtl, MixMark, StemUi } from "state.slint";
+
+export global PadColors {
+    out property <[color]> c: [#ff5c5c, #ff9f40, #ffd93d, #6bdc6b, #3ddbd9, #4d8bff, #a66bff, #ff6bd6];
+}
+
+export component ScrollingWave inherits Rectangle {
+    in property <int> deck;
+    property <DeckInfo> info: Dj.info[deck];
+    property <DeckCtl> ctl: Dj.ctl[deck];
+    property <MixMark> mark: Dj.mark[deck];
+    property <float> pos: deck == 0 ? Dj.pos-a : Dj.pos-b;
+    property <float> span: Dj.span[deck];
+    property <float> t0: pos - span / 2;
+    property <float> strip-start: deck == 0 ? Dj.strip-start-a : Dj.strip-start-b;
+    property <float> strip-secs: deck == 0 ? Dj.strip-secs-a : Dj.strip-secs-b;
+    property <color> dcol: Theme.deck-color(deck);
+    property <length> last-x;
+    pure function xof(t: float) -> length { return (t - t0) / span * self.width; }
+    background: Theme.glass-2;
+    border-radius: Theme.radius-sm;
+    clip: true;
+    changed width => { Dj.wave-size(deck, self.width, self.height); }
+    changed height => { Dj.wave-size(deck, self.width, self.height); }
+    init => { Dj.wave-size(deck, self.width, self.height); }
+
+    if !info.loaded: Text {
+        x: 34px;
+        text: "Deck " + (root.deck == 0 ? "A" : "B") + " · drop a track here, or right-click one below → Load";
+        color: Theme.text-faint;
+        font-size: Theme.fs-small;
+        vertical-alignment: center;
+    }
+    if info.loaded: Rectangle {
+        Image {
+            x: root.xof(root.strip-start);
+            width: root.strip-secs / root.span * root.width;
+            height: parent.height;
+            source: root.deck == 0 ? Dj.wave-low-a : Dj.wave-low-b;
+            colorize: root.dcol;
+            image-fit: fill;
+        }
+        Image {
+            x: root.xof(root.strip-start);
+            width: root.strip-secs / root.span * root.width;
+            height: parent.height;
+            source: root.deck == 0 ? Dj.wave-hi-a : Dj.wave-hi-b;
+            colorize: Theme.text;
+            image-fit: fill;
+        }
+        // The part already played, dimmed.
+        Rectangle {
+            x: 0;
+            width: parent.width / 2;
+            background: Theme.panel-solid.with-alpha(0.55);
+        }
+        // Still loading: what's decoded but not drawn yet.
+        if root.info.decoded-frac > root.info.wave-frac + 0.0005: Rectangle {
+            x: max(0px, root.xof(root.info.wave-frac * root.info.duration));
+            y: (parent.height - 2px) / 2;
+            width: max(0px, min(root.width, root.xof(root.info.decoded-frac * root.info.duration)) - self.x);
+            height: 2px;
+            background: Theme.text-faint;
+        }
+        // Loop.
+        if root.ctl.loop-on: Rectangle {
+            x: root.xof(root.ctl.loop-start);
+            width: root.xof(root.ctl.loop-end) - self.x;
+            background: #6bdc6b2e;
+            Rectangle { x: 0; width: 2px; background: #6bdc6b; }
+            Rectangle { x: parent.width - 2px; width: 2px; background: #6bdc6b; }
+        }
+        // Auto DJ's plan: the stretch this track mixes over.
+        if root.mark.on && root.xof(root.mark.at + root.mark.len) > 0 && root.xof(root.mark.at) < root.width: Rectangle {
+            x: root.xof(root.mark.at);
+            width: root.mark.len / root.span * root.width;
+            background: Theme.text.with-alpha(0.13);
+            Rectangle { x: -1px; width: 2px; background: Theme.text.with-alpha(0.9); }
+            Rectangle {
+                x: 0;
+                y: parent.height - 14px;
+                width: lbl.preferred-width + 8px;
+                height: 14px;
+                background: Theme.text.with-alpha(0.9);
+                lbl := Text {
+                    text: root.mark.kind == "in" ? "IN" : "OUT";
+                    color: Theme.panel-solid;
+                    font-size: 9.5px;
+                    font-weight: 800;
+                }
+            }
+        }
+        // A click-to-seek waiting for the bar line: where it jumps from and lands.
+        if root.ctl.bar-jump: Rectangle {
+            x: root.xof(root.ctl.bar-jump-at) - 1px;
+            width: 2px;
+            background: Theme.warn;
+        }
+        if root.ctl.bar-jump: Rectangle {
+            x: root.xof(root.ctl.bar-jump-to) - 1px;
+            width: 2px;
+            background: Theme.warn.with-alpha(0.5);
+        }
+        // Hot cues.
+        for t[i] in root.ctl.cues: Rectangle {
+            visible: t >= 0 && self.x > -20px && self.x < root.width + 20px;
+            x: root.xof(t);
+            width: 15px;
+            Rectangle { x: 0; width: 2px; background: PadColors.c[i]; }
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: 14px;
+                height: 12px;
+                border-radius: 2px;
+                background: PadColors.c[i];
+                Text { text: i + 1; color: #111; font-size: 9px; font-weight: 800; }
+            }
+        }
+        // Cue point.
+        if root.xof(root.ctl.cue) >= -6px && root.xof(root.ctl.cue) <= root.width + 6px: Path {
+            x: root.xof(root.ctl.cue) - 5px;
+            y: 0;
+            width: 10px;
+            height: 7px;
+            viewbox-width: 10;
+            viewbox-height: 7;
+            fill: Theme.warn;
+            commands: "M 0 0 L 10 0 L 5 7 Z";
+        }
+        // Playhead.
+        Rectangle {
+            x: (parent.width - 2px) / 2;
+            width: 2px;
+            background: Theme.text;
+        }
+    }
+    // Deck tag.
+    Rectangle {
+        x: 6px;
+        y: 5px;
+        width: 16px;
+        height: 14px;
+        border-radius: 4px;
+        background: root.dcol;
+        Text {
+            text: root.deck == 0 ? "A" : "B";
+            color: Theme.deck-text(root.deck);
+            font-size: 10px;
+            font-weight: 800;
+        }
+    }
+    if Dj.scrubbing-both || (ta.pressed && root.info.loaded): Rectangle {
+        border-radius: root.border-radius;
+        border-width: 2px;
+        border-color: root.dcol;
+    }
+    ta := TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, "Grab to scratch (Ctrl+drag scrubs both decks together). Scroll to zoom.", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        mouse-cursor: root.info.loaded ? (self.pressed ? grabbing : ew-resize) : default;
+        pointer-event(e) => {
+            if !root.info.loaded || e.button != PointerEventButton.left {
+                return;
+            }
+            if e.kind == PointerEventKind.down {
+                root.last-x = self.mouse-x;
+                Dj.scratch-start(root.deck, Dj.scrub-link || e.modifiers.control || e.modifiers.meta);
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                Dj.scratch-end(root.deck);
+            }
+        }
+        moved => {
+            if self.pressed && root.info.loaded {
+                // Drag right = pull the record back.
+                Dj.scratch-move(root.deck, -(self.mouse-x - root.last-x) / root.width * root.span);
+                root.last-x = self.mouse-x;
+            }
+        }
+        scroll-event(e) => {
+            Dj.wave-zoom(root.deck, e.delta-y > 0 ? 0.87 : 1.15);
+            accept
+        }
+    }
+}
+
+// The grip between the waveforms: drag to scrub both decks together, beat for beat.
+export component MixScrub inherits Rectangle {
+    property <bool> l0: Dj.info[0].loaded;
+    property <bool> l1: Dj.info[1].loaded;
+    property <int> lead: (Dj.active == 0 ? l0 : l1) ? Dj.active : 1 - Dj.active;
+    property <bool> both: l0 && l1;
+    property <bool> can: lead == 0 ? l0 : l1;
+    property <length> last-x;
+    property <length> shift;
+    height: 16px;
+    border-radius: 5px;
+    clip: true;
+    background: ta.pressed ? Theme.accent.mix(Theme.panel-2, 0.12) : Theme.panel-2;
+    border-width: 1px;
+    border-color: ta.pressed ? Theme.accent : ta.has-hover && can ? Theme.accent.mix(Theme.border, 0.5) : Theme.border;
+    opacity: can ? 1 : 0.45;
+    // Ridges that move with the hand.
+    Rectangle {
+        x: Math.mod(root.shift / 1px, 7) * 1px - 7px;
+        width: parent.width + 14px;
+        for i in Math.ceil(root.width / 7px) + 2: Rectangle {
+            x: i * 7px;
+            width: 1px;
+            background: Theme.text.with-alpha(0.13);
+        }
+    }
+    Rectangle {
+        width: tag.preferred-width + 16px;
+        height: parent.height - 4px;
+        border-radius: 4px;
+        background: Theme.panel-2;
+        tag := Text {
+            text: root.both ? "⇆ SCRUB BOTH" : "⇆ SCRUB " + (root.lead == 0 ? "A" : "B");
+            font-size: 8.5px;
+            font-weight: 800;
+            letter-spacing: 1.6px;
+            color: ta.pressed ? Theme.text : ta.has-hover ? Theme.text-dim : Theme.text-faint;
+        }
+    }
+    ta := TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, "Drag to scrub both decks together, in step. Let go while moving to throw them.", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        mouse-cursor: root.can ? (self.pressed ? grabbing : grab) : default;
+        pointer-event(e) => {
+            if !root.can || e.button != PointerEventButton.left {
+                return;
+            }
+            if e.kind == PointerEventKind.down {
+                root.last-x = self.mouse-x;
+                Dj.scratch-start(root.lead, root.both);
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                Dj.scratch-end(root.lead);
+            }
+        }
+        moved => {
+            if self.pressed && root.can {
+                Dj.scratch-move(root.lead, -(self.mouse-x - root.last-x) / root.width * Dj.span[root.lead]);
+                root.shift += self.mouse-x - root.last-x;
+                root.last-x = self.mouse-x;
+            }
+        }
+    }
+}
+
+// The whole track: click to jump there on the next bar (Shift: at once); drag Auto DJ's
+// IN / OUT marker to move its mix point.
+export component Overview inherits Rectangle {
+    in property <int> deck;
+    property <DeckInfo> info: Dj.info[deck];
+    property <DeckCtl> ctl: Dj.ctl[deck];
+    property <MixMark> mark: Dj.mark[deck];
+    property <StemUi> st: Dj.stems[deck];
+    property <float> pos: deck == 0 ? Dj.pos-a : Dj.pos-b;
+    property <float> dur: max(info.duration, 1);
+    property <bool> dragging;
+    property <float> drag-t;
+    property <float> mark-t: dragging ? drag-t : mark.at;
+    property <bool> near-mark: mark.on && abs(ta.mouse-x - mark.at / dur * self.width) <= 7px;
+    pure function xof(t: float) -> length { return t / dur * self.width; }
+    background: Theme.glass-3;
+    border-radius: 4px;
+    clip: true;
+    changed width => { Dj.overview-size(deck, self.width, self.height); }
+    changed height => { Dj.overview-size(deck, self.width, self.height); }
+    init => { Dj.overview-size(deck, self.width, self.height); }
+    if info.loaded: Rectangle {
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.deck == 0 ? Dj.overview-a : Dj.overview-b;
+            colorize: Theme.deck-color(root.deck);
+            image-fit: fill;
+        }
+        if root.info.decoded-frac > root.info.wave-frac + 0.002: Rectangle {
+            x: parent.width * root.info.wave-frac;
+            y: (parent.height - 2px) / 2;
+            width: parent.width * (root.info.decoded-frac - root.info.wave-frac);
+            height: 2px;
+            background: Theme.text-faint;
+        }
+        // Played.
+        Rectangle {
+            x: 0;
+            width: root.xof(root.pos);
+            background: Theme.panel-solid.with-alpha(0.55);
+        }
+        // Stems separated so far (while still going).
+        if root.st.map-on: Rectangle {
+            y: parent.height - 3px;
+            height: 3px;
+            background: Theme.text.with-alpha(0.2);
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.st.map;
+                colorize: Theme.text.with-alpha(0.9);
+                image-fit: fill;
+                image-rendering: pixelated;
+            }
+        }
+        Rectangle {
+            x: root.xof(root.pos) - 0.5px;
+            width: 1px;
+            background: Theme.text;
+        }
+        Rectangle {
+            x: root.xof(root.ctl.cue) - 0.5px;
+            y: 0;
+            width: 1px;
+            height: parent.height * 0.3;
+            background: Theme.warn;
+        }
+        if root.ctl.bar-jump: Rectangle {
+            x: root.xof(root.ctl.bar-jump-to) - 1px;
+            width: 2px;
+            background: Theme.warn;
+        }
+        // Auto DJ's mix point.
+        if root.mark.on: Rectangle {
+            x: root.xof(root.mark-t);
+            width: max(3px, root.xof(root.mark.len));
+            background: Theme.text.with-alpha(0.3);
+        }
+        if root.mark.on: Rectangle {
+            x: root.xof(root.mark-t) - 1px;
+            width: 2px;
+            background: Theme.text;
+        }
+        if root.mark.on: Path {
+            x: root.xof(root.mark-t) - 5px;
+            y: 0;
+            width: 10px;
+            height: 7px;
+            viewbox-width: 10;
+            viewbox-height: 7;
+            fill: Theme.text;
+            commands: "M 0 0 L 10 0 L 5 7 Z";
+        }
+        if root.mark.on: Rectangle {
+            x: root.mark.kind == "in" ? root.xof(root.mark-t) + 3px : max(0px, root.xof(root.mark-t) - self.width - 3px);
+            y: parent.height - 12px;
+            width: ml.preferred-width + 4px;
+            height: 11px;
+            background: Theme.panel-solid.with-alpha(0.8);
+            ml := Text {
+                text: root.mark.kind == "in" ? "IN" : "OUT";
+                font-size: 8.5px;
+                font-weight: 800;
+                color: Theme.text;
+            }
+        }
+    }
+    ta := TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, "Click to jump there on the next bar (Shift: straight away). Drag the IN / OUT marker to move Auto DJ's mix point.", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        mouse-cursor: !root.info.loaded ? default : root.near-mark || root.dragging ? ew-resize : pointer;
+        pointer-event(e) => {
+            if !root.info.loaded || e.button != PointerEventButton.left {
+                return;
+            }
+            if e.kind == PointerEventKind.down {
+                if root.near-mark {
+                    root.dragging = true;
+                    root.drag-t = root.mark.at;
+                } else {
+                    Dj.deck-seek(root.deck, clamp(self.mouse-x / root.width, 0, 1), !e.modifiers.shift);
+                }
+            } else if e.kind == PointerEventKind.up && root.dragging {
+                root.dragging = false;
+                if abs(root.drag-t - root.mark.at) > 0.05 {
+                    Dj.move-mark(root.deck, root.drag-t);
+                }
+            }
+        }
+        moved => {
+            if root.dragging {
+                root.drag-t = clamp(self.mouse-x / root.width, 0, 1) * root.info.duration;
+            }
+        }
+    }
+    if Dj.plan-custom && mark.on: Rectangle {
+        x: parent.width - self.width - 3px;
+        y: 2px;
+        width: rl.preferred-width + 12px;
+        height: 14px;
+        border-radius: 4px;
+        background: Theme.panel-solid;
+        border-width: 1px;
+        border-color: Theme.border;
+        opacity: rta.has-hover ? 1 : 0.85;
+        rl := Text {
+            text: "reset mix";
+            font-size: 8.5px;
+            color: rta.has-hover ? Theme.text : Theme.text-dim;
+        }
+        rta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Dj.reset-plan(); }
+        }
+    }
+}

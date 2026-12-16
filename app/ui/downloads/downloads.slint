@@ -1,0 +1,423 @@
+// Downloads page (route "downloads"; also the library while offline).
+
+import { Theme } from "../theme.slint";
+import { Nav } from "../globals.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Btn, TextBtn, IconButton, Input, ScrollArea, Note, TipArea } from "../widgets/controls.slint";
+import { Card } from "../widgets/media.slint";
+import { Lib } from "../library/state.slint";
+import { TrackTable } from "../library/tracktable.slint";
+import { Hero, Eyebrow, PageTitle, SectionTitle } from "../library/common.slint";
+import { Dl, DlRow, DlCard } from "state.slint";
+
+export { Dl }
+
+component Thin inherits Rectangle {
+    in property <float> value;
+    in property <bool> dim;
+    in property <length> h: 4px;
+    height: root.h;
+    border-radius: root.h / 2;
+    background: Theme.glass-3;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: clamp(root.value, 0, 1) * parent.width;
+        background: root.dim ? Theme.text-faint : Theme.accent2;
+        animate width { duration: 300ms; }
+    }
+}
+
+component ActRow inherits Rectangle {
+    in property <DlRow> r;
+    height: 30px;
+    border-radius: 6px;
+    background: ata.has-hover ? Theme.glass-3 : transparent;
+    ata := TouchArea { }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 2px;
+        spacing: 12px;
+        HorizontalLayout {
+            horizontal-stretch: 1.4;
+            min-width: 140px;
+            spacing: 6px;
+            Text {
+                text: root.r.title;
+                color: root.r.state == "waiting" ? Theme.text-dim : Theme.text;
+                font-weight: root.r.state == "downloading" ? 600 : 400;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.r.sub;
+                color: Theme.text-faint;
+                font-size: Theme.fs-small;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 80px;
+            Thin { value: root.r.frac; dim: Dl.paused || root.r.state == "waiting"; }
+        }
+        Text {
+            horizontal-stretch: 1.2;
+            min-width: 150px;
+            text: root.r.status;
+            color: root.r.state == "error" ? Theme.danger : Theme.text-dim;
+            font-size: Theme.fs-small;
+            vertical-alignment: center;
+            overflow: elide;
+            TipArea { text: root.r.tip; }
+        }
+        HorizontalLayout {
+            width: 56px;
+            alignment: end;
+            opacity: ata.has-hover ? 1 : 0.55;
+            if root.r.can-retry: IconButton {
+                size: 24px;
+                icon: "refresh";
+                icon-size: 13px;
+                tip: root.r.state == "error" ? "Try again" : "Try again now";
+                clicked => { Dl.retry(root.r.id); }
+            }
+            IconButton {
+                size: 24px;
+                icon: "close";
+                icon-size: 13px;
+                tip: root.r.state == "error" ? "Clear" : "Cancel this song";
+                clicked => {
+                    if root.r.state == "error" {
+                        Dl.dismiss(root.r.id);
+                    } else {
+                        Dl.cancel(root.r.id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Activity inherits Rectangle {
+    background: Theme.glass-2;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-sm;
+    VerticalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    name: Dl.paused ? "pause" : Dl.going > 0 ? "download" : "close";
+                    size: 18px;
+                    color: Dl.going > 0 && !Dl.waiting ? Theme.accent2 : Dl.going == 0 ? Theme.danger : Theme.text-dim;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                alignment: center;
+                Text { text: Dl.head; font-weight: 700; color: Theme.text; overflow: elide; }
+                if Dl.sub != "": Text { text: Dl.sub; color: Theme.text-dim; font-size: Theme.fs-small; overflow: elide; }
+            }
+            if Dl.going > 0 && Dl.paused: VerticalLayout {
+                alignment: center;
+                Btn { small: true; accent: true; icon: "play"; text: "Resume"; clicked => { Dl.pause(false); } }
+            }
+            if Dl.going > 0 && !Dl.paused: VerticalLayout {
+                alignment: center;
+                Btn { small: true; icon: "pause"; text: "Pause"; clicked => { Dl.pause(true); } }
+            }
+            if Dl.forced && Dl.going > 0: VerticalLayout {
+                alignment: center;
+                Btn { small: true; text: "Go online"; clicked => { Dl.go-online(); } }
+            }
+            if Dl.failed > 0 && !Dl.offline: VerticalLayout {
+                alignment: center;
+                Btn { small: true; icon: "refresh"; text: Dl.failed > 1 ? "Retry " + Dl.failed + " failed" : "Retry failed"; clicked => { Dl.retry(""); } }
+            }
+            if Dl.failed > 0: VerticalLayout {
+                alignment: center;
+                Btn { small: true; text: "Clear failed"; tip: "Clear failed downloads from this list"; clicked => { Dl.dismiss(""); } }
+            }
+            if Dl.going > 0: VerticalLayout {
+                alignment: center;
+                Btn { small: true; text: "Cancel all"; clicked => { Dl.cancel-all(); } }
+            }
+            VerticalLayout {
+                alignment: center;
+                TextBtn {
+                    text: Dl.details ? "Hide" : "Show " + Dl.rows.length;
+                    clicked => { Dl.toggle-details(); }
+                }
+            }
+        }
+        if Dl.going > 0: Thin { h: 6px; value: max(0.02, Dl.frac); dim: Dl.waiting; }
+        if Dl.details: Rectangle {
+            height: min(360px, rl.preferred-height);
+            rsa := ScrollArea {
+                viewport-height: rl.preferred-height;
+                rl := VerticalLayout {
+                    width: rsa.visible-width - 8px;
+                    spacing: 2px;
+                    for r in Dl.rows: ActRow { r: r; }
+                    if Dl.rows-more != "": Text { text: Dl.rows-more; color: Theme.text-dim; font-size: Theme.fs-small; }
+                }
+            }
+        }
+    }
+}
+
+component CardsGrid inherits Rectangle {
+    property <length> gap: 14px;
+    property <int> cols: max(1, Math.floor((root.width + self.gap) / (164px + self.gap)));
+    property <length> cw: (root.width - (self.cols - 1) * self.gap) / self.cols;
+    property <length> rh: self.cw + 48px + 18px;
+    height: Math.ceil(Dl.cards.length / self.cols) * self.rh - 18px;
+    for c[i] in Dl.cards: Rectangle {
+        x: mod(i, root.cols) * (root.cw + root.gap);
+        y: Math.floor(i / root.cols) * root.rh;
+        width: root.cw;
+        height: root.cw + 48px;
+        Card {
+            data: c.data;
+            open => { Dl.open-card(c.key); }
+            play => { Dl.play-card(c.key); }
+            menu(x, y) => { Dl.card-menu(c.key, x, y); }
+        }
+        if c.frac >= 0: Rectangle {
+            x: 8px;
+            y: root.cw - 12px;
+            width: parent.width - 16px;
+            height: 4px;
+            border-radius: 2px;
+            background: #00000073;
+            clip: true;
+            Rectangle {
+                x: 0;
+                width: clamp(c.frac, 0, 1) * parent.width;
+                background: c.failed ? Theme.danger : Theme.accent;
+            }
+        }
+    }
+}
+
+component Collection inherits Rectangle {
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding: 24px;
+            padding-top: 18px;
+            spacing: 18px;
+            Hero {
+                cover: Dl.c-cover;
+                has-cover: Dl.c-has-cover;
+                HorizontalLayout {
+                    TextBtn {
+                        text: "← Downloads";
+                        clicked => { Dl.back(); }
+                    }
+                    Rectangle { }
+                }
+                Eyebrow { text: (Dl.c-kind == "album" ? "ALBUM" : Dl.c-kind == "playlist" ? "PLAYLIST" : "SONGS") + " · DOWNLOADED"; }
+                PageTitle { text: Dl.c-name; }
+                Text { text: Dl.c-meta; color: Theme.text-dim; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Btn { accent: true; icon: "play"; text: "Play"; enabled: Dl.c-songs > 0; clicked => { Dl.c-play(); } }
+                    Btn { icon: "shuffle"; text: "Shuffle"; enabled: Dl.c-songs > 0; clicked => { Dl.c-shuffle(); } }
+                    if Dl.c-missing > 0 && !Dl.offline && Dl.c-going == 0: Btn {
+                        icon: "download";
+                        text: "Download the rest";
+                        clicked => { Dl.c-download-rest(); }
+                    }
+                    if Dl.c-going > 0: Btn {
+                        icon: "close";
+                        text: "Stop downloading (" + Dl.c-going + " left)";
+                        clicked => { Dl.c-stop(); }
+                    }
+                    if !Dl.offline && Dl.c-songs > 0: qb := Btn {
+                        icon: "chevron-down";
+                        text: "Quality: " + Dl.c-quality;
+                        tip: "Download again at another quality";
+                        clicked => { Dl.c-quality-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px); }
+                    }
+                    if Dl.c-playlist: Btn {
+                        icon: Dl.c-sync ? "check" : "refresh";
+                        on: Dl.c-sync;
+                        text: "Keep in sync";
+                        tip: "Songs added to this playlist on the server download by themselves; songs taken off it are removed";
+                        clicked => { Dl.c-set-sync(!Dl.c-sync); }
+                    }
+                    Btn { icon: "trash"; text: "Remove"; clicked => { Dl.c-remove(); } }
+                }
+            }
+            TrackTable {
+                list: "dl-col";
+                count: Dl.c-songs;
+                view-top: -sa.viewport-y - self.y;
+                view-h: sa.visible-height;
+                want-album: !Dl.c-album;
+                numbered-by-track: Dl.c-album;
+            }
+        }
+    }
+}
+
+component Library inherits Rectangle {
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding: 24px;
+            padding-top: 18px;
+            spacing: 18px;
+            HorizontalLayout {
+                spacing: 14px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    PageTitle { text: Dl.title; }
+                    Text { text: Dl.summary; color: Theme.text-dim; overflow: elide; }
+                }
+                if Dl.has-songs: VerticalLayout {
+                    alignment: center;
+                    Btn { accent: true; icon: "play"; text: "Play all"; clicked => { Dl.play-all(); } }
+                }
+                if Dl.has-songs: VerticalLayout {
+                    alignment: center;
+                    Btn { icon: "shuffle"; text: "Shuffle all"; clicked => { Dl.shuffle-all(); } }
+                }
+                if Dl.can-sync: VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        icon: "refresh";
+                        text: Dl.syncing ? "Syncing…" : "Sync";
+                        enabled: !Dl.syncing;
+                        tip: "Download what's been added to playlists you keep in sync";
+                        clicked => { Dl.sync(); }
+                    }
+                }
+                if Dl.server: VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        icon: "plane";
+                        accent: Dl.forced;
+                        text: Dl.forced ? "Offline mode on" : "Offline mode";
+                        tip: Dl.forced ? "Offline mode is on: only downloads play. Click to go back online" : "Offline mode: play only what's downloaded and don't use the network for music (on a plane, or a metered connection)";
+                        clicked => { Dl.set-offline(!Dl.forced); }
+                    }
+                }
+            }
+            if Dl.offline: Rectangle {
+                border-radius: Theme.radius-sm;
+                background: Theme.accent-soft;
+                height: on.preferred-height;
+                on := HorizontalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    VerticalLayout { alignment: center; Icon { name: "plane"; size: 16px; color: Theme.accent; } }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: Dl.forced
+                            ? "Offline mode is on: everything here plays without a connection. The rest of your library is back when you turn it off."
+                            : "Can't reach your server, so here's everything you've downloaded. Skylark reconnects on its own when it can.";
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            if Dl.active: Activity { }
+            if Dl.has-songs: HorizontalLayout {
+                alignment: start;
+                Input {
+                    width: min(360px, sa.visible-width - 48px);
+                    icon: "search";
+                    pill: true;
+                    placeholder: "Search downloads";
+                    text: Dl.query;
+                    edited(t) => { Dl.set-query(t); }
+                    escaped => { Dl.set-query(""); }
+                }
+            }
+            if Dl.searching && Dl.found > 0: TrackTable {
+                list: "dl-found";
+                count: Dl.found;
+                view-top: -sa.viewport-y - self.y;
+                view-h: sa.visible-height;
+            }
+            if Dl.searching && Dl.found == 0: Note { text: "No downloaded songs match \"" + Dl.query + "\"."; }
+            if !Dl.searching && Dl.empty: VerticalLayout {
+                alignment: center;
+                padding: 40px;
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 64px;
+                        height: 64px;
+                        border-radius: 32px;
+                        background: Theme.accent-soft;
+                        Icon { name: "plane"; size: 28px; color: Theme.accent; }
+                    }
+                }
+                Text { text: "Take your music with you"; font-size: Theme.fs-h2 * 1.2; font-weight: 700; color: Theme.text; horizontal-alignment: center; }
+                HorizontalLayout {
+                    alignment: center;
+                    VerticalLayout {
+                        max-width: 560px;
+                        spacing: 10px;
+                        Text {
+                            text: "Use Download on an album or playlist (or right-click songs) to keep them on this computer. They play with no connection at all, on a plane or anywhere the Wi-Fi isn't up to it.";
+                            color: Theme.text-dim;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "Short on space? The arrow next to Download saves an MP3 copy instead of the original: a 320 kbps album is about a third the size of FLAC, 128 kbps about a tenth. Playlists you download stay in sync with the server.";
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-small;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+            if !Dl.searching && Dl.cards.length > 0: VerticalLayout {
+                spacing: 12px;
+                SectionTitle { text: "Albums & playlists"; }
+                CardsGrid { }
+            }
+            if !Dl.searching && Dl.singles > 0: VerticalLayout {
+                spacing: 12px;
+                SectionTitle { text: "Songs"; }
+                TrackTable {
+                    list: "dl-songs";
+                    count: Dl.singles;
+                    view-top: -sa.viewport-y - self.y - parent.y;
+                    view-h: sa.visible-height;
+                }
+            }
+            Rectangle { height: 8px; }
+        }
+    }
+}
+
+export component DownloadsView inherits Rectangle {
+    property <string> key: Nav.route + "|" + Nav.param;
+    changed key => { Dl.shown(Nav.route, Nav.param); }
+    init => { Dl.shown(Nav.route, Nav.param); }
+    if Dl.open == "": Library { }
+    if Dl.open != "": Collection { }
+}

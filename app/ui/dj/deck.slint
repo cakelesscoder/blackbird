@@ -1,0 +1,1300 @@
+// One deck: track header, overview, pads (hot cues / loops / sampler), stems, transport,
+// jog wheel and tempo fader.
+
+import { Theme } from "../theme.slint";
+import { Dj, DeckInfo, DeckCtl, StemUi, PadUi } from "state.slint";
+import { Pill, Seg, Fader, Caps } from "controls.slint";
+import { Overview, PadColors } from "waves.slint";
+
+// ---------------- BPM, grid and key ----------------
+
+component BpmPop inherits Rectangle {
+    in property <int> deck;
+    property <DeckInfo> info: Dj.info[deck];
+    width: 320px;
+    background: Theme.panel-solid;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 30px;
+    drop-shadow-color: #00000070;
+    drop-shadow-offset-y: 12px;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Text { text: "Track tempo " + info.bpm-text; font-weight: 700; color: Theme.text; }
+        Text {
+            text: "Detected " + Math.round(info.bpm-detected * 100) / 100 + ". If the beat grid looks off, the tempo is often a simple ratio away:";
+            wrap: word-wrap;
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            for r in [{ l: "½×", f: 0.5 }, { l: "⅔×", f: 0.6667 }, { l: "¾×", f: 0.75 }]: Pill {
+                text: r.l + " " + Math.round(root.info.bpm * r.f * 10) / 10;
+                font-size: Theme.fs-tiny;
+                pad-x: 6px;
+                clicked => { Dj.set-bpm(root.deck, Math.round(root.info.bpm * r.f * 100) / 100); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            for r in [{ l: "4⁄3×", f: 1.3333 }, { l: "1.5×", f: 1.5 }, { l: "2×", f: 2 }]: Pill {
+                text: r.l + " " + Math.round(root.info.bpm * r.f * 10) / 10;
+                font-size: Theme.fs-tiny;
+                pad-x: 6px;
+                clicked => { Dj.set-bpm(root.deck, Math.round(root.info.bpm * r.f * 100) / 100); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            tap := Pill {
+                text: "TAP";
+                width: 64px;
+                weight: 800;
+                letter: 1;
+                on: self.down;
+                press(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        Dj.tap();
+                    }
+                }
+            }
+            Text { text: Dj.tap-text; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+            if Dj.tap-bpm > 0: Pill {
+                text: "Use";
+                on: true;
+                clicked => { Dj.set-bpm(root.deck, Math.round(Dj.tap-bpm * 10) / 10); }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        Text { text: "Beat grid"; font-weight: 700; color: Theme.text; font-size: Theme.fs-small; }
+        Text {
+            text: "Line the grid up with the kicks on the waveform, then mark bar 1.";
+            wrap: word-wrap;
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            Text { text: "Shift"; width: 34px; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+            for g in [{ l: "‹‹ 10ms", v: -10, t: "Move the grid 10 ms earlier" }, { l: "‹ 2ms", v: -2, t: "Move the grid 2 ms earlier" }, { l: "› 2ms", v: 2, t: "Move the grid 2 ms later" }, { l: "›› 10ms", v: 10, t: "Move the grid 10 ms later" }]: Pill {
+                text: g.l;
+                tip: g.t;
+                font-size: Theme.fs-tiny;
+                pad-x: 6px;
+                clicked => { Dj.grid(root.deck, "shift", g.v); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Text { text: "BPM"; width: 34px; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+            Pill {
+                text: "−0.01";
+                font-size: Theme.fs-tiny;
+                clicked => { Dj.grid(root.deck, "bpm", Math.round((root.info.bpm - 0.01) * 100) / 100); }
+            }
+            Text {
+                text: root.info.bpm-text;
+                min-width: 58px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-weight: 700;
+                color: Theme.text;
+            }
+            Pill {
+                text: "+0.01";
+                font-size: Theme.fs-tiny;
+                clicked => { Dj.grid(root.deck, "bpm", Math.round((root.info.bpm + 0.01) * 100) / 100); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Pill {
+                text: "Downbeat here";
+                on: true;
+                tip: "Make the beat at the playhead bar 1 (phrase counters and Mix line up with it)";
+                clicked => { Dj.grid(root.deck, "downbeat", 0); }
+            }
+            Pill {
+                text: "Reset grid";
+                outline: false;
+                fill: transparent;
+                clicked => {
+                    Dj.grid(root.deck, "reset", 0);
+                    Dj.tap-clear();
+                }
+            }
+            if root.info.corrected: Pill {
+                text: "Reset to detected";
+                outline: false;
+                fill: transparent;
+                clicked => { Dj.set-bpm(root.deck, 0); }
+            }
+        }
+    }
+}
+
+component BpmReadout inherits Rectangle {
+    in property <int> deck;
+    in property <length> big: Theme.fs * 1.55;
+    property <DeckInfo> info: Dj.info[deck];
+    property <DeckCtl> ctl: Dj.ctl[deck];
+    preferred-width: max(bt.preferred-width, 40px);
+    preferred-height: bt.preferred-height + bs.preferred-height;
+    VerticalLayout {
+        alignment: start;
+        spacing: -2px;
+        bt := Text {
+            text: info.bpm > 0 ? Math.round(info.bpm * ctl.rate * 10) / 10 : info.loaded ? "…" : "-";
+            font-size: root.big;
+            font-weight: 700;
+            horizontal-alignment: right;
+            color: ta.has-hover && info.analyzed ? Theme.deck-color(root.deck) : Theme.text;
+            opacity: info.partial ? 0.6 : 1;
+            font-italic: info.partial;
+        }
+        bs := Text {
+            text: info.corrected ? "BPM ✎" : "BPM";
+            font-size: Theme.fs-tiny * 0.85;
+            letter-spacing: 1.2px;
+            color: Theme.text-faint;
+            horizontal-alignment: right;
+        }
+    }
+    ta := TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, root.info.bpm > 0 ? "Track BPM " + root.info.bpm-text + (root.info.corrected ? " (corrected)" : "") + (root.info.partial ? ", provisional (refines as the track loads)" : "") + ". Click to fix a wrong tempo or the beat grid." : "Analysing…", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        enabled: root.info.analyzed && root.info.bpm > 0;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => {
+            Dj.tap-clear();
+            pop.show();
+        }
+    }
+    pop := PopupWindow {
+        x: root.width - 320px;
+        y: root.height + 6px;
+        close-policy: PopupClosePolicy.close-on-click-outside;
+        BpmPop { deck: root.deck; }
+    }
+}
+
+export component KeyChip inherits Rectangle {
+    in property <int> deck;
+    property <DeckInfo> info: Dj.info[deck];
+    visible: info.key-code != "" || info.key-pending;
+    preferred-width: hl.preferred-width + 8px;
+    height: Theme.fs + 4px;
+    border-radius: 5px;
+    background: info.key-code != "" ? info.key-color : transparent;
+    border-width: info.key-compat == "perfect" ? 2.5px : info.key-compat == "good" ? 1.5px : 0;
+    border-color: Theme.text;
+    hl := HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 4px;
+        alignment: center;
+        Text {
+            text: root.info.key-code != "" ? root.info.key-code : "…";
+            font-size: Theme.fs-small;
+            font-weight: 800;
+            color: root.info.key-code != "" ? #0b0b10 : Theme.text-faint;
+            vertical-alignment: center;
+        }
+        if root.info.key-code != "": Text {
+            text: root.info.key-name + (root.info.key-shifted ? "*" : "");
+            font-size: Theme.fs-tiny * 0.9;
+            font-weight: 650;
+            color: #0b0b10b8;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, root.info.key-code != "" ? root.info.key-tip : "Key is detected once the whole track has loaded", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        mouse-cursor: pointer;
+        clicked => { Dj.key-wheel = true; }
+    }
+}
+
+// ---------------- pads ----------------
+
+component Pad inherits Rectangle {
+    in property <string> text;
+    in property <color> tint;
+    in property <bool> set;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    // Loaded but idle reads quietly (sampler pads): a tinted border, plain text.
+    in property <bool> soft;
+    in property <length> font-size: Theme.fs-tiny;
+    in property <string> tip;
+    out property <bool> hover: ta.has-hover;
+    out property <bool> down: ta.pressed;
+    callback press(PointerEvent);
+    callback clicked();
+    height: 26px;
+    border-radius: 5px;
+    background: on ? tint.mix(Theme.panel-3, 0.3) : set && !soft ? tint.mix(Theme.panel-3, 0.3) : Theme.panel-3;
+    border-width: 1px;
+    border-color: on ? tint : set ? tint.with-alpha(soft ? 0.4 : 0.6) : Theme.border;
+    opacity: enabled ? 1 : 0.35;
+    clip: true;
+    @children
+    Text {
+        x: 4px;
+        width: parent.width - 8px;
+        text: root.text;
+        font-size: root.font-size;
+        overflow: elide;
+        horizontal-alignment: center;
+        color: root.on ? root.tint.mix(Theme.text, 0.8) : root.set ? (root.soft ? Theme.text : root.tint) : Theme.text-faint;
+        font-weight: root.soft ? 650 : 800;
+    }
+    if ta.has-hover && root.enabled: Rectangle {
+        background: #ffffff14;
+    }
+    ta := TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, root.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        pointer-event(e) => { root.press(e); }
+        clicked => { root.clicked(); }
+    }
+}
+
+component HotCues inherits GridLayout {
+    in property <int> deck;
+    property <DeckCtl> ctl: Dj.ctl[deck];
+    property <bool> loaded: Dj.info[deck].loaded;
+    spacing: 4px;
+    for t[n] in ctl.cues: Pad {
+        col: Math.mod(n, 4);
+        row: n / 4 >= 1 ? 1 : 0;
+        text: n + 1;
+        set: t >= 0;
+        tint: PadColors.c[n];
+        enabled: root.loaded;
+        tip: t >= 0 ? "Hot cue " + (n + 1) + ": click to jump, right-click (or Shift+click) to clear" : "Set hot cue " + (n + 1) + " here (snaps to the beat)";
+        press(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && t >= 0 {
+                Dj.hotcue(root.deck, n, "clear");
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.hover {
+                Dj.hotcue(root.deck, n, e.modifiers.shift ? "clear" : "press");
+            }
+        }
+    }
+}
+
+component LoopPads inherits GridLayout {
+    in property <int> deck;
+    property <DeckCtl> ctl: Dj.ctl[deck];
+    property <bool> loaded: Dj.info[deck].loaded;
+    property <color> dcol: Theme.deck-color(deck);
+    spacing: 4px;
+    for b[i] in [1, 2, 4, 8, 16]: Pad {
+        col: Math.mod(i, 4);
+        row: i >= 4 ? 1 : 0;
+        text: b;
+        tint: root.dcol;
+        on: root.ctl.loop-on && abs(root.ctl.loop-beats - b) < 0.01;
+        enabled: root.loaded;
+        tip: b + "-beat loop from the last beat (press again to exit)";
+        clicked => {
+            if self.on {
+                Dj.deck-loop(root.deck, "exit", 0);
+            } else {
+                Dj.deck-loop(root.deck, "beats", b);
+            }
+        }
+    }
+    Pad {
+        col: 1;
+        row: 1;
+        text: "½";
+        tint: root.dcol;
+        enabled: root.ctl.loop-on;
+        tip: "Halve the loop";
+        clicked => { Dj.deck-loop(root.deck, "halve", 0); }
+    }
+    Pad {
+        col: 2;
+        row: 1;
+        text: "×2";
+        tint: root.dcol;
+        enabled: root.ctl.loop-on;
+        tip: "Double the loop";
+        clicked => { Dj.deck-loop(root.deck, "double", 0); }
+    }
+    Pad {
+        col: 3;
+        row: 1;
+        text: root.ctl.loop-on ? "EXIT" : root.ctl.loop-in-on ? "OUT" : "IN";
+        tint: root.dcol;
+        on: root.ctl.loop-in-on || root.ctl.loop-on;
+        enabled: root.loaded;
+        tip: root.ctl.loop-on ? "Exit the loop" : "Manual loop: press for IN, again for OUT";
+        clicked => {
+            if root.ctl.loop-on {
+                Dj.deck-loop(root.deck, "exit", 0);
+            } else {
+                Dj.deck-loop(root.deck, "mark", 0);
+            }
+        }
+    }
+}
+
+// The pad editor (right-click a sampler pad).
+component PadEditor inherits Rectangle {
+    in property <int> pad;
+    in property <int> deck;
+    property <PadUi> info: Dj.pads[pad];
+    property <float> t0: info.start;
+    property <float> t1: info.end;
+    property <bool> trimming;
+    property <int> which;
+    callback close();
+    width: 320px;
+    background: Theme.panel-solid;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 30px;
+    drop-shadow-color: #00000070;
+    drop-shadow-offset-y: 12px;
+    changed info => {
+        if !trimming {
+            t0 = info.start;
+            t1 = info.end;
+        }
+    }
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 8px;
+        spacing: 8px;
+        HorizontalLayout {
+            Caps { text: "PAD " + (Math.mod(root.pad, 8) + 1) + " · BANK " + (Math.floor(root.pad / 8) + 1); vertical-alignment: center; }
+            Pill {
+                text: "✕";
+                width: 22px;
+                height: 22px;
+                pad-x: 0;
+                outline: false;
+                fill: transparent;
+                clicked => { root.close(); }
+            }
+        }
+        if root.info.loaded: Rectangle {
+            height: 30px;
+            border-radius: 6px;
+            background: Theme.panel-2;
+            border-width: 1px;
+            border-color: name.has-focus ? Theme.accent : Theme.border;
+            name := TextInput {
+                x: 8px;
+                width: parent.width - 16px;
+                text: root.info.name;
+                color: Theme.text;
+                font-weight: 650;
+                vertical-alignment: center;
+                single-line: true;
+                accepted => {
+                    if self.text != "" && self.text != root.info.name {
+                        Dj.pad-rename(root.pad, self.text);
+                    }
+                    self.clear-focus();
+                }
+                changed has-focus => {
+                    if !self.has-focus && self.text != "" && self.text != root.info.name {
+                        Dj.pad-rename(root.pad, self.text);
+                    }
+                }
+            }
+        }
+        if root.info.loaded: HorizontalLayout {
+            Text { text: "Play"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+            Seg {
+                items: root.info.looped ? ["✋ Hold", "⏯ Toggle"] : ["▸ One-shot", "✋ Hold", "⏯ Toggle"];
+                tips: root.info.looped ? ["plays while you hold it", "press to start, press again to stop"] : ["plays through once (press again to restart)", "plays while you hold it", "press to start, press again to stop"];
+                selected: root.info.looped ? (root.info.mode == "hold" ? 0 : 1) : (root.info.mode == "oneshot" ? 0 : root.info.mode == "hold" ? 1 : 2);
+                select(i) => {
+                    if root.info.looped {
+                        Dj.pad-mode-set(root.pad, i == 0 ? "hold" : "toggle");
+                    } else {
+                        Dj.pad-mode-set(root.pad, i == 0 ? "oneshot" : i == 1 ? "hold" : "toggle");
+                    }
+                }
+            }
+        }
+        if root.info.loaded: HorizontalLayout {
+            spacing: 10px;
+            Text { text: "Volume"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+            Fader {
+                height: 20px;
+                horizontal-stretch: 1;
+                value: root.info.gain;
+                maximum: 1.5;
+                moved(v) => { Dj.pad-gain(root.pad, v); }
+                reset => { Dj.pad-gain(root.pad, 0.8); }
+                tip: "Pad volume (double-click to reset)";
+            }
+        }
+        if root.info.loaded && !root.info.looped: HorizontalLayout {
+            spacing: 6px;
+            Text { text: "Trim"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; horizontal-stretch: 1; }
+            Pill {
+                text: "▶ Play";
+                font-size: Theme.fs-tiny;
+                press(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        Dj.pad-press(root.pad);
+                    } else if e.kind == PointerEventKind.up {
+                        Dj.pad-release(root.pad);
+                    }
+                }
+            }
+            Pill {
+                text: "Reset";
+                font-size: Theme.fs-tiny;
+                outline: false;
+                fill: transparent;
+                enabled: root.t0 > 0 || root.t1 < 1;
+                clicked => {
+                    root.t0 = 0;
+                    root.t1 = 1;
+                    Dj.pad-trim(root.pad, 0, 1);
+                }
+            }
+        }
+        if root.info.loaded && !root.info.looped: trimbox := Rectangle {
+            height: 46px;
+            border-radius: 6px;
+            background: Theme.panel-2;
+            clip: true;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: Dj.edit-peaks;
+                colorize: Theme.text-faint.with-alpha(0.5);
+                image-fit: fill;
+            }
+            Rectangle {
+                x: parent.width * root.t0;
+                width: parent.width * (root.t1 - root.t0);
+                clip: true;
+                Image {
+                    x: -parent.x;
+                    width: trimbox.width;
+                    height: parent.height;
+                    source: Dj.edit-peaks;
+                    colorize: Theme.accent;
+                    image-fit: fill;
+                }
+            }
+            Rectangle { x: parent.width * root.t0 - 1px; width: 2px; background: Theme.text; }
+            Rectangle { x: parent.width * root.t1 - 1px; width: 2px; background: Theme.text; }
+            TouchArea {
+                mouse-cursor: ew-resize;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        root.trimming = true;
+                        root.which = abs(self.mouse-x / self.width - root.t0) <= abs(self.mouse-x / self.width - root.t1) ? 0 : 1;
+                    } else if e.kind == PointerEventKind.up && root.trimming {
+                        root.trimming = false;
+                        Dj.pad-trim(root.pad, root.t0, root.t1);
+                    }
+                }
+                moved => {
+                    if root.trimming {
+                        if root.which == 0 {
+                            root.t0 = clamp(self.mouse-x / self.width, 0, root.t1 - 0.01);
+                        } else {
+                            root.t1 = clamp(self.mouse-x / self.width, root.t0 + 0.01, 1);
+                        }
+                    }
+                }
+            }
+        }
+        if root.info.loaded && root.info.looped: Text {
+            text: "Beat-locked loop of " + root.info.beats + " beats: it plays in time with the master deck.";
+            wrap: word-wrap;
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+        }
+        Caps { text: root.info.loaded ? "REPLACE WITH" : "LOAD"; }
+        HorizontalLayout {
+            spacing: 5px;
+            alignment: start;
+            Pill {
+                text: "Audio file…";
+                clicked => { Dj.pad-load-file(root.pad); }
+            }
+            Pill {
+                text: "Loop from " + (root.deck == 0 ? "A" : "B");
+                tip: "The deck's active loop, or its last 4 beats";
+                clicked => { Dj.pad-capture(root.deck, root.pad, 0); }
+            }
+            Pill {
+                text: "8 beats";
+                clicked => { Dj.pad-capture(root.deck, root.pad, 8); }
+            }
+            Pill {
+                text: "16";
+                tip: "The last 16 beats of the deck";
+                clicked => { Dj.pad-capture(root.deck, root.pad, 16); }
+            }
+        }
+        Text { text: "Or drag a track from the list below onto a pad."; color: Theme.text-dim; font-size: Theme.fs-small; }
+        Rectangle { height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            if root.info.loaded: Pill {
+                text: "Clear pad";
+                fg: Theme.danger;
+                outline: false;
+                fill: transparent;
+                clicked => {
+                    Dj.pad-clear(root.pad);
+                    root.close();
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Pill {
+                text: "Built-in sounds → bank 1";
+                outline: false;
+                fill: transparent;
+                tip: "Put the built-in sounds back on bank 1";
+                clicked => {
+                    Dj.pads-reset();
+                    root.close();
+                }
+            }
+        }
+    }
+}
+
+component SamplerPads inherits VerticalLayout {
+    in property <int> deck;
+    property <color> dcol: Theme.deck-color(deck);
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 6px;
+        Seg {
+            items: ["1", "2", "3", "4"];
+            selected: Dj.bank;
+            live: Dj.bank-live;
+            faint: [!Dj.bank-used[0], !Dj.bank-used[1], !Dj.bank-used[2], !Dj.bank-used[3]];
+            tips: ["Pad bank 1 (a controller's sampler pads play the bank shown)", "Pad bank 2", "Pad bank 3", "Pad bank 4"];
+            select(i) => { Dj.set-bank(i); }
+        }
+        Seg {
+            items: ["Off", "Beat", "Bar"];
+            tips: ["Pads start the moment you press them", "Pads start on the next beat of the music", "Pads start on the next bar of the music"];
+            selected: Dj.quant == 0 ? 0 : Dj.quant == 1 ? 1 : 2;
+            select(i) => { Dj.set-quant(i == 0 ? 0 : i == 1 ? 1 : 4); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Pill {
+            text: "■";
+            width: 26px;
+            height: 20px;
+            pad-x: 0;
+            radius: 5px;
+            fill: Theme.panel-3;
+            outline: false;
+            font-size: Theme.fs-tiny * 0.9;
+            tip: "Stop all pads";
+            clicked => { Dj.pads-stop(); }
+        }
+    }
+    GridLayout {
+        spacing: 4px;
+        for k in 8: Pad {
+            property <int> i: Dj.bank * 8 + k;
+            property <PadUi> p: Dj.pads[i];
+            col: Math.mod(k, 4);
+            row: k >= 4 ? 1 : 0;
+            text: p.loaded ? p.name : "+";
+            set: p.loaded;
+            on: p.playing || p.pending;
+            soft: true;
+            tint: p.looped ? root.dcol : Theme.accent;
+            font-size: Theme.fs-tiny * 0.95;
+            tip: p.tip;
+            if p.loaded && p.tag != "": Text {
+                x: 4px;
+                y: 1px;
+                text: p.tag;
+                font-size: Theme.fs-tiny * 0.8;
+                color: Theme.text-faint;
+            }
+            if p.playing: Rectangle {
+                x: 0;
+                y: parent.height - 2px;
+                height: 2px;
+                width: parent.width * p.progress;
+                background: Theme.text.with-alpha(0.7);
+            }
+            if p.pending: Rectangle {
+                border-radius: 5px;
+                border-width: 1px;
+                border-color: Theme.accent2;
+            }
+            press(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    if p.loaded {
+                        Dj.pad-press(i);
+                    } else {
+                        Dj.pad-edit(i, root.deck);
+                        ed.show();
+                    }
+                } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                    if p.loaded {
+                        Dj.pad-release(i);
+                    }
+                } else if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                    Dj.pad-edit(i, root.deck);
+                    ed.show();
+                }
+            }
+        }
+    }
+    ed := PopupWindow {
+        x: root.deck == 0 ? 0 : root.width - 320px;
+        y: root.height + 4px;
+        close-policy: PopupClosePolicy.close-on-click-outside;
+        PadEditor {
+            pad: max(Dj.edit-pad, 0);
+            deck: root.deck;
+            close => { ed.close(); }
+        }
+    }
+}
+
+component PadSection inherits VerticalLayout {
+    in property <int> deck;
+    property <int> mode: Dj.pad-mode[deck];
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 2px;
+        for t[i] in ["CUES", "LOOP", "SAMPLER"]: Rectangle {
+            height: 18px;
+            border-radius: 4px;
+            background: root.mode == i ? Theme.panel-3 : tta.has-hover ? Theme.panel-3.with-alpha(0.5) : transparent;
+            Text {
+                text: t;
+                font-size: Theme.fs-tiny * 0.82;
+                font-weight: 800;
+                letter-spacing: 1px;
+                color: root.mode == i ? Theme.text : Theme.text-faint;
+            }
+            if (i == 1 && Dj.ctl[root.deck].loop-on) || (i == 2 && Dj.sampler-live): Rectangle {
+                x: parent.width - 9px;
+                y: 6px;
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: Theme.deck-color(root.deck);
+            }
+            tta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Dj.set-pad-mode(root.deck, i); }
+            }
+        }
+    }
+    if mode == 0: HotCues { deck: root.deck; }
+    if mode == 1: LoopPads { deck: root.deck; }
+    if mode == 2: SamplerPads { deck: root.deck; }
+}
+
+// ---------------- stems ----------------
+
+export component StemStrip inherits Rectangle {
+    in property <int> deck;
+    property <StemUi> st: Dj.stems[deck];
+    property <DeckCtl> ctl: Dj.ctl[deck];
+    height: 26px;
+    visible: st.mode != "none";
+    HorizontalLayout {
+        spacing: 4px;
+        if root.st.mode == "stems": HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            for name[i] in ["Vocals", "Drums", "Bass", "Melody"]: Rectangle {
+                property <bool> on: root.ctl.stem-gain[i] > 0.5;
+                property <color> c: i == 0 ? Theme.accent : i == 1 ? Theme.accent.mix(Theme.accent2, 0.5) : i == 2 ? Theme.accent2 : Theme.accent2.mix(Theme.text, 0.55);
+                horizontal-stretch: 1;
+                border-radius: 6px;
+                background: on ? c.mix(Theme.panel-2, sta.has-hover ? 0.3 : 0.2) : sta.has-hover ? Theme.panel-3 : Theme.panel-2;
+                border-width: 1px;
+                border-color: on ? c.with-alpha(0.45) : Theme.border;
+                animate background { duration: 120ms; }
+                Text {
+                    text: name.to-uppercase();
+                    font-size: Theme.fs-tiny * 0.95;
+                    font-weight: 750;
+                    letter-spacing: 0.4px;
+                    color: on ? c.mix(Theme.text, 0.8) : Theme.text-faint;
+                }
+                sta := TouchArea {
+                    changed has-hover => { Dj.hint(self.has-hover, name + ": click to mute or bring back, right-click to solo", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+                    mouse-cursor: pointer;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                            Dj.stem-solo(root.deck, i);
+                        }
+                    }
+                    clicked => { Dj.stem-toggle(root.deck, i); }
+                }
+            }
+            Pill {
+                property <bool> all: root.ctl.stem-gain[0] > 0.5 && root.ctl.stem-gain[1] > 0.5 && root.ctl.stem-gain[2] > 0.5 && root.ctl.stem-gain[3] > 0.5;
+                height: 24px;
+                radius: 6px;
+                text: "All";
+                pad-x: 8px;
+                on: !all;
+                enabled: !all;
+                tip: "All stems back on";
+                clicked => { Dj.stems-all-on(root.deck); }
+            }
+        }
+        if root.st.mode == "idle": Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: sa.has-hover ? Theme.accent : Theme.border;
+            Text {
+                text: "✦ Separate stems";
+                font-size: Theme.fs-small;
+                color: sa.has-hover ? Theme.accent : Theme.text-dim;
+            }
+            sa := TouchArea {
+                changed has-hover => { Dj.hint(self.has-hover, "Split this track into vocals, drums, bass and melody (runs locally, cached afterwards)", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+                mouse-cursor: pointer;
+                clicked => { Dj.stems-separate(root.deck); }
+            }
+        }
+        if root.st.mode == "job" || root.st.mode == "model": HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            Text {
+                text: root.st.label;
+                font-size: Theme.fs-small;
+                color: root.st.error ? Theme.danger.mix(Theme.text, 0.7) : Theme.text-dim;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 40px;
+            }
+            if !root.st.error: Rectangle {
+                y: (parent.height - 4px) / 2;
+                height: 4px;
+                min-width: 40px;
+                horizontal-stretch: 1;
+                border-radius: 2px;
+                background: Theme.panel-3;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.st.progress, 0, 1);
+                    background: Theme.accent;
+                    animate width { duration: 400ms; }
+                }
+            }
+            if root.st.mode == "job": Pill {
+                text: root.st.error ? "Retry" : "Stop";
+                outline: false;
+                fill: transparent;
+                clicked => {
+                    if root.st.error {
+                        Dj.stems-separate(root.deck);
+                    } else {
+                        Dj.stems-stop(root.deck);
+                    }
+                }
+            }
+        }
+        if root.st.mode == "stems" && root.st.can-stop: Pill {
+            width: 24px;
+            height: 24px;
+            radius: 6px;
+            pad-x: 0;
+            text: "✕";
+            fg: self.hover ? Theme.danger : Theme.text-dim;
+            tip: "Stop separating this track (right-click: stop all separation). The separator is unloaded from memory once nothing is left to do.";
+            clicked => { Dj.stems-stop(root.deck); }
+            right-clicked => { Dj.stems-stop-all(); }
+        }
+        if Dj.stems-model != "": Pill {
+            height: 24px;
+            radius: 6px;
+            pad-x: 7px;
+            text: Dj.stems-model + " model";
+            font-size: Theme.fs-tiny;
+            fg: Theme.text-faint;
+            outline: false;
+            fill: transparent;
+            tip: "Separation model: Auto picks for this computer, Full is the best quality, Fast is quicker and lighter. Click to change.";
+            clicked => { Dj.stems-model-next(); }
+        }
+        Pill {
+            height: 24px;
+            radius: 6px;
+            pad-x: 9px;
+            text: "Auto";
+            font-size: Theme.fs-tiny;
+            weight: 750;
+            on: Dj.stems-auto;
+            tip: Dj.stems-auto ? "Auto: every track loaded onto a deck is separated in the background. Click to turn off." : "Separate every track loaded onto a deck automatically, in the background";
+            clicked => { Dj.stems-auto-toggle(); }
+        }
+    }
+    // How far a separation is, laid out along the track.
+    if root.st.mode == "stems" && root.st.map-on: Rectangle {
+        y: parent.height + 2px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.panel-3;
+        clip: true;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.st.map;
+            colorize: Theme.accent;
+            image-fit: fill;
+            image-rendering: pixelated;
+        }
+        if root.st.in-at >= 0: Rectangle {
+            x: parent.width * root.st.in-at - 1px;
+            width: 2px;
+            background: Theme.text;
+        }
+        TouchArea {
+            changed has-hover => { Dj.hint(self.has-hover, root.st.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        }
+    }
+}
+
+// ---------------- transport, jog, tempo ----------------
+
+component DeckBtn inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <color> fg: Theme.text;
+    in property <color> deck-col;
+    in property <color> deck-fg;
+    in property <length> font-size: Theme.fs-small;
+    in property <string> tip;
+    out property <bool> down: ta.pressed;
+    callback clicked();
+    callback press(PointerEvent);
+    border-radius: Theme.radius-sm;
+    background: on ? (ta.has-hover ? deck-col.brighter(0.1) : deck-col) : ta.pressed ? Theme.glass-3.darker(0.2) : ta.has-hover && enabled ? Theme.glass-3.brighter(0.25) : Theme.glass-3;
+    border-width: 1px;
+    border-color: on ? transparent : Theme.border;
+    opacity: enabled ? 1 : 0.4;
+    animate background { duration: 90ms; }
+    @children
+    Text {
+        text: root.text;
+        color: root.on ? root.deck-fg : root.fg;
+        font-size: root.font-size;
+        font-weight: 800;
+        letter-spacing: 0.6px;
+    }
+    ta := TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, root.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(e) => { root.press(e); }
+    }
+}
+
+component JogWheel inherits Rectangle {
+    in property <int> deck;
+    property <DeckInfo> info: Dj.info[deck];
+    property <float> pos: deck == 0 ? Dj.pos-a : Dj.pos-b;
+    property <bool> touch: ta.pressed || Dj.ctl[deck].scratching || (Dj.scrubbing-both && info.loaded);
+    property <color> dcol: Theme.deck-color(deck);
+    property <angle> last;
+    border-radius: self.width / 2;
+    background: Theme.panel-3.darker(0.3);
+    border-width: 2px;
+    border-color: touch ? dcol : Theme.border;
+    drop-shadow-blur: touch ? 18px : 18px;
+    drop-shadow-color: touch ? dcol.with-alpha(0.25) : #00000059;
+    drop-shadow-offset-y: touch ? 0 : 6px;
+    opacity: info.loaded ? 1 : 0.5;
+    Rectangle {
+        width: parent.width * 0.88;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.panel-solid.darker(0.3);
+        // Grooves.
+        for k in 6: Rectangle {
+            width: parent.width * (0.95 - k * 0.09);
+            height: self.width;
+            border-radius: self.width / 2;
+            border-width: 1px;
+            border-color: #ffffff09;
+        }
+        // The spinning part: label and mark.
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            transform-rotation: Math.mod(root.pos / 1.8 * 360, 360) * 1deg;
+            Rectangle {
+                width: parent.width * 0.42;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.panel-3;
+                clip: true;
+                border-width: 2px;
+                border-color: #00000066;
+                if root.info.has-cover: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.info.cover;
+                    image-fit: cover;
+                }
+            }
+            Rectangle {
+                x: (parent.width - 3px) / 2;
+                y: parent.height * 0.03;
+                width: 3px;
+                height: parent.height * 0.22;
+                border-radius: 1.5px;
+                background: root.dcol;
+            }
+        }
+    }
+    ta := TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, "Grab and turn to scratch. Hold still to stop the record; let go and it spins back up. Flick and let go to throw it.", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        mouse-cursor: root.info.loaded ? (self.pressed ? grabbing : grab) : default;
+        pointer-event(e) => {
+            if !root.info.loaded || e.button != PointerEventButton.left {
+                return;
+            }
+            if e.kind == PointerEventKind.down {
+                root.last = Math.atan2(self.mouse-y / 1px - self.height / 2px, self.mouse-x / 1px - self.width / 2px);
+                Dj.scratch-start(root.deck, Dj.scrub-link || e.modifiers.control || e.modifiers.meta);
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                Dj.scratch-end(root.deck);
+            }
+        }
+        moved => { root.turn(); }
+    }
+    function turn() {
+        if ta.pressed && root.info.loaded {
+            let a = Math.atan2(ta.mouse-y / 1px - root.height / 2px, ta.mouse-x / 1px - root.width / 2px);
+            let d0 = (a - root.last) / 1deg;
+            let d = d0 > 180 ? d0 - 360 : d0 < -180 ? d0 + 360 : d0;
+            root.last = a;
+            Dj.scratch-move(root.deck, d / 360 * 1.8);
+        }
+    }
+}
+
+component TempoControl inherits VerticalLayout {
+    in property <int> deck;
+    in property <length> fader-len: 78px;
+    property <DeckCtl> ctl: Dj.ctl[deck];
+    property <[float]> ranges: [0.08, 0.16, 0.5];
+    property <int> range-i: 0;
+    property <float> needed: max(abs(ctl.tempo - 1), abs(ctl.tempo-target - 1));
+    property <float> range: needed > ranges[range-i] + 0.000001 ? (needed <= 0.08 ? 0.08 : needed <= 0.16 ? 0.16 : 0.5) : ranges[range-i];
+    property <bool> holding;
+    property <float> local;
+    property <float> value: (holding ? local : ctl.tempo-target) - 1;
+    property <float> pct: (ctl.tempo - 1) * 100;
+    property <color> dcol: Theme.deck-color(deck);
+    function set(t: float) {
+        local = t;
+        holding = true;
+        hold.restart();
+        Dj.deck-set(deck, "tempo", t);
+    }
+    alignment: center;
+    spacing: 3px;
+    width: 52px;
+    hold := Timer {
+        interval: 400ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.holding = false;
+        }
+    }
+    Text {
+        text: (root.pct >= 0 ? "+" : "−") + Math.round(abs(root.pct) * 100) / 100 + "%";
+        font-size: Theme.fs-tiny;
+        color: Theme.text-dim;
+        horizontal-alignment: center;
+    }
+    Pill {
+        width: 22px;
+        height: 14px;
+        pad-x: 0;
+        radius: 4px;
+        text: "▲";
+        font-size: 7px;
+        fill: Theme.panel-3;
+        outline: false;
+        tip: "+0.05%";
+        x: (parent.width - self.width) / 2;
+        clicked => { root.set(clamp((root.holding ? root.local : root.ctl.tempo-target) + 0.0005, 0.5, 1.5)); }
+    }
+    HorizontalLayout {
+        alignment: center;
+        Fader {
+            vertical: true;
+            center: true;
+            width: 22px;
+            height: root.fader-len;
+            minimum: -root.range;
+            maximum: root.range;
+            value: clamp(root.value, -root.range, root.range);
+            marker: clamp(root.ctl.tempo - 1, -root.range, root.range);
+            show-marker: true;
+            color: root.dcol;
+            wheel-step: 0.0005;
+            tip: "Tempo: drag (Shift = fine), scroll for 0.05% steps, double-click to ease back to 0%";
+            moved(v) => { root.set(1 + v); }
+            reset => {
+                root.holding = false;
+                Dj.tempo-reset(root.deck);
+            }
+        }
+    }
+    Pill {
+        width: 22px;
+        height: 14px;
+        pad-x: 0;
+        radius: 4px;
+        text: "▼";
+        font-size: 7px;
+        fill: Theme.panel-3;
+        outline: false;
+        tip: "−0.05%";
+        x: (parent.width - self.width) / 2;
+        clicked => { root.set(clamp((root.holding ? root.local : root.ctl.tempo-target) - 0.0005, 0.5, 1.5)); }
+    }
+    Pill {
+        height: 14px;
+        pad-x: 4px;
+        radius: 4px;
+        text: "±" + Math.round(root.range * 100);
+        font-size: 8.5px;
+        fg: Theme.text-faint;
+        fill: Theme.glass-3;
+        outline: false;
+        tip: "Fader range (widens automatically if the tempo goes past it)";
+        clicked => {
+            root.range-i = root.range == 0.08 ? 1 : root.range == 0.16 ? 2 : 0;
+        }
+    }
+    Pill {
+        height: 15px;
+        pad-x: 5px;
+        radius: 4px;
+        text: "KEY";
+        font-size: 8.5px;
+        weight: 800;
+        letter: 0.6;
+        on: root.ctl.keylock;
+        on-bg: root.dcol;
+        on-fg: Theme.deck-text(root.deck);
+        fg: Theme.text-faint;
+        fill: Theme.panel-3;
+        outline: false;
+        tip: root.ctl.keylock ? "Key lock on: tempo changes keep the original pitch" : "Key lock off: tempo changes shift pitch like vinyl";
+        clicked => { Dj.deck-keylock(root.deck); }
+    }
+}
+
+// ---------------- the deck ----------------
+
+export component DeckPanel inherits Rectangle {
+    in property <int> deck;
+    in property <float> mx: 1;
+    // Hide the jog wheel when the console is narrow.
+    in property <bool> compact;
+    // Width the deck gets (known by the view; reading our own would loop through the layout).
+    in property <length> avail: 500px;
+    property <DeckInfo> info: Dj.info[deck];
+    property <DeckCtl> ctl: Dj.ctl[deck];
+    property <color> dcol: Theme.deck-color(deck);
+    property <color> colt: Theme.deck-text(deck);
+    background: Theme.glass-2;
+    border-radius: Theme.radius-sm;
+    clip: true;
+    Rectangle {
+        y: 0;
+        height: 3px;
+        background: root.dcol;
+    }
+    VerticalLayout {
+        padding: 10px * root.mx;
+        padding-top: 10px * root.mx + 3px;
+        spacing: 6px * root.mx;
+        // Header.
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle {
+                width: 42px * root.mx;
+                height: self.width;
+                border-radius: 6px;
+                background: Theme.panel-3;
+                clip: true;
+                if root.info.has-cover: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.info.cover;
+                    image-fit: cover;
+                }
+                if !root.info.has-cover: Text {
+                    text: root.deck == 0 ? "A" : "B";
+                    font-weight: 800;
+                    color: Theme.text-faint;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                min-width: 40px;
+                Text {
+                    text: root.info.loaded ? root.info.title : "Empty deck";
+                    font-weight: 650;
+                    font-size: Theme.fs * 0.95;
+                    color: root.info.loaded ? Theme.text : Theme.text-dim;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.info.loaded ? root.info.artist : "Drag a track here from the list below";
+                    font-size: Theme.fs-small;
+                    color: Theme.text-dim;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 1px;
+                BpmReadout { deck: root.deck; big: Theme.fs * 1.35 * (1 + (root.mx - 1) * 0.7); }
+                HorizontalLayout {
+                    alignment: end;
+                    KeyChip { deck: root.deck; }
+                }
+            }
+        }
+        Overview {
+            deck: root.deck;
+            height: 34px * root.mx;
+        }
+        HorizontalLayout {
+            Text { text: Dj.times[root.deck]; font-size: Theme.fs-small * 0.95; color: Theme.text-dim; }
+            if root.info.buffering: Text {
+                text: "buffering";
+                font-size: Theme.fs-tiny;
+                color: Theme.warn;
+                horizontal-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: Dj.remain[root.deck]; font-size: Theme.fs-small * 0.95; color: Theme.text-dim; }
+        }
+        PadSection { deck: root.deck; }
+        StemStrip { deck: root.deck; }
+        Rectangle { vertical-stretch: 1; }
+        // Transport, jog, tempo.
+        HorizontalLayout {
+            spacing: 10px * root.mx;
+            alignment: center;
+            padding-top: 4px;
+            GridLayout {
+                spacing: 5px * root.mx;
+                width: 72px * root.mx;
+                Row {
+                    DeckBtn {
+                        colspan: 2;
+                        height: 32px * root.mx;
+                        text: "CUE";
+                        fg: root.dcol.mix(Theme.text, 0.55);
+                        enabled: root.info.loaded;
+                        tip: "Cue: while playing, jump back to the cue point; while paused, set it";
+                        clicked => { Dj.deck-cue(root.deck); }
+                    }
+                }
+                Row {
+                    DeckBtn {
+                        colspan: 2;
+                        height: 32px * root.mx;
+                        text: root.ctl.playing ? "❚❚" : "▶";
+                        font-size: Theme.fs;
+                        on: root.ctl.playing;
+                        deck-col: root.dcol;
+                        deck-fg: root.colt;
+                        enabled: root.info.loaded;
+                        tip: "Play / pause";
+                        clicked => { Dj.deck-toggle(root.deck); }
+                    }
+                }
+                Row {
+                    DeckBtn {
+                        height: 32px * root.mx;
+                        text: "SYNC";
+                        font-size: Theme.fs-tiny;
+                        fg: root.dcol;
+                        on: root.ctl.synced;
+                        deck-col: root.dcol;
+                        deck-fg: root.colt;
+                        enabled: root.info.bpm > 0;
+                        tip: root.ctl.synced ? "Synced: following the other deck's tempo and beats. Move the tempo fader to release." : "Match this deck's tempo and beat phase to the other deck, and keep following it";
+                        clicked => { Dj.deck-sync(root.deck); }
+                    }
+                    DeckBtn {
+                        width: 26px * root.mx;
+                        height: 32px * root.mx;
+                        text: "▶❙";
+                        font-size: Theme.fs-tiny;
+                        fg: Theme.text-dim;
+                        enabled: Dj.can-skip[root.deck];
+                        tip: Dj.skip-tip[root.deck];
+                        clicked => { Dj.deck-skip(root.deck); }
+                    }
+                }
+                Row {
+                    DeckBtn {
+                        height: 26px * root.mx;
+                        text: "‹‹";
+                        fg: Theme.text-dim;
+                        enabled: root.info.loaded;
+                        tip: "Hold to slow down briefly (pitch bend)";
+                        changed down => { Dj.deck-nudge(root.deck, self.down ? -0.04 : 0); }
+                    }
+                    DeckBtn {
+                        height: 26px * root.mx;
+                        text: "››";
+                        fg: Theme.text-dim;
+                        enabled: root.info.loaded;
+                        tip: "Hold to speed up briefly (pitch bend)";
+                        changed down => { Dj.deck-nudge(root.deck, self.down ? 0.04 : 0); }
+                    }
+                }
+            }
+            if !root.compact: JogWheel {
+                deck: root.deck;
+                width: clamp(root.avail - 124px * root.mx - 60px, 84px * root.mx, 150px * root.mx);
+                height: self.width;
+            }
+            TempoControl {
+                deck: root.deck;
+                fader-len: 78px * root.mx;
+            }
+        }
+    }
+}

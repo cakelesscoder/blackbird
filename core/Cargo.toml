@@ -1,0 +1,69 @@
+[package]
+name = "skylark-core"
+version = "0.4.0"
+edition = "2021"
+
+[lib]
+name = "skylark_core"
+
+[build-dependencies]
+flate2 = "1.1.11"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking", "stream"] }
+tokio = { version = "1", features = ["sync", "fs", "io-util", "time", "rt-multi-thread"] }
+futures-util = "0.3"
+cpal = "0.15"
+symphonia = { version = "0.5", features = ["all"] }
+parking_lot = "0.12"
+md5 = "0.7"
+rand = "0.8"
+dirs = "5"
+anyhow = "1"
+realfft = "3"
+rtrb = "0.4"
+midir = "0.10"
+signalsmith-stretch = "0.1"
+hound = "3.5"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+souvlaki = "0.9"
+tiny_http = "0.12"
+qrcode = { version = "0.15", default-features = false, features = ["svg", "std"] }
+mdns-sd = { version = "0.22", default-features = false }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+mp3lame-encoder = "0.3"
+ort = "=2.0.0-rc.15"
+memmap2 = "0.9.12"
+libc = "0.2.191"
+lofty = "0.25.5"
+imagesize = "0.15.0"
+walkdir = "2.5.1"
+sha2 = "0.10"
+# Cast video: the TV picture is drawn here and encoded by ffmpeg.
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+fontdue = "0.9"
+fontdb = "0.23"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
+
+[target.'cfg(target_os = "windows")'.dependencies]
+ort = { version = "=2.0.0-rc.15", features = ["directml"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "=2.0.0-rc.15", features = ["coreml"] }
+
+# USB DAC equalisers (WalkPlay HID). Linux talks to /dev/hidraw directly.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+hidapi = { version = "2.6", default-features = false, features = ["windows-native", "macos-shared-device"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# GPU inference: WebGPU (Vulkan through Dawn) on Linux, DirectML on Windows, Core ML on macOS.
+# ort-sys is named directly only so its build script (which fetches Dawn) runs before ours.
+ort = { version = "=2.0.0-rc.15", features = ["webgpu"] }
+ort-sys = "=2.0.0-rc.15"
+flate2 = "1.1.11"
+tar = "0.4.46"
+dbus = "0.9"
