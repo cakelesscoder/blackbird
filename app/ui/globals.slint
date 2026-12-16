@@ -1,0 +1,23 @@
+// App-wide state shared by every part of the interface.
+
+// Where you are. `route` is a view name; `param` its argument (album id, artist id, query…).
+export global Nav {
+    in-out property <string> route: "home";
+    in-out property <string> param: "";
+    // "listen" or "dj" (top-right switch).
+    in-out property <string> mode: "listen";
+    in-out property <bool> can-back: false;
+    in-out property <bool> can-forward: false;
+    // Implemented in bridge/nav.rs (keeps the history).
+    callback navigate(string);
+    callback navigate-to(string, string);
+    callback back();
+    callback forward();
+    callback set-mode(string);
+}
+
+// The window: views stop timers and animations while it isn't visible.
+export global Win {
+    in property <bool> visible: true;
+    in property <bool> focused: true;
+}

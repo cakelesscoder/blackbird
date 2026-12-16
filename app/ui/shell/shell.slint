@@ -1,0 +1,806 @@
+// The shell (Shell.tsx + App.tsx): wallpaper, docked / floating panels around the main view,
+// the router, keyboard shortcuts and the overlay layer.
+
+import { Tip } from "../widgets/services.slint";
+import { Theme } from "../theme.slint";
+import { Nav } from "../globals.slint";
+import { Icon } from "../widgets/icons.slint";
+import { IconButton, Btn, Input, TipBox } from "../widgets/controls.slint";
+import { Menu, Prompt, Dnd, KeyFocus, Tip } from "../widgets/services.slint";
+import { MenuOverlay, ToastStack, PromptDialog, DragGhost, TipOverlay } from "../widgets/overlays.slint";
+import { Ui, PanelSlot, Login } from "state.slint";
+import { Sidebar, BrandDot } from "sidebar.slint";
+import { TopBar } from "topbar.slint";
+import { PlayerBar } from "../player/playerbar.slint";
+import { Player } from "../player/state.slint";
+import { NowPlayingPanel, EqPanel } from "../player/panels.slint";
+import { FullscreenPlayer } from "../player/fullscreen.slint";
+import { QueuePanel } from "../queue/queue.slint";
+import { HomeView, AlbumsView, SongsView, PlaylistsView, FavoritesView, SearchView } from "../library/pages.slint";
+import { AlbumView, ArtistView } from "../library/detail.slint";
+import { ArtistsView } from "../library/artists.slint";
+import { GenresView, ErasView } from "../library/mixes.slint";
+import { LocalView } from "../library/local.slint";
+import { DjView, Dj, TempoCheckDialog } from "../dj/dj.slint";
+import { SettingsView } from "../settings/settings.slint";
+import { DownloadsView } from "../downloads/downloads.slint";
+import { ShareDialog, CastPopover } from "../share/share.slint";
+
+component PanelContent inherits Rectangle {
+    in property <string> id;
+    in property <bool> rail;
+    if root.id == "nav": Sidebar { rail: root.rail; }
+    if root.id == "player": PlayerBar { }
+    if root.id == "queue": QueuePanel { }
+    if root.id == "eq": EqPanel { }
+    if root.id == "nowplaying": NowPlayingPanel { }
+}
+
+// Grip, options and close in a panel's top-right corner (PanelControls), shown on hover.
+component PanelControls inherits HorizontalLayout {
+    in property <string> id;
+    in property <string> place;
+    in property <bool> show;
+    spacing: 2px;
+    property <bool> busy: gta.pressed || mta.has-hover || gta.has-hover || pop.is-open;
+    opacity: root.show || root.busy ? 1 : 0;
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        background: gta.has-hover ? Theme.panel-3 : Theme.panel-2;
+        Icon {
+            name: "grip";
+            size: 12px;
+            color: gta.has-hover ? Theme.text : Theme.text-dim;
+        }
+        gta := TouchArea {
+            changed has-hover => {
+                if self.has-hover {
+                    Tip.show("Drag to move this panel", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                } else {
+                    Tip.hide("Drag to move this panel");
+                }
+            }
+            mouse-cursor: Ui.pdrag != "" ? grabbing : grab;
+            property <bool> live;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    self.live = false;
+                } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    if self.live {
+                        self.live = false;
+                        Ui.pdrag-x = self.absolute-position.x + self.mouse-x;
+                        Ui.pdrag-y = self.absolute-position.y + self.mouse-y;
+                        Ui.pdrag-drop = true;
+                    }
+                }
+            }
+            moved => {
+                if self.pressed {
+                    if !self.live && (abs(self.mouse-x - self.pressed-x) > 5px || abs(self.mouse-y - self.pressed-y) > 5px) {
+                        self.live = true;
+                        Ui.pdrag = root.id;
+                    }
+                    if self.live {
+                        Ui.pdrag-x = self.absolute-position.x + self.mouse-x;
+                        Ui.pdrag-y = self.absolute-position.y + self.mouse-y;
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        background: mta.has-hover ? Theme.panel-3 : Theme.panel-2;
+        Icon {
+            name: "more";
+            size: 12px;
+            color: mta.has-hover ? Theme.text : Theme.text-dim;
+        }
+        mta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { pop.show(); }
+        }
+        pop := PopupWindow {
+            x: 20px - 140px;
+            y: 24px;
+            width: 140px;
+            Rectangle {
+                background: Theme.panel-solid;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.border;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #00000077;
+                VerticalLayout {
+                    padding: 4px;
+                    for o in [
+                        { label: "Float", place: "float" },
+                        { label: "Dock left", place: "left" },
+                        { label: "Dock right", place: "right" },
+                        { label: "Dock top", place: "top" },
+                        { label: "Dock bottom", place: "bottom" },
+                    ]: Rectangle {
+                        visible: o.place != root.place;
+                        height: o.place != root.place ? 28px : 0px;
+                        border-radius: 6px;
+                        background: ota.has-hover ? Theme.accent-soft : transparent;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            spacing: 6px;
+                            Rectangle {
+                                width: 12px;
+                                if o.place == "float": Icon {
+                                    name: "float";
+                                    size: 12px;
+                                    color: Theme.text-dim;
+                                }
+                            }
+                            Text {
+                                text: o.label;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                        }
+                        ota := TouchArea {
+                            clicked => {
+                                if o.place == "float" {
+                                    Ui.float-panel(root.id, -1px, -1px);
+                                } else {
+                                    Ui.dock-panel(root.id, o.place, o.place == "top" ? 0 : 99);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.id != "player" && root.id != "nav": Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        background: cta.has-hover ? Theme.panel-3 : Theme.panel-2;
+        Icon {
+            name: "close";
+            size: 12px;
+            color: cta.has-hover ? Theme.text : Theme.text-dim;
+        }
+        cta := TouchArea {
+            changed has-hover => {
+                if self.has-hover {
+                    Tip.show("Close", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                } else {
+                    Tip.hide("Close");
+                }
+            }
+            mouse-cursor: pointer;
+            clicked => { Ui.close-panel(root.id); }
+        }
+    }
+}
+
+// A docked panel (.panel): the content, its controls, and a drop spot for panels being dragged.
+component PanelFrame inherits Rectangle {
+    in property <PanelSlot> slot;
+    in property <string> place;
+    in property <bool> rail;
+    in property <bool> vertical: true;
+    background: Theme.panel;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    opacity: Ui.pdrag == root.slot.id ? 0.35 : 1;
+    // Drop spot: before or after this panel.
+    property <bool> over: Ui.pdrag != "" && Ui.pdrag != root.slot.id
+        && Ui.pdrag-x >= self.absolute-position.x && Ui.pdrag-x < self.absolute-position.x + self.width
+        && Ui.pdrag-y >= self.absolute-position.y && Ui.pdrag-y < self.absolute-position.y + self.height;
+    property <bool> after: Ui.pdrag-y > self.absolute-position.y + self.height / 2;
+    changed over => { self.claim(); }
+    changed after => {
+        if self.over {
+            self.claim();
+        }
+    }
+    function claim() {
+        if self.over {
+            Ui.pdrop-place = root.place;
+            Ui.pdrop-order = root.slot.order + (root.after ? 1 : 0);
+            Ui.pdrop-x = self.absolute-position.x;
+            Ui.pdrop-y = self.absolute-position.y + (root.after ? self.height / 2 : 0px);
+            Ui.pdrop-w = self.width;
+            Ui.pdrop-h = self.height / 2;
+        } else if Ui.pdrop-place == root.place && (Ui.pdrop-order == root.slot.order || Ui.pdrop-order == root.slot.order + 1) {
+            Ui.pdrop-place = "";
+        }
+    }
+    hov := TouchArea {
+        Rectangle {
+            clip: true;
+            border-radius: Theme.radius;
+            PanelContent {
+                id: root.slot.id;
+                rail: root.rail;
+            }
+        }
+    }
+    PanelControls {
+        x: parent.width - self.preferred-width - 6px;
+        y: 5px;
+        height: 20px;
+        id: root.slot.id;
+        place: root.place;
+        show: hov.has-hover && !Ui.locked;
+        visible: !Ui.locked;
+    }
+}
+
+// A floating panel (FloatingPanel): over everything, dragged by its title, resized by its corner.
+component FloatFrame inherits Rectangle {
+    in property <PanelSlot> slot;
+    in property <length> win-w;
+    in property <length> win-h;
+    property <bool> player: root.slot.id == "player";
+    property <bool> own-header: root.slot.id == "queue" || root.slot.id == "eq";
+    property <length> rw: max(220px, root.slot.w + self.dw);
+    property <length> rh: max(80px, root.slot.h + self.dh);
+    property <length> dw;
+    property <length> dh;
+    width: min(root.rw, root.win-w - 16px);
+    height: root.player ? (Nav.mode == "dj" || root.width >= 640px ? 92px : 176px) : min(root.rh, root.win-h - 16px);
+    x: max(8px - self.width + 80px, min(root.slot.x, root.win-w - 80px));
+    y: max(0px, min(root.slot.y, root.win-h - 40px));
+    background: Theme.panel-solid;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 50px;
+    drop-shadow-color: #00000073;
+    drop-shadow-offset-y: 18px;
+    opacity: Ui.pdrag == root.slot.id ? 0.35 : 1;
+    hov := TouchArea {
+      Rectangle {
+        clip: true;
+        border-radius: Theme.radius;
+        VerticalLayout {
+            if !root.own-header: HorizontalLayout {
+                height: 26px;
+                padding-left: 12px;
+                Text {
+                    text: root.slot.title;
+                    font-size: Theme.fs-tiny;
+                    letter-spacing: 0.8px;
+                    color: Theme.text-faint;
+                    vertical-alignment: center;
+                }
+            }
+            PanelContent {
+                vertical-stretch: 1;
+                id: root.slot.id;
+            }
+        }
+      }
+    }
+    PanelControls {
+        x: parent.width - self.preferred-width - 6px;
+        y: 5px;
+        height: 20px;
+        id: root.slot.id;
+        place: "float";
+        show: hov.has-hover;
+    }
+    if !root.player: TouchArea {
+        x: parent.width - 14px;
+        y: parent.height - 14px;
+        width: 14px;
+        height: 14px;
+        mouse-cursor: nwse-resize;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up {
+                Ui.set-float-rect(root.slot.id, root.x, root.y, root.rw, root.rh);
+                root.dw = 0;
+                root.dh = 0;
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.dw = self.mouse-x - self.pressed-x;
+                root.dh = self.mouse-y - self.pressed-y;
+            }
+        }
+        Path {
+            width: 10px;
+            height: 10px;
+            commands: "M10 2L2 10M10 6L6 10";
+            stroke: Theme.text-faint;
+            stroke-width: 1px;
+            opacity: 0.6;
+        }
+    }
+}
+
+component Splitter inherits Rectangle {
+    in property <string> side;
+    in property <length> win-w;
+    width: Theme.gap;
+    TouchArea {
+        mouse-cursor: col-resize;
+        moved => {
+            if self.pressed {
+                let px = root.side == "left" ? self.absolute-position.x + self.mouse-x : root.win-w - (self.absolute-position.x + self.mouse-x);
+                Ui.set-region(root.side, clamp(px - 8px, 170px, 560px));
+            }
+        }
+    }
+    if ta-h.has-hover: Rectangle {
+        x: (parent.width - 2px) / 2;
+        y: parent.height * 0.3;
+        width: 2px;
+        height: parent.height * 0.4;
+        border-radius: 1px;
+        background: Theme.accent;
+        opacity: 0.5;
+    }
+    ta-h := TouchArea {
+        mouse-cursor: col-resize;
+        moved => {
+            if self.pressed {
+                let px = root.side == "left" ? self.absolute-position.x + self.mouse-x : root.win-w - (self.absolute-position.x + self.mouse-x);
+                Ui.set-region(root.side, clamp(px - 8px, 170px, 560px));
+            }
+        }
+    }
+}
+
+// The resize strip on a top / bottom panel's inner edge (HResizer).
+component HResizer inherits TouchArea {
+    in property <string> id;
+    in property <length> start-h;
+    in property <bool> from-top;
+    in property <length> win-h;
+    mouse-cursor: row-resize;
+    property <length> h0;
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down {
+            self.h0 = root.start-h;
+        }
+    }
+    moved => {
+        if self.pressed {
+            let d = root.from-top ? self.pressed-y - self.mouse-y : self.mouse-y - self.pressed-y;
+            Ui.set-panel-height(root.id, clamp(self.h0 + d, 120px, root.win-h * 0.7));
+        }
+    }
+}
+
+component ShortcutsDialog inherits Rectangle {
+    background: #00000073;
+    TouchArea {
+        clicked => { Ui.shortcuts-open = false; }
+    }
+    Rectangle {
+        width: min(520px, root.width * 0.9);
+        height: lay.preferred-height;
+        background: Theme.panel-solid;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000088;
+        TouchArea { }
+        lay := VerticalLayout {
+            padding: 20px;
+            padding-left: 22px;
+            padding-right: 22px;
+            spacing: 12px;
+            Text {
+                text: "Keyboard & mouse";
+                font-size: Theme.fs-h2;
+                font-weight: 700;
+                color: Theme.text;
+            }
+            for k in [
+                ["Space", "Play / pause everything"],
+                ["Ctrl + → / ←", "Next / previous track"],
+                ["V", "Full-screen player and visualiser"],
+                ["M", "Mute / unmute"],
+                ["Ctrl + F", "Search"],
+                ["Alt + ← / →", "Back / forward"],
+                ["?", "This list"],
+                ["Double-click a track", "Play it (and queue the rest of the list)"],
+                ["Drag a track", "Onto a deck, the queue or the player"],
+                ["Delete", "Remove the selected queue tracks"],
+                ["Right-click a hot cue", "Clear it (DJ)"],
+                ["Double-click a knob/fader", "Reset it"],
+                ["Shift + drag a knob", "Fine adjustment"],
+            ]: HorizontalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    width: 190px;
+                    alignment: start;
+                    Rectangle {
+                        height: 22px;
+                        width: kt.preferred-width + 14px;
+                        border-radius: 5px;
+                        background: Theme.glass-3;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        kt := Text {
+                            text: k[0];
+                            font-size: Theme.fs-small;
+                            font-weight: 500;
+                            color: Theme.text;
+                        }
+                    }
+                }
+                Text {
+                    text: k[1];
+                    color: Theme.text-dim;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+component LoginView inherits Rectangle {
+    Rectangle {
+        width: min(380px, root.width - 40px);
+        height: lay.preferred-height;
+        background: Theme.panel;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        lay := VerticalLayout {
+            padding: 28px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    BrandDot { }
+                }
+                Text {
+                    text: "Skylark";
+                    font-size: Theme.fs-h1;
+                    font-weight: 700;
+                    color: Theme.text;
+                }
+            }
+            Text {
+                text: "Connect to your Navidrome server.";
+                color: Theme.text-dim;
+            }
+            Text { text: "Server"; color: Theme.text-dim; font-size: Theme.fs-small; }
+            url := Input {
+                placeholder: "http://navidrome.local:4533";
+                text: Login.url;
+                edited(t) => { Login.url = t; }
+                accepted => { user.focus-input(); }
+                init => { self.focus-input(); }
+            }
+            Text { text: "Username"; color: Theme.text-dim; font-size: Theme.fs-small; }
+            user := Input {
+                text: Login.user;
+                edited(t) => { Login.user = t; }
+                accepted => { pass.focus-input(); }
+            }
+            Text { text: "Password"; color: Theme.text-dim; font-size: Theme.fs-small; }
+            pass := Input {
+                password: true;
+                text: Login.password;
+                edited(t) => { Login.password = t; }
+                accepted => {
+                    if Login.url != "" && Login.user != "" && !Login.busy {
+                        Login.submit();
+                    }
+                }
+            }
+            if Login.error != "": Text {
+                text: Login.error;
+                color: Theme.danger;
+                wrap: word-wrap;
+            }
+            Btn {
+                accent: true;
+                text: Login.busy ? "Connecting…" : "Connect";
+                enabled: !Login.busy && Login.url != "" && Login.user != "";
+                clicked => { Login.submit(); }
+            }
+            Text {
+                text: "or";
+                color: Theme.text-faint;
+                horizontal-alignment: center;
+            }
+            Btn {
+                text: "Use music on this computer";
+                clicked => { Login.local-only(); }
+            }
+        }
+    }
+}
+
+// The main panel: top bar and the page for the route.
+component Main inherits Rectangle {
+    public function focus-search() {
+        tb.focus-search();
+    }
+    pure function is-lib(r: string) -> bool {
+        return r == "home" || r == "albums" || r == "songs" || r == "eras" || r == "artists" || r == "playlists" || r == "playlist" || r == "favorites" || r == "downloads";
+    }
+    pure function offline-page(r: string) -> bool {
+        return r == "home" || r == "albums" || r == "songs" || r == "genres" || r == "eras" || r == "artists" || r == "artist" || r == "album" || r == "playlists" || r == "playlist" || r == "favorites" || r == "search";
+    }
+    property <string> r: !Ui.server && root.is-lib(Nav.route) ? "local"
+        : Ui.server && Ui.offline && root.offline-page(Nav.route) ? "downloads"
+        : Nav.route;
+    VerticalLayout {
+        tb := TopBar { }
+        Rectangle {
+            vertical-stretch: 1;
+            if root.r == "home": HomeView { }
+            if root.r == "albums": AlbumsView { }
+            if root.r == "songs": SongsView { }
+            if root.r == "genres": GenresView { }
+            if root.r == "eras": ErasView { }
+            if root.r == "artists": ArtistsView { }
+            if root.r == "artist": ArtistView { }
+            if root.r == "album" || root.r == "playlist": AlbumView { }
+            if root.r == "playlists": PlaylistsView { }
+            if root.r == "favorites": FavoritesView { }
+            if root.r == "search": SearchView { }
+            if root.r == "local": LocalView { }
+            if root.r == "downloads": DownloadsView { }
+            if root.r == "dj": DjView { }
+            if root.r == "settings" || root.r == "metadata" || root.r == "dac" || root.r == "integration": SettingsView { }
+        }
+    }
+}
+
+export component Shell inherits Rectangle {
+    property <bool> rail: Ui.left.length == 1 && Ui.left[0].id == "nav" && (Ui.nav-mode == "rail" || (Ui.nav-mode == "auto" && root.width < 1000px));
+    property <string> route-key: Nav.route + "|" + Nav.param;
+    changed route-key => {
+        // A tooltip whose element the page change took away.
+        Tip.pending = false;
+        Tip.shown = false;
+        Ui.route-changed(Nav.route, Nav.param);
+    }
+    init => { Ui.route-changed(Nav.route, Nav.param); }
+    property <int> focus-reset: KeyFocus.reset;
+    changed focus-reset => { fs.focus(); }
+    // Panel drag: window edges dock, a docked panel takes it before / after, else it floats.
+    property <string> edge: Ui.pdrag == "" ? "" : Ui.pdrag-x < 70px ? "left" : Ui.pdrag-x > root.width - 70px ? "right" : Ui.pdrag-y < 42px ? "top" : Ui.pdrag-y > root.height - 42px ? "bottom" : "";
+    property <bool> dragging-panel: Ui.pdrag != "";
+    function drop-panel() {
+        if root.edge != "" {
+            Ui.dock-panel(Ui.pdrag, root.edge, root.edge == "top" ? 0 : 99);
+        } else if Ui.pdrop-place != "" {
+            Ui.dock-panel(Ui.pdrag, Ui.pdrop-place, Ui.pdrop-order);
+        } else {
+            Ui.float-panel(Ui.pdrag, Ui.pdrag-x - 40px, Ui.pdrag-y - 14px);
+        }
+        Ui.pdrag = "";
+        Ui.pdrop-place = "";
+    }
+
+    // Wallpaper (blurred ahead of time), dimmed; the see-through tint over everything.
+    if Theme.has-wallpaper: Image {
+        width: parent.width;
+        height: parent.height;
+        source: Theme.wallpaper;
+        image-fit: ImageFit.cover;
+    }
+    if Theme.has-wallpaper: Rectangle {
+        background: Theme.bg;
+        opacity: Theme.wallpaper-dim;
+    }
+    Rectangle { background: Theme.shell-tint; }
+
+    fs := FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.modifiers.control && (e.text == "f" || e.text == "F") {
+                Ui.search-focus-req += 1;
+                return accept;
+            }
+            if e.modifiers.alt && e.text == Key.LeftArrow {
+                Nav.back();
+                return accept;
+            }
+            if e.modifiers.alt && e.text == Key.RightArrow {
+                Nav.forward();
+                return accept;
+            }
+            if e.text == Key.Escape {
+                if Menu.open {
+                    Menu.close();
+                    return accept;
+                }
+                if Prompt.open {
+                    Prompt.done(false, "");
+                    return accept;
+                }
+                if Ui.shortcuts-open {
+                    Ui.shortcuts-open = false;
+                    return accept;
+                }
+                if Dnd.active {
+                    Dnd.active = false;
+                    Dnd.cancel();
+                    return accept;
+                }
+                if Ui.pdrag != "" {
+                    Ui.pdrag = "";
+                    return accept;
+                }
+            }
+            if Ui.key(e.text, e.modifiers.control || e.modifiers.meta, e.modifiers.alt, e.modifiers.shift) {
+                return accept;
+            }
+            reject
+        }
+
+        if !Ui.logged-in: LoginView { }
+
+        if Ui.logged-in: VerticalLayout {
+            padding: Theme.gap;
+            spacing: Theme.gap;
+            for p in Ui.top: Rectangle {
+                height: p.id == "player" ? (Nav.mode == "dj" || root.width >= 640px ? 70px : 154px) : (p.height > 0 ? p.height : 260px);
+                PanelFrame {
+                    slot: p;
+                    place: "top";
+                }
+                if p.id != "player": HResizer {
+                    y: parent.height - 2px;
+                    height: Theme.gap + 2px;
+                    id: p.id;
+                    start-h: parent.height;
+                    from-top: false;
+                    win-h: root.height;
+                }
+            }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                if Ui.left.length > 0: VerticalLayout {
+                    width: root.rail ? 62px : Ui.left-w;
+                    spacing: Theme.gap;
+                    for p in Ui.left: PanelFrame {
+                        slot: p;
+                        place: "left";
+                        rail: root.rail;
+                        vertical-stretch: p.id == "player" ? 0 : 1;
+                        min-height: p.id == "player" ? 154px : 60px;
+                        max-height: p.id == "player" ? 154px : 100000px;
+                    }
+                }
+                if Ui.left.length > 0 && !root.rail: Splitter {
+                    side: "left";
+                    win-w: root.width;
+                }
+                if Ui.left.length > 0 && root.rail: Rectangle { width: Theme.gap; }
+                main := Main {
+                    horizontal-stretch: 1;
+                    min-width: 300px;
+                    background: Theme.panel;
+                    border-radius: Theme.radius;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+                }
+                if Ui.right.length > 0: Splitter {
+                    side: "right";
+                    win-w: root.width;
+                }
+                if Ui.right.length > 0: VerticalLayout {
+                    width: Ui.right-w;
+                    spacing: Theme.gap;
+                    for p in Ui.right: PanelFrame {
+                        slot: p;
+                        place: "right";
+                        vertical-stretch: p.id == "player" ? 0 : 1;
+                        min-height: p.id == "player" ? 154px : 60px;
+                        max-height: p.id == "player" ? 154px : 100000px;
+                    }
+                }
+            }
+            for p in Ui.bottom: Rectangle {
+                height: p.id == "player" ? (Nav.mode == "dj" || root.width >= 640px ? 70px : 154px) : (p.height > 0 ? p.height : 260px);
+                PanelFrame {
+                    slot: p;
+                    place: "bottom";
+                }
+                if p.id != "player": HResizer {
+                    y: -Theme.gap;
+                    height: Theme.gap + 2px;
+                    id: p.id;
+                    start-h: parent.height;
+                    from-top: true;
+                    win-h: root.height;
+                }
+            }
+        }
+
+        for p in Ui.floating: FloatFrame {
+            slot: p;
+            win-w: root.width;
+            win-h: root.height;
+        }
+
+        // Panel drag: edge hints and where it'll land.
+        if root.dragging-panel: Rectangle {
+            Rectangle { x: 0; width: 6px; background: Theme.accent; opacity: 0.12; }
+            Rectangle { x: parent.width - 6px; width: 6px; background: Theme.accent; opacity: 0.12; }
+            Rectangle { y: 0; height: 6px; background: Theme.accent; opacity: 0.12; }
+            Rectangle { y: parent.height - 6px; height: 6px; background: Theme.accent; opacity: 0.12; }
+            Rectangle {
+                x: root.edge == "left" ? 0 : root.edge == "right" ? root.width - Ui.right-w : root.edge != "" ? 0 : Ui.pdrop-place != "" ? Ui.pdrop-x : Ui.pdrag-x - 40px;
+                y: root.edge == "bottom" ? root.height - 90px : root.edge != "" ? 0 : Ui.pdrop-place != "" ? Ui.pdrop-y : Ui.pdrag-y - 14px;
+                width: root.edge == "left" ? Ui.left-w : root.edge == "right" ? Ui.right-w : root.edge != "" ? root.width : Ui.pdrop-place != "" ? Ui.pdrop-w : 300px;
+                height: root.edge == "top" || root.edge == "bottom" ? 90px : root.edge != "" ? root.height : Ui.pdrop-place != "" ? Ui.pdrop-h : 200px;
+                border-radius: Theme.radius;
+                border-width: 2px;
+                border-color: Theme.accent;
+                background: Theme.accent-soft;
+                Text {
+                    text: Ui.pdrag == "nav" ? "Library" : Ui.pdrag == "player" ? "Player" : Ui.pdrag == "queue" ? "Queue" : Ui.pdrag == "eq" ? "Equalizer" : "Now Playing";
+                    color: Theme.accent;
+                    font-weight: 700;
+                }
+            }
+        }
+
+        if Player.output-error != "": Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 10px;
+            width: min(parent.width - 40px, oe.preferred-width + 28px);
+            height: 32px;
+            border-radius: 8px;
+            background: Theme.danger.mix(Theme.panel-solid, 0.35);
+            oe := Text {
+                text: "Audio output problem: " + Player.output-error;
+                color: Theme.text;
+                overflow: elide;
+            }
+        }
+    }
+
+    // Panel drop: the grip reports its release by setting pdrag-x/y and leaving pdrag set; we
+    // finish it here when the pointer is released anywhere.
+    property <bool> drop-pending: Ui.pdrag != "" && Ui.pdrag-drop;
+    changed drop-pending => {
+        if self.drop-pending {
+            Ui.pdrag-drop = false;
+            root.drop-panel();
+        }
+    }
+
+    // Overlays.
+    if Ui.fullscreen: FullscreenPlayer { }
+    if Ui.share-open: ShareDialog { }
+    if Ui.cast-open: Rectangle {
+        // A press outside closes it.
+        TouchArea {
+            clicked => { Ui.cast-open = false; }
+        }
+        CastPopover {
+            x: root.width - self.width - 24px;
+            width: 340px;
+            height: min(self.preferred-height, root.height - 140px);
+            y: root.height - 96px - self.height;
+        }
+    }
+    // The by-ear tempo check opened from a library page (the DJ and Settings views show their own).
+    if Dj.tc-open && Nav.route != "dj" && Nav.route != "settings": TempoCheckDialog { }
+    if Ui.shortcuts-open: ShortcutsDialog { }
+    ToastStack { }
+    if Prompt.open: PromptDialog { }
+    if Menu.open: MenuOverlay { }
+    if Dnd.active: DragGhost { }
+    TipOverlay { }
+}

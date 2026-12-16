@@ -1,0 +1,640 @@
+// Genres and Eras (views/Genres.tsx, views/Eras.tsx): pick a genre or a period, widen or narrow
+// it, play a mix that Auto DJ keeps to, or browse its songs.
+
+import { Tip } from "../widgets/services.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Btn, IconButton, TextBtn, Input, Seg, Slider, ScrollArea, Note, CheckBox, TipBox } from "../widgets/controls.slint";
+import { Cover } from "../widgets/media.slint";
+import { Lib, Genres, GenreChip, GenreFamily, Eras, EraBar, EraMonth } from "state.slint";
+import { TrackTable } from "tracktable.slint";
+import { PageTitle, SectionTitle, Dim } from "common.slint";
+
+export component GenreChipView inherits Rectangle {
+    in property <GenreChip> c;
+    in property <bool> enabled: true;
+    callback clicked();
+    property <bool> filled: root.c.on || root.c.d == 0;
+    height: 28px;
+    width: lay.preferred-width;
+    border-radius: 14px;
+    background: root.filled ? (root.c.wide && !root.c.on ? Theme.accent-soft : Theme.accent) : root.c.wide ? Theme.glass-2 : transparent;
+    border-width: root.c.wide && !root.c.on ? (ta.has-hover ? 1px : 0) : 1px;
+    border-color: ta.has-hover || root.filled || root.c.d == 1 || root.c.d == 2 ? Theme.accent : Theme.text.with-alpha(0.22);
+    opacity: !root.enabled ? 0.4 : root.c.d >= 3 ? 0.8 : 1;
+    lay := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        Text {
+            text: root.c.name;
+            vertical-alignment: center;
+            font-weight: root.c.wide ? 700 : 400;
+            color: root.filled && !(root.c.wide && !root.c.on) ? Theme.accent-text : Theme.text;
+        }
+        if root.c.count != "": Text {
+            text: root.c.count;
+            vertical-alignment: center;
+            font-size: Theme.fs-tiny;
+            opacity: 0.6;
+            color: root.filled && !(root.c.wide && !root.c.on) ? Theme.accent-text : Theme.text;
+        }
+    }
+    ta := TouchArea {
+        changed has-hover => {
+            if self.has-hover {
+                Tip.show(root.c.tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+            } else {
+                Tip.hide(root.c.tip);
+            }
+        }
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component FocusBanner inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <string> leave;
+    callback left();
+    border-radius: Theme.radius-sm;
+    background: Theme.accent-soft;
+    height: 38px;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 8px;
+        Icon {
+            name: root.icon;
+            size: 14px;
+            color: Theme.accent;
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            TextBtn {
+                text: root.leave;
+                tip: "Auto DJ's radio stops keeping to this; playback continues";
+                clicked => { root.left(); }
+            }
+        }
+    }
+}
+
+component MixerBox inherits Rectangle {
+    border-radius: Theme.radius;
+    background: Theme.glass-2;
+    border-width: 1px;
+    border-color: Theme.border;
+    height: lay.preferred-height;
+    lay := VerticalLayout {
+        padding: 14px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 10px;
+        @children
+    }
+}
+
+export component GenresView inherits Rectangle {
+    property <string> seed: Genres.seed;
+    changed seed => {
+        if self.seed != "" {
+            sa.scroll-to(0);
+        }
+    }
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 8px;
+            padding-bottom: 30px;
+            spacing: 18px;
+            HorizontalLayout {
+                spacing: 14px;
+                PageTitle {
+                    text: "Genres";
+                    horizontal-stretch: 0;
+                }
+                Dim {
+                    text: Genres.total + " genres";
+                    horizontal-stretch: 0;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    Input {
+                        width: min(260px, sa.visible-width * 0.3);
+                        placeholder: "Find a genre…";
+                        text: Genres.filter;
+                        edited(t) => { Genres.set-filter(t); }
+                        escaped => { Genres.set-filter(""); }
+                    }
+                }
+            }
+            if Genres.loading || Genres.error != "": Note {
+                loading: Genres.loading;
+                error: Genres.error != "";
+                text: Genres.error != "" ? "Couldn't load genres: " + Genres.error : "Loading genres…";
+            }
+            if Genres.focus-text != "": FocusBanner {
+                icon: "mix";
+                text: Genres.focus-text;
+                leave: "Leave genre";
+                left => { Genres.leave(); }
+            }
+            if Genres.seed != "": MixerBox {
+                HorizontalLayout {
+                    spacing: 10px;
+                    SectionTitle {
+                        text: Genres.seed;
+                        horizontal-stretch: 0;
+                        font-size: Theme.fs-h2 * 1.15;
+                    }
+                    Dim {
+                        text: Genres.seed-info;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    IconButton {
+                        size: 26px;
+                        icon: "close";
+                        icon-size: 14px;
+                        tip: "Deselect this genre";
+                        clicked => { Genres.deselect(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    max-width: 520px;
+                    Dim {
+                        text: "Focus";
+                        font-size: Theme.fs-small;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Slider {
+                            minimum: 0;
+                            maximum: 4;
+                            step: 1;
+                            wheel-step: 1;
+                            value: Genres.width;
+                            moved(v) => { Genres.set-width(Math.round(v)); }
+                        }
+                    }
+                    Dim {
+                        text: "Wide";
+                        font-size: Theme.fs-small;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text {
+                        text: Genres.width >= 0 && Genres.width < Genres.width-labels.length ? Genres.width-labels[Genres.width] : "";
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-stretch: 0;
+                    }
+                    Dim {
+                        text: Genres.width-hint;
+                        font-size: Theme.fs-small;
+                        overflow: elide;
+                    }
+                }
+                if Genres.matched-note != "": Dim {
+                    text: Genres.matched-note;
+                    font-size: Theme.fs-small;
+                }
+                FlexboxLayout {
+                    spacing: 6px;
+                    for c in Genres.matched: GenreChipView {
+                        c: c;
+                        clicked => { Genres.pick(c.name); }
+                    }
+                    if Genres.matched-more != "": Dim {
+                        text: Genres.matched-more;
+                        font-size: Theme.fs-small;
+                        height: 28px;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    Btn {
+                        text: Genres.busy ? "Building…" : "Play mix";
+                        icon: "shuffle";
+                        accent: true;
+                        enabled: !Genres.busy && Genres.matched.length > 0;
+                        clicked => { Genres.play(); }
+                    }
+                    Btn {
+                        text: Genres.loading-songs ? "Loading…" : Genres.browsing ? "Back to genres" : "Browse songs";
+                        enabled: !Genres.loading-songs && Genres.matched.length > 0;
+                        tip: "List the songs in these genres, to play, queue or load onto a deck";
+                        clicked => { Genres.browse(); }
+                    }
+                    Dim {
+                        text: Genres.summary;
+                        font-size: Theme.fs-small;
+                        overflow: elide;
+                    }
+                }
+                if Genres.radio-off: HorizontalLayout {
+                    spacing: 6px;
+                    Dim {
+                        text: Genres.radio-note;
+                        font-size: Theme.fs-small;
+                        horizontal-stretch: 0;
+                    }
+                    TextBtn {
+                        text: "Turn radio on";
+                        tip: "When the queue runs out, Auto DJ carries on with songs from these genres";
+                        clicked => { Genres.radio-on(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+            if Genres.browsing: VerticalLayout {
+                spacing: 8px;
+                Dim {
+                    text: Genres.browse-note;
+                    font-size: Theme.fs-small;
+                }
+                TrackTable {
+                    list: "genre";
+                    count: Genres.rows;
+                    has-genre: true;
+                    view-top: -sa.viewport-y - self.y - parent.y;
+                    view-h: sa.visible-height;
+                }
+            }
+            if !Genres.browsing && !Genres.loading && Genres.total == 0 && Genres.error == "": Note {
+                text: "No genres yet: tag your songs with genres on the server and they'll show up here.";
+            }
+            if !Genres.browsing && !Genres.loading && Genres.total > 0 && Genres.families.length == 0: Note {
+                text: "No genres match “" + Genres.filter + "”.";
+            }
+            if !Genres.browsing: VerticalLayout {
+                spacing: 18px;
+                for f in Genres.families: VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: f.name;
+                        font-size: Theme.fs-small;
+                        font-weight: 700;
+                        letter-spacing: 0.8px;
+                        color: Theme.text-faint;
+                    }
+                    if f.wide.length > 0: FlexboxLayout {
+                        spacing: 6px;
+                        for c in f.wide: GenreChipView {
+                            c: c;
+                            clicked => { Genres.pick-wide(c.name); }
+                        }
+                    }
+                    FlexboxLayout {
+                        spacing: 6px;
+                        for c in f.chips: GenreChipView {
+                            c: c;
+                            clicked => { Genres.pick(c.name); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ErasView inherits Rectangle {
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 8px;
+            padding-bottom: 30px;
+            spacing: 18px;
+            HorizontalLayout {
+                spacing: 14px;
+                PageTitle {
+                    text: "Eras";
+                    horizontal-stretch: 0;
+                }
+                Dim {
+                    text: Eras.summary;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Seg {
+                        mini: true;
+                        tip: "Which months the seasons cover";
+                        options: [{ label: "Northern seasons", icon: "" }, { label: "Southern seasons", icon: "" }];
+                        current: Eras.hemi;
+                        picked(i) => { Eras.set-hemi(i); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: "refresh";
+                        icon-size: 14px;
+                        tip: "Read the release dates again";
+                        clicked => { Eras.refresh(); }
+                    }
+                }
+            }
+            if Eras.loading || Eras.error != "": Note {
+                loading: Eras.loading;
+                error: Eras.error != "";
+                text: Eras.error != "" ? "Couldn't load albums: " + Eras.error : "Reading release dates…";
+            }
+            if Eras.empty: Note {
+                text: "None of your albums have release dates yet: tag them on the server and they'll show up here.";
+            }
+            if Eras.focus-text != "": FocusBanner {
+                icon: "calendar";
+                text: Eras.focus-text;
+                leave: "Leave era";
+                left => { Eras.leave(); }
+            }
+            if !Eras.loading && Eras.bars.length > 0: Rectangle {
+                border-radius: Theme.radius;
+                background: Theme.glass-2;
+                border-width: 1px;
+                border-color: Theme.border;
+                height: 150px;
+                bars := Rectangle {
+                    x: 14px;
+                    y: 12px;
+                    width: parent.width - 28px;
+                    height: 110px;
+                    property <length> bw: self.width / max(1, Eras.bars.length);
+                    for b[i] in Eras.bars: Rectangle {
+                        x: i * bars.bw;
+                        width: bars.bw;
+                        Rectangle {
+                            x: 1px;
+                            width: max(1px, parent.width - 2px);
+                            border-radius: 3px;
+                            background: bta.has-hover ? Theme.text.with-alpha(0.06) : transparent;
+                        }
+                        Rectangle {
+                            x: 1px;
+                            width: max(1px, parent.width - 2px);
+                            y: parent.height * (1 - b.h);
+                            height: parent.height * b.h;
+                            border-top-left-radius: 3px;
+                            border-top-right-radius: 3px;
+                            background: b.on ? Theme.accent : bta.has-hover ? Theme.accent.with-alpha(0.6) : Theme.text.with-alpha(0.28);
+                        }
+                        if b.focus: Rectangle {
+                            y: parent.height - 2px;
+                            height: 2px;
+                            background: Theme.text;
+                        }
+                        bta := TouchArea {
+                            changed has-hover => {
+                                if self.has-hover {
+                                    Tip.show(b.tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                                } else {
+                                    Tip.hide(b.tip);
+                                }
+                            }
+                            mouse-cursor: pointer;
+                            pointer-event(e) => {
+                                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                                    Eras.bar-down(b.year, e.modifiers.shift);
+                                } else if e.kind == PointerEventKind.up {
+                                    Eras.bar-up();
+                                }
+                            }
+                            moved => {
+                                if self.pressed {
+                                    let j = Math.floor((parent.x + self.mouse-x) / bars.bw);
+                                    if j >= 0 && j < Eras.bars.length {
+                                        Eras.bar-enter(Eras.bars[j].year);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    x: 14px;
+                    y: 126px;
+                    width: parent.width - 28px;
+                    height: 18px;
+                    for d in Eras.decades: Rectangle {
+                        x: (d.start / max(1, Eras.bars.length)) * parent.width;
+                        width: (d.span / max(1, Eras.bars.length)) * parent.width;
+                        Rectangle {
+                            x: 0;
+                            width: 1px;
+                            background: Theme.border;
+                        }
+                        Text {
+                            x: 5px;
+                            width: parent.width - 5px;
+                            text: d.label;
+                            font-size: Theme.fs-tiny;
+                            font-weight: 700;
+                            overflow: clip;
+                            color: d.on ? Theme.accent : dta.has-hover ? Theme.text : Theme.text-dim;
+                        }
+                        dta := TouchArea {
+                            mouse-cursor: pointer;
+                            pointer-event(e) => {
+                                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                                    Eras.decade(d.start, e.modifiers.shift);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if Eras.year > 0: VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    IconButton {
+                        icon: "back";
+                        tip: "Previous year";
+                        clicked => { Eras.set-year(Eras.year - 1); }
+                    }
+                    SectionTitle {
+                        text: Eras.year;
+                        min-width: 52px;
+                        horizontal-alignment: center;
+                        horizontal-stretch: 0;
+                    }
+                    IconButton {
+                        icon: "forward";
+                        tip: "Next year";
+                        clicked => { Eras.set-year(Eras.year + 1); }
+                    }
+                    Dim {
+                        text: Eras.year-info;
+                        font-size: Theme.fs-small;
+                        overflow: elide;
+                    }
+                }
+                FlexboxLayout {
+                    spacing: 6px;
+                    for c[i] in Eras.seasons: GenreChipView {
+                        c: c;
+                        enabled: c.count != "0";
+                        clicked => { Eras.season(i, false); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    for m[i] in Eras.months: Rectangle {
+                        height: 70px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: m.on || (mta.has-hover && m.enabled) ? Theme.accent : Theme.border;
+                        background: m.on ? Theme.accent-soft : Theme.glass-2;
+                        opacity: m.enabled ? 1 : 0.4;
+                        Rectangle {
+                            x: 6px;
+                            width: parent.width - 12px;
+                            y: 6px + (1 - m.h) * (parent.height - 30px);
+                            height: max(2px, m.h * (parent.height - 30px));
+                            border-radius: 2px;
+                            background: m.on ? Theme.accent : Theme.text.with-alpha(0.3);
+                        }
+                        Text {
+                            y: parent.height - 20px;
+                            text: m.label;
+                            font-size: Theme.fs-tiny;
+                            font-weight: 700;
+                            color: Theme.text-dim;
+                        }
+                        mta := TouchArea {
+                            changed has-hover => {
+                                if self.has-hover {
+                                    Tip.show(m.tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                                } else {
+                                    Tip.hide(m.tip);
+                                }
+                            }
+                            enabled: m.enabled;
+                            mouse-cursor: pointer;
+                            pointer-event(e) => {
+                                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                                    Eras.month(i, e.modifiers.shift);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if Eras.has-range: MixerBox {
+                HorizontalLayout {
+                    spacing: 10px;
+                    SectionTitle {
+                        text: Eras.label;
+                        horizontal-stretch: 0;
+                        font-size: Theme.fs-h2 * 1.15;
+                    }
+                    Dim {
+                        text: Eras.picked;
+                        horizontal-stretch: 1;
+                    }
+                    IconButton {
+                        size: 26px;
+                        icon: "close";
+                        icon-size: 14px;
+                        tip: "Clear the selection";
+                        clicked => { Eras.clear(); }
+                    }
+                }
+                if Eras.loose > 0: CheckBox {
+                    checked: Eras.loose-on;
+                    text: Eras.loose-text;
+                    toggled(v) => { Eras.set-loose(v); }
+                }
+                FlexboxLayout {
+                    spacing: 6px;
+                    for c in Eras.covers: Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 6px;
+                        border-width: cta.has-hover ? 2px : 0;
+                        border-color: Theme.accent;
+                        Cover {
+                            radius: 6px;
+                            source: c.cover;
+                            has: c.has-cover;
+                            label: c.label;
+                        }
+                        cta := TouchArea {
+                            changed has-hover => {
+                                if self.has-hover {
+                                    Tip.show(c.tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                                } else {
+                                    Tip.hide(c.tip);
+                                }
+                            }
+                            mouse-cursor: pointer;
+                            clicked => { Eras.open-album(c.id); }
+                        }
+                    }
+                    if Eras.covers-more != "": Dim {
+                        height: 44px;
+                        text: Eras.covers-more;
+                        font-size: Theme.fs-small;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    Btn {
+                        text: Eras.busy ? "Building…" : "Play mix";
+                        icon: "shuffle";
+                        accent: true;
+                        enabled: !Eras.busy && Eras.covers.length > 0;
+                        tip: "Up to 300 songs from this period, in a smooth running order, mixed by Auto DJ";
+                        clicked => { Eras.play(); }
+                    }
+                    Btn {
+                        text: Eras.loading-songs ? "Loading…" : Eras.browsing ? "Hide songs" : "Browse songs";
+                        enabled: !Eras.loading-songs && Eras.covers.length > 0;
+                        tip: "List the songs from this period in release order, to play, queue or load onto a deck";
+                        clicked => { Eras.browse(); }
+                    }
+                }
+            }
+            if Eras.browsing: VerticalLayout {
+                spacing: 8px;
+                Dim {
+                    text: Eras.browse-note;
+                    font-size: Theme.fs-small;
+                }
+                TrackTable {
+                    list: "era";
+                    count: Eras.rows;
+                    has-genre: true;
+                    view-top: -sa.viewport-y - self.y - parent.y;
+                    view-h: sa.visible-height;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,76 @@
+// Card grids (.grid) and shelves (.shelf-row): only the cards in view exist.
+
+import { Theme } from "../theme.slint";
+import { ScrollArea } from "../widgets/controls.slint";
+import { Card } from "../widgets/media.slint";
+import { Lib } from "state.slint";
+
+export component CardGrid inherits Rectangle {
+    in property <string> list;
+    in property <int> count;
+    in property <length> view-top;
+    in property <length> view-h: 800px;
+    in property <length> min-w: 150px;
+    in property <length> gap-x: 14px;
+    in property <length> gap-y: 18px;
+    in property <bool> centered;
+    in property <string> play-icon: "play";
+    in property <string> play-tip: "Play";
+    property <int> cols: max(1, Math.floor((root.width + root.gap-x) / (root.min-w + root.gap-x)));
+    property <length> cw: (root.width - (root.cols - 1) * root.gap-x) / root.cols;
+    property <length> rh: root.cw + 46px + root.gap-y;
+    property <int> rows: Math.ceil(root.count / root.cols);
+    property <int> first-row: max(0, Math.floor(root.view-top / root.rh) - 1);
+    property <int> shown-rows: min(max(0, root.rows - root.first-row), Math.ceil(root.view-h / root.rh) + 3);
+    property <int> px: Math.round(root.cw / 1phx);
+    height: max(0px, root.rows * root.rh - root.gap-y);
+    for k in root.shown-rows * root.cols: Card {
+        property <int> idx: root.first-row * root.cols + k;
+        visible: self.idx < root.count;
+        x: Math.mod(self.idx, root.cols) * (root.cw + root.gap-x);
+        y: Math.floor(self.idx / root.cols) * root.rh;
+        width: root.cw;
+        height: root.cw + 46px;
+        centered: root.centered;
+        play-icon: root.play-icon;
+        play-tip: root.play-tip;
+        data: self.idx < root.count ? Lib.card(root.list, self.idx, root.px, Lib.ver) : { };
+        open => { Lib.card-open(root.list, self.idx); }
+        play => { Lib.card-play(root.list, self.idx); }
+        menu(x, y) => { Lib.card-menu(root.list, self.idx, x, y); }
+        sub-clicked => { Lib.card-sub(root.list, self.idx); }
+    }
+}
+
+// A row of cards that scrolls sideways (Home, Favourites, search results).
+export component Shelf inherits Rectangle {
+    in property <string> list;
+    in property <int> count;
+    in property <length> card-w: 150px;
+    in property <bool> centered;
+    in property <string> play-icon: "play";
+    in property <string> play-tip: "Play";
+    height: root.card-w + 46px + 16px;
+    sa := ScrollArea {
+        horizontal: true;
+        viewport-width: root.count * (root.card-w + 14px) - 14px;
+        viewport-height: root.height;
+        property <int> first: max(0, Math.floor(-self.viewport-x / (root.card-w + 14px)) - 1);
+        property <int> shown: min(max(0, root.count - self.first), Math.ceil(root.width / (root.card-w + 14px)) + 3);
+        for k in sa.shown: Card {
+            property <int> idx: sa.first + k;
+            x: self.idx * (root.card-w + 14px);
+            y: 0;
+            width: root.card-w;
+            height: root.card-w + 46px;
+            centered: root.centered;
+            play-icon: root.play-icon;
+            play-tip: root.play-tip;
+            data: Lib.card(root.list, self.idx, Math.round(root.card-w / 1phx), Lib.ver);
+            open => { Lib.card-open(root.list, self.idx); }
+            play => { Lib.card-play(root.list, self.idx); }
+            menu(x, y) => { Lib.card-menu(root.list, self.idx, x, y); }
+            sub-clicked => { Lib.card-sub(root.list, self.idx); }
+        }
+    }
+}

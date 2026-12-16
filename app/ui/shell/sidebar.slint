@@ -1,0 +1,299 @@
+// The library sidebar (Sidebar.tsx): pages (drag to reorder), playlists, DAC EQ and Settings.
+// Collapses to an icon rail when narrow.
+
+import { Tip } from "../widgets/services.slint";
+import { Theme } from "../theme.slint";
+import { Nav } from "../globals.slint";
+import { Icon } from "../widgets/icons.slint";
+import { ScrollArea, TipBox } from "../widgets/controls.slint";
+import { Ui, NavItem } from "state.slint";
+import { HoverTip } from "../widgets/controls.slint";
+
+export component BrandDot inherits Rectangle {
+    width: 12px;
+    height: 12px;
+    border-radius: 6px;
+    background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent2 100%);
+    drop-shadow-blur: 12px;
+    drop-shadow-color: Theme.accent;
+}
+
+component NavButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> active;
+    in property <bool> rail;
+    in property <bool> small;
+    in property <string> badge;
+    in property <bool> dot;
+    in property <string> dot-tip;
+    in property <bool> lifted;
+    out property <bool> hovered: ta.has-hover;
+    callback clicked();
+    callback right-clicked(length, length);
+    callback pressed-at(length);
+    callback dragged-to(length);
+    callback released();
+    height: root.small ? 28px : 33px;
+    border-radius: 8px;
+    background: root.lifted ? Theme.glass-3 : root.active ? Theme.accent-soft : ta.has-hover ? Theme.glass-2 : transparent;
+    drop-shadow-blur: root.lifted ? 18px : 0;
+    drop-shadow-color: #00000059;
+    accessible-role: button;
+    accessible-label: root.label;
+    HorizontalLayout {
+        padding-left: root.rail ? 0 : 10px;
+        padding-right: root.rail ? 0 : 10px;
+        spacing: 10px;
+        alignment: root.rail ? center : start;
+        if root.icon != "": Icon {
+            name: root.icon;
+            size: 16px;
+            color: root.active ? Theme.accent : ta.has-hover ? Theme.text : Theme.text-dim;
+        }
+        if !root.rail: Text {
+            text: root.label;
+            color: root.active || ta.has-hover ? Theme.text : Theme.text-dim;
+            font-weight: root.small ? 400 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if !root.rail && root.dot: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: Theme.accent;
+                HoverTip { text: root.dot-tip; }
+            }
+        }
+        if !root.rail && root.badge != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 15px;
+                width: max(18px, bt.preferred-width + 10px);
+                border-radius: 7.5px;
+                background: Theme.accent;
+                bt := Text {
+                    text: root.badge;
+                    font-size: Theme.fs-tiny;
+                    font-weight: 700;
+                    color: Theme.accent-text;
+                }
+            }
+        }
+    }
+    if root.rail && (root.badge != "" || root.dot): Rectangle {
+        x: parent.width - 14px;
+        y: 5px;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Theme.accent;
+    }
+    ta := TouchArea {
+        changed has-hover => {
+            if self.has-hover {
+                Tip.show(root.rail ? root.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+            } else {
+                Tip.hide(root.rail ? root.label : "");
+            }
+        }
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                root.right-clicked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.pressed-at(self.mouse-y);
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                root.released();
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.dragged-to(self.mouse-y);
+            }
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <bool> rail;
+    // Page reordering by drag.
+    property <string> drag-key;
+    property <bool> drag-live;
+    property <length> drag-y0;
+    property <int> drag-to: -1;
+    property <int> drag-from: -1;
+    property <bool> just-dragged;
+    property <length> item-h: 34px;
+    VerticalLayout {
+        padding-top: 10px;
+        padding-bottom: 10px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 1px;
+        // Brand
+        HorizontalLayout {
+            height: 40px;
+            padding-left: root.rail ? 0 : 10px;
+            padding-right: root.rail ? 0 : 2px;
+            padding-bottom: 6px;
+            spacing: 8px;
+            alignment: root.rail ? center : start;
+            if !root.rail: VerticalLayout {
+                alignment: center;
+                BrandDot { }
+            }
+            if !root.rail: Text {
+                text: "Skylark";
+                font-size: Theme.fs * 1.15;
+                font-weight: 700;
+                letter-spacing: -0.3px;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Rectangle {
+                width: 26px;
+                height: 26px;
+                border-radius: 6px;
+                background: rta.has-hover ? Theme.glass-2 : transparent;
+                Icon {
+                    name: "sidebar";
+                    size: 14px;
+                    color: rta.has-hover ? Theme.text : Ui.nav-mode == "auto" ? Theme.text-faint : Theme.text-dim;
+                }
+                rta := TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            Tip.show("Collapse / expand the sidebar (right-click: automatic)" + (Ui.nav-mode == "auto" ? " · now automatic" : ""), self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                        } else {
+                            Tip.hide("Collapse / expand the sidebar (right-click: automatic)" + (Ui.nav-mode == "auto" ? " · now automatic" : ""));
+                        }
+                    }
+                    mouse-cursor: pointer;
+                    clicked => { Ui.set-nav-mode(root.rail ? "full" : "rail"); }
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                            Ui.set-nav-mode("auto");
+                        }
+                    }
+                }
+            }
+        }
+        // Pages and playlists scroll together when the panel is short (docked with others).
+        nav-sa := ScrollArea {
+            vertical-stretch: 1;
+            viewport-height: nav-lay.preferred-height;
+            nav-lay := VerticalLayout {
+                width: nav-sa.visible-width;
+                spacing: 1px;
+                pages := Rectangle {
+                    height: Ui.nav-items.length * root.item-h;
+                    for it[i] in Ui.nav-items: NavButton {
+                        x: 0;
+                        y: root.drag-live && root.drag-key == it.key ? clamp(i * root.item-h + root.drag-y0, 0px, (Ui.nav-items.length - 1) * root.item-h)
+                            : i * root.item-h + (root.drag-live && root.drag-to >= 0 && root.drag-key != it.key ? (i >= root.drag-to && i < root.drag-from ? root.item-h : i <= root.drag-to && i > root.drag-from ? -root.item-h : 0px) : 0px);
+                        z: root.drag-key == it.key ? 2 : 1;
+                        width: parent.width;
+                        label: it.label;
+                        icon: it.icon;
+                        badge: it.badge;
+                        dot: it.dot;
+                        dot-tip: it.dot-tip;
+                        rail: root.rail;
+                        lifted: root.drag-live && root.drag-key == it.key;
+                        active: Nav.route == it.key || (it.key == "albums" && Nav.route == "album") || (it.key == "artists" && Nav.route == "artist");
+                        pressed-at(y) => {
+                            root.drag-key = it.key;
+                            root.drag-live = false;
+                            root.drag-y0 = 0;
+                            root.drag-to = -1;
+                            root.drag-from = i;
+                            root.just-dragged = false;
+                            self.press-y = y;
+                        }
+                        property <length> press-y;
+                        dragged-to(y) => {
+                            if !root.drag-live && abs(y - self.press-y) > 6px {
+                                root.drag-live = true;
+                            }
+                            if root.drag-live {
+                                root.drag-y0 = y - self.press-y;
+                                root.drag-to = clamp(Math.floor((i * root.item-h + y) / root.item-h), 0, Ui.nav-items.length - 1);
+                            }
+                        }
+                        released => {
+                            if root.drag-live {
+                                root.just-dragged = true;
+                                Ui.nav-move(it.key, root.drag-to);
+                                root.drag-live = false;
+                                root.drag-key = "";
+                                root.drag-to = -1;
+                                root.drag-y0 = 0;
+                            }
+                        }
+                        clicked => {
+                            if root.just-dragged {
+                                root.just-dragged = false;
+                            } else {
+                                Ui.nav-click(it.key);
+                            }
+                        }
+                    }
+                }
+                if Ui.playlists.length > 0 && !root.rail: HorizontalLayout {
+                    padding-left: 10px;
+                    Text {
+                        height: 30px;
+                        text: "PLAYLISTS";
+                        font-size: Theme.fs-tiny;
+                        letter-spacing: 1px;
+                        color: Theme.text-faint;
+                        vertical-alignment: bottom;
+                    }
+                }
+                if Ui.playlists.length > 0 && !root.rail: Rectangle { height: 4px; }
+                if !root.rail: VerticalLayout {
+                    spacing: 1px;
+                    for p in Ui.playlists: NavButton {
+                        small: true;
+                        label: p.name;
+                        active: Nav.route == "playlist" && Nav.param == p.id;
+                        clicked => { Nav.navigate-to("playlist", p.id); }
+                        right-clicked(x, y) => { Ui.playlist-menu(p.id, x, y); }
+                    }
+                }
+            }
+        }
+        // Foot
+        Rectangle {
+            height: 7px;
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+        if Ui.dac-present: NavButton {
+            label: "DAC EQ";
+            icon: "headphones";
+            rail: root.rail;
+            active: Nav.route == "dac";
+            clicked => { Nav.navigate("dac"); }
+        }
+        NavButton {
+            label: "Settings";
+            icon: "settings";
+            rail: root.rail;
+            active: Nav.route == "settings";
+            clicked => { Nav.navigate("settings"); }
+        }
+    }
+}

@@ -1,0 +1,406 @@
+// The play queue as an editable list (QueueList.tsx): click / Ctrl / Shift to select, drag to
+// reorder (the whole selection moves), Delete removes, right-click for more. Shows BPM and key so
+// an Auto DJ set can be lined up.
+
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { IconButton, TextBtn, ScrollArea, Link, DeckChip, TipBox } from "../widgets/controls.slint";
+import { Cover, KeyChip, DropZone } from "../widgets/media.slint";
+import { Dnd } from "../widgets/services.slint";
+import { Lib } from "../library/state.slint";
+import { Queue, QueueRow } from "state.slint";
+import { HoverTip } from "../widgets/controls.slint";
+
+component QueueTools inherits FlexboxLayout {
+    padding-left: 12px;
+    padding-right: 8px;
+    padding-bottom: 6px;
+    padding-top: 2px;
+    spacing: 2px;
+    cross-axis-alignment: center;
+    // Too narrow for the row of actions: they move into a menu.
+    property <bool> compact: root.width < 320px;
+    if Queue.selected > 0: Text {
+        text: Queue.selected + " selected";
+        color: Theme.text-dim;
+        font-size: Theme.fs-small;
+        vertical-alignment: center;
+        height: 22px;
+        horizontal-stretch: 1;
+    }
+    if Queue.selected > 0: VerticalLayout {
+        alignment: center;
+        TextBtn { text: "Play next"; tip: "Move the selection to right after the playing track"; clicked => { Queue.play-next(); } }
+    }
+    if Queue.selected > 0: VerticalLayout {
+        alignment: center;
+        TextBtn { text: "To end"; clicked => { Queue.to-end(); } }
+    }
+    if Queue.selected > 0: VerticalLayout {
+        alignment: center;
+        TextBtn { text: "Remove"; danger: true; tip: "Remove (Delete)"; clicked => { Queue.remove-selected(); } }
+    }
+    if Queue.selected > 0 && Queue.server: VerticalLayout {
+        alignment: center;
+        TextBtn { text: "More…"; tip: "Add to playlist and more"; clicked => { Queue.more(self.absolute-position.x, self.absolute-position.y + 24px); } }
+    }
+    if Queue.selected > 0: VerticalLayout {
+        alignment: center;
+        TextBtn { text: "✕"; tip: "Esc"; clicked => { Queue.select-none(); } }
+    }
+    if Queue.selected == 0: Text {
+        text: Queue.summary;
+        color: Theme.text-dim;
+        font-size: Theme.fs-small;
+        vertical-alignment: center;
+        overflow: elide;
+        height: 22px;
+        horizontal-stretch: 1;
+    }
+    if Queue.selected == 0 && Queue.count > 1: VerticalLayout {
+        alignment: center;
+        ab := TextBtn {
+            text: "Artists";
+            on: pop.is-open;
+            tip: "Artists in the queue: take one out entirely";
+            clicked => {
+                Queue.load-artists();
+                pop.show();
+            }
+            pop := PopupWindow {
+                x: -200px;
+                y: 26px;
+                width: 260px;
+                height: min(360px, 44px + Queue.artists.length * 28px);
+                close-policy: close-on-click-outside;
+                Rectangle {
+                    background: Theme.panel-solid;
+                    border-radius: Theme.radius;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    drop-shadow-blur: 30px;
+                    drop-shadow-color: #00000077;
+                    drop-shadow-offset-y: 10px;
+                    Text {
+                        x: 12px;
+                        y: 10px;
+                        text: "Artists in the queue";
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                    if Queue.artists.length == 0: Text {
+                        x: 12px;
+                        y: 34px;
+                        text: "Nothing else queued.";
+                        color: Theme.text-dim;
+                        font-size: Theme.fs-small;
+                    }
+                    Flickable {
+                        x: 6px;
+                        y: 36px;
+                        width: parent.width - 12px;
+                        height: parent.height - 42px;
+                        content-height: Queue.artists.length * 28px;
+                        mouse-drag-pan-enabled: false;
+                        for a[i] in Queue.artists: Rectangle {
+                            y: i * 28px;
+                            height: 28px;
+                            border-radius: 6px;
+                            background: arta.has-hover ? Theme.glass-2 : transparent;
+                            arta := TouchArea { }
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                spacing: 8px;
+                                Text {
+                                    text: a.name;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: a.n;
+                                    color: Theme.text-dim;
+                                    font-size: Theme.fs-small;
+                                    vertical-alignment: center;
+                                }
+                                IconButton {
+                                    size: 26px;
+                                    icon: "trash";
+                                    icon-size: 13px;
+                                    tip: "Remove all " + a.n + " by " + a.name;
+                                    clicked => { Queue.remove-artist(a.id, a.name); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !root.compact && Queue.selected == 0 && Queue.server && Queue.count > 0: VerticalLayout {
+        alignment: center;
+        TextBtn { text: "Save"; tip: "Save the whole queue as a new playlist"; clicked => { Queue.save(); } }
+    }
+    if !root.compact && Queue.selected == 0: VerticalLayout {
+        alignment: center;
+        TextBtn { text: "Replan"; tip: "Re-plan the tracks still to come into a smooth running order (tempo, key, artist variety), keeping the next track if it's already cued"; clicked => { Queue.replan(); } }
+    }
+    if !root.compact && Queue.selected == 0: VerticalLayout {
+        alignment: center;
+        TextBtn { text: "Shuffle rest"; tip: "Shuffle only the tracks still to come"; clicked => { Queue.shuffle-rest(); } }
+    }
+    if !root.compact && Queue.selected == 0 && Queue.current > 0: VerticalLayout {
+        alignment: center;
+        TextBtn { text: "Clear played"; tip: "Remove the tracks before the current one"; clicked => { Queue.clear-played(); } }
+    }
+    if !root.compact && Queue.selected == 0: VerticalLayout {
+        alignment: center;
+        TextBtn { text: "Clear"; tip: "Clear everything except the current track"; clicked => { Queue.clear(); } }
+    }
+    if root.compact && Queue.selected == 0 && Queue.count > 0: VerticalLayout {
+        alignment: center;
+        IconButton {
+            icon: "more";
+            size: 24px;
+            icon-size: 14px;
+            tip: "Queue actions";
+            clicked => { Queue.actions(self.absolute-position.x, self.absolute-position.y + 26px); }
+        }
+    }
+}
+
+export component QueueList inherits Rectangle {
+    in property <bool> compact;
+    in property <bool> hint: true;
+    property <length> rh: root.compact ? 40px : 44px;
+    // Docked in a narrow side region: just the song (no BPM, key, length).
+    property <bool> narrow: root.width < 300px;
+    property <int> follow: Queue.follow;
+    changed follow => {
+        if Queue.current >= 0 {
+            let top = Queue.current * root.rh;
+            let room = sa.visible-height - min(4 * root.rh, sa.visible-height / 2);
+            if top < -sa.viewport-y || top > -sa.viewport-y + room {
+                sa.scroll-to(max(0px, top - root.rh));
+            }
+        }
+    }
+    VerticalLayout {
+        QueueTools { }
+        Rectangle {
+            vertical-stretch: 1;
+            DropZone {
+                key: "queue";
+                label: Dnd.kind == "queue" ? "Move to the end" : "Add to queue";
+                show-highlight: false;
+            }
+            if Queue.count == 0: Text {
+                x: 24px;
+                y: 24px;
+                width: parent.width - 48px;
+                text: "Queue is empty. Double-click a track to start, or drag tracks here.";
+                color: Theme.text-dim;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            sa := ScrollArea {
+                x: 6px;
+                width: parent.width - 6px;
+                viewport-height: Queue.count * root.rh + 8px;
+                property <int> first: max(0, Math.floor(-self.viewport-y / root.rh) - 4);
+                property <int> shown: min(max(0, Queue.count - self.first), Math.ceil(self.visible-height / root.rh) + 8);
+                for k in sa.shown: row := Rectangle {
+                    property <int> idx: sa.first + k;
+                    property <QueueRow> r: Queue.row(self.idx, Math.round((root.compact ? 26px : 34px) / 1phx), Queue.ver + Lib.ver);
+                    property <bool> live;
+                    property <length> px0;
+                    property <length> py0;
+                    x: 0;
+                    y: self.idx * root.rh;
+                    width: sa.visible-width - 10px;
+                    height: root.rh;
+                    border-radius: 7px;
+                    background: self.r.selected ? (rta.has-hover ? Theme.accent.with-alpha(0.28) : Theme.accent.with-alpha(0.22))
+                        : self.r.current ? Theme.accent-soft : rta.has-hover ? Theme.glass-2 : transparent;
+                    opacity: self.r.dragging ? 0.35 : self.r.past ? 0.5 : 1;
+                    dz := DropZone {
+                        key: "queue:" + row.idx;
+                        label: Dnd.kind == "queue" ? "Move here" : "Insert here";
+                        show-highlight: false;
+                    }
+                    if dz.over: Rectangle {
+                        y: 0;
+                        height: 2px;
+                        background: Theme.accent;
+                    }
+                    rta := TouchArea {
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                row.px0 = self.mouse-x;
+                                row.py0 = self.mouse-y;
+                                row.live = false;
+                            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                                if row.live {
+                                    row.live = false;
+                                    Dnd.end();
+                                } else {
+                                    Queue.click(row.idx, e.modifiers.control || e.modifiers.meta, e.modifiers.shift);
+                                }
+                            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                                Queue.menu(row.idx, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            } else if e.kind == PointerEventKind.cancel && row.live {
+                                row.live = false;
+                                Dnd.cancel();
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                if !row.live && (abs(self.mouse-x - row.px0) > 6px || abs(self.mouse-y - row.py0) > 6px) {
+                                    row.live = true;
+                                    Queue.drag(row.idx);
+                                }
+                                if row.live {
+                                    Dnd.moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                            }
+                        }
+                        double-clicked => { Queue.play(row.idx); }
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 4px;
+                        spacing: 9px;
+                        VerticalLayout {
+                            alignment: center;
+                            Cover {
+                                width: root.compact ? 26px : 34px;
+                                height: root.compact ? 26px : 34px;
+                                radius: 5px;
+                                source: row.r.cover;
+                                has: row.r.has-cover;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            HorizontalLayout {
+                                spacing: 5px;
+                                if row.r.deck-a: VerticalLayout {
+                                    alignment: center;
+                                    DeckChip { deck: 0; }
+                                }
+                                if row.r.deck-b: VerticalLayout {
+                                    alignment: center;
+                                    DeckChip { deck: 1; }
+                                }
+                                if row.r.next != "": VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 15px;
+                                        width: nt.preferred-width + 8px;
+                                        border-radius: 4px;
+                                        border-width: 1px;
+                                        border-color: Theme.accent;
+                                        nt := Text {
+                                            text: row.r.next;
+                                            font-size: Theme.fs-tiny * 0.95;
+                                            font-weight: 700;
+                                            color: Theme.accent;
+                                        }
+                                        HoverTip { text: row.r.next-tip; }
+                                    }
+                                }
+                                Text {
+                                    text: row.r.title;
+                                    color: row.r.current ? Theme.accent : Theme.text;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                            HorizontalLayout {
+                                Link {
+                                    text: row.r.artist;
+                                    font-size: Theme.fs-small;
+                                    enabled: row.r.artist-id != "";
+                                    clicked => { Lib.open-artist(row.r.artist-id); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                        }
+                        if row.r.bpm != "" && !root.narrow: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 17px;
+                                width: bt.preferred-width + 10px;
+                                border-radius: 4px;
+                                background: Theme.glass-3;
+                                bt := Text {
+                                    text: row.r.bpm;
+                                    font-size: Theme.fs-tiny;
+                                    color: row.r.bpm-far ? Theme.warn : Theme.text-dim;
+                                }
+                                HoverTip { text: row.r.bpm-far ? "Tempo is far from the current track: Auto DJ will do a short fade rather than a beat-matched blend" : "BPM"; }
+                            }
+                        }
+                        if row.r.key != "" && !root.narrow: VerticalLayout {
+                            alignment: center;
+                            KeyChip {
+                                text: row.r.key;
+                                chip-color: row.r.key-color;
+                                fit: row.r.key-fit;
+                            }
+                        }
+                        if !root.narrow: Text {
+                            text: row.r.dur;
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-small;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            width: 24px;
+                            del := IconButton {
+                                visible: !row.r.current;
+                                opacity: rta.has-hover || self.hovered ? 1 : 0;
+                                size: 22px;
+                                icon: "trash";
+                                icon-size: 13px;
+                                tip: "Remove";
+                                clicked => { Queue.remove(row.idx); }
+                            }
+                        }
+                    }
+                    }
+                }
+            }
+        }
+        if root.hint && !root.compact: HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            height: 26px;
+            Text {
+                text: "Click, Ctrl- or Shift-click to select · drag to reorder · Del removes";
+                color: Theme.text-dim;
+                font-size: Theme.fs-small;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component QueuePanel inherits Rectangle {
+    VerticalLayout {
+        Rectangle {
+            height: 36px;
+            Text {
+                x: 12px;
+                text: "Queue";
+                font-weight: 700;
+                color: Theme.text;
+            }
+        }
+        QueueList {
+            vertical-stretch: 1;
+        }
+    }
+}

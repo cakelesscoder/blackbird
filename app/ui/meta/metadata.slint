@@ -1,0 +1,485 @@
+// Fix metadata: the page (route "metadata"; with an album id as the parameter it opens that
+// album's review straight away) and the review dialog.
+
+import { Theme } from "../theme.slint";
+import { Nav } from "../globals.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Btn, TextBtn, Seg, Select, Spinner, ScrollArea, Note, TipBox, Link } from "../widgets/controls.slint";
+import { Cover } from "../widgets/media.slint";
+import { SetNote, Callout, Bar } from "../settings/parts.slint";
+import { Meta, IssueRow, AutoLogRow, ChangeRow, ChangeGroup } from "state.slint";
+
+export { Meta }
+
+component Tick inherits Rectangle {
+    in property <bool> checked;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    background: root.checked ? Theme.accent : Theme.glass-2;
+    border-width: root.checked ? 0 : 1.5px;
+    border-color: Theme.text-faint;
+    if root.checked: Icon { name: "check"; size: 12px; color: Theme.accent-text; }
+}
+
+component IssueChip inherits Rectangle {
+    in property <string> text;
+    height: 20px;
+    width: t.preferred-width + 14px;
+    border-radius: 10px;
+    background: Theme.warn.transparentize(0.85);
+    t := Text {
+        text: root.text;
+        color: Theme.warn;
+        font-size: Theme.fs-tiny;
+        font-weight: 600;
+    }
+}
+
+component AlbumRow inherits Rectangle {
+    in property <IssueRow> r;
+    height: 58px;
+    border-radius: 9px;
+    background: rta.has-hover ? Theme.glass-2 : transparent;
+    opacity: root.r.fixed ? 0.55 : 1;
+    rta := TouchArea { }
+    HorizontalLayout {
+        padding: 6px;
+        padding-right: 10px;
+        spacing: 12px;
+        Cover {
+            width: 46px;
+            height: 46px;
+            source: root.r.cover;
+            has: root.r.has-cover;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            HorizontalLayout {
+                Link {
+                    text: root.r.name;
+                    color: Theme.text;
+                    font-weight: 600;
+                    clicked => { Meta.open-album(root.r.id); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Text { text: root.r.sub; color: Theme.text-dim; font-size: Theme.fs-small; overflow: elide; }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: end;
+            for i in root.r.issues: VerticalLayout {
+                alignment: center;
+                IssueChip { text: i; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                small: true;
+                text: root.r.fixed ? "Fixed ✓" : "Review";
+                enabled: Meta.folder-set;
+                clicked => { Meta.review(root.r.id); }
+            }
+        }
+    }
+}
+
+component LogRow inherits Rectangle {
+    in property <AutoLogRow> r;
+    height: 34px;
+    border-radius: 7px;
+    background: lta.has-hover ? Theme.glass-2 : transparent;
+    lta := TouchArea { }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 10px;
+        Icon {
+            name: root.r.status == "fixed" ? "check" : root.r.status == "error" ? "close" : "dot";
+            size: 13px;
+            color: root.r.status == "fixed" ? Theme.ok : root.r.status == "error" ? Theme.danger : Theme.warn;
+        }
+        HorizontalLayout {
+            width: 34%;
+            spacing: 6px;
+            Link {
+                text: root.r.name;
+                color: Theme.text;
+                clicked => { Meta.open-album(root.r.id); }
+            }
+            Text { text: root.r.artist; color: Theme.text-faint; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        }
+        Text {
+            text: root.r.what;
+            color: root.r.status == "error" ? Theme.danger : Theme.text-dim;
+            font-size: Theme.fs-small;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.r.status != "fixed": VerticalLayout {
+            alignment: center;
+            Btn {
+                small: true;
+                text: "Review";
+                enabled: Meta.folder-set;
+                clicked => { Meta.review(root.r.id); }
+            }
+        }
+    }
+}
+
+export component MetaFixDialog inherits Rectangle {
+    background: #00000080;
+    TouchArea {
+        clicked => {
+            if !Meta.d-busy {
+                Meta.d-close();
+            }
+        }
+    }
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape && !Meta.d-busy {
+                Meta.d-close();
+                return accept;
+            }
+            reject
+        }
+    }
+    Rectangle {
+        width: min(780px, root.width - 40px);
+        height: min(root.height - 60px, lay.preferred-height);
+        background: Theme.panel-solid;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000088;
+        drop-shadow-offset-y: 16px;
+        clip: true;
+        TouchArea { }
+        lay := VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text { text: "Fix metadata"; font-size: Theme.fs-h2 * 1.1; font-weight: 700; color: Theme.text; }
+            if Meta.d-loading: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Spinner { }
+                Text { text: "Finding the files and looking the album up on MusicBrainz…"; color: Theme.text-dim; }
+            }
+            if Meta.d-error != "": Callout { error: true; text: Meta.d-error; }
+            if !Meta.d-loading && Meta.d-album != "": HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text { text: Meta.d-album; font-weight: 700; color: Theme.text; overflow: elide; }
+                        Text { text: "· " + Meta.d-artist; color: Theme.text-dim; overflow: elide; horizontal-stretch: 1; }
+                    }
+                    if Meta.d-folder != "": Text { text: Meta.d-folder; font-family: "Noto Sans Mono"; font-size: Theme.fs-tiny; color: Theme.text-faint; overflow: elide; }
+                    if Meta.d-has-release: HorizontalLayout {
+                        TextBtn {
+                            text: "View this release on MusicBrainz ↗";
+                            clicked => { Meta.d-open-release(); }
+                        }
+                        Rectangle { }
+                    }
+                }
+                if Meta.d-releases.length > 0: VerticalLayout {
+                    spacing: 3px;
+                    alignment: end;
+                    Text { text: "MusicBrainz release"; color: Theme.text-dim; font-size: Theme.fs-tiny; }
+                    Select {
+                        width: min(360px, root.width * 0.42);
+                        options: Meta.d-releases;
+                        current: Meta.d-release;
+                        list-height: min(360px, Meta.d-releases.length * 28px + 8px);
+                        picked(i) => { Meta.d-pick-release(i); }
+                    }
+                }
+            }
+            if !Meta.d-loading && Meta.d-note != "": Callout { text: Meta.d-note; }
+            if !Meta.d-loading && Meta.d-nothing: Callout { ok: true; text: "Nothing to fix: the tags already match MusicBrainz."; }
+            if !Meta.d-loading && (Meta.d-groups.length > 0 || Meta.d-has-cover): Rectangle {
+                vertical-stretch: 1;
+                min-height: 120px;
+                preferred-height: list.preferred-height;
+                border-radius: Theme.radius-sm;
+                background: Theme.glass-2;
+                sa := ScrollArea {
+                    viewport-height: list.preferred-height;
+                    list := VerticalLayout {
+                        width: sa.visible-width;
+                        padding: 12px;
+                        spacing: 14px;
+                        if Meta.d-has-cover: VerticalLayout {
+                            spacing: 6px;
+                            Text { text: "COVER ART"; color: Theme.text-dim; font-size: Theme.fs-tiny; font-weight: 700; letter-spacing: 1px; }
+                            Rectangle {
+                                height: 76px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout { alignment: center; Tick { checked: Meta.d-cover-on; } }
+                                    Cover { width: 72px; height: 72px; source: Meta.d-cover; has: Meta.d-cover-loaded; }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: Meta.d-cover-text; color: Theme.text; wrap: word-wrap; }
+                                        Text { text: "→ saves the Cover Art Archive's front cover as cover.jpg in the album folder"; color: Theme.text-dim; font-size: Theme.fs-small; wrap: word-wrap; }
+                                    }
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { Meta.d-set-cover(!Meta.d-cover-on); }
+                                }
+                            }
+                        }
+                        for g[gi] in Meta.d-groups: VerticalLayout {
+                            spacing: 2px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: g.title; color: Theme.text-dim; font-size: Theme.fs-small; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                if g.changes.length > 1: TextBtn {
+                                    text: g.all-picked ? "none" : "all";
+                                    clicked => { Meta.d-group(gi, !g.all-picked); }
+                                }
+                                Rectangle { }
+                            }
+                            for c in g.changes: Rectangle {
+                                height: max(28px, cl.preferred-height + 8px);
+                                border-radius: 6px;
+                                background: cta.has-hover ? Theme.glass-3 : transparent;
+                                cl := HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    spacing: 10px;
+                                    VerticalLayout { alignment: center; Tick { checked: c.picked; } }
+                                    Text { width: 120px; text: c.label; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: c.old == "" ? "(empty)" : c.old;
+                                        color: Theme.danger.mix(Theme.text, 0.35);
+                                        font-size: Theme.fs-small;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                    Text { text: "→"; color: Theme.text-faint; vertical-alignment: center; }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: c.new == "" ? "(remove)" : c.new;
+                                        color: Theme.ok.mix(Theme.text, 0.55);
+                                        font-size: Theme.fs-small;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                cta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { Meta.d-toggle(c.id); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                SetNote {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: "Writes into your music files. Each fix can be undone from Settings → Fix metadata.";
+                }
+                Btn {
+                    text: "Cancel";
+                    enabled: !Meta.d-busy;
+                    clicked => { Meta.d-close(); }
+                }
+                Btn {
+                    accent: true;
+                    text: Meta.d-busy ? "Writing…" : Meta.d-count > 0 ? "Apply " + Meta.d-count : "Apply";
+                    enabled: !Meta.d-busy && !Meta.d-loading && Meta.d-count > 0;
+                    clicked => { Meta.d-apply(); }
+                }
+            }
+        }
+    }
+}
+
+export component MetadataView inherits Rectangle {
+    init => { Meta.check(); }
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            x: 0;
+            width: min(sa.visible-width, 1000px);
+            padding: 24px;
+            padding-top: 18px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Fix metadata";
+                    font-size: Theme.fs-h1;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Btn { icon: "refresh"; text: "Check again"; enabled: !Meta.loading; clicked => { Meta.check(); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Btn { text: "Rescan server"; tip: "Have Navidrome look for changed files now (needs an admin account)"; clicked => { Meta.rescan(); } }
+                }
+            }
+            Text {
+                text: "Albums on your server with missing or messy tags. Open one to compare it with MusicBrainz, choose what to change, and Skylark writes the fixes into the files and has Navidrome rescan.";
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+            if !Meta.folder-set: Rectangle {
+                height: nl.preferred-height;
+                border-radius: Theme.radius-sm;
+                background: Theme.warn.transparentize(0.86);
+                border-width: 1px;
+                border-color: Theme.warn.transparentize(0.6);
+                nl := HorizontalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Set your music folder in Settings → Fix metadata first. It's the folder Navidrome scans, as this computer sees it (for example a mounted NAS share).";
+                        color: Theme.text;
+                        font-size: Theme.fs-small;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Btn { small: true; accent: true; text: "Open Settings"; clicked => { Nav.navigate("settings"); } }
+                    }
+                }
+            }
+            if Meta.folder-set: Text { text: "Music folder: " + Meta.folder; font-family: "Noto Sans Mono"; font-size: Theme.fs-small; color: Theme.text-faint; overflow: elide; }
+            if Meta.error != "": Callout { error: true; text: Meta.error; }
+            if Meta.loading: Note { loading: true; text: "Checking your library…"; }
+            if Meta.checked: VerticalLayout {
+                spacing: 14px;
+                HorizontalLayout {
+                    alignment: start;
+                    Seg {
+                        options: [
+                            { label: "All (" + Meta.counts[0] + ")" },
+                            { label: "No genre (" + Meta.counts[1] + ")" },
+                            { label: "No year (" + Meta.counts[2] + ")" },
+                            { label: "No cover (" + Meta.counts[3] + ")" },
+                            { label: "Split in two (" + Meta.counts[4] + ")" },
+                        ];
+                        current: Meta.filter;
+                        picked(i) => { Meta.set-filter(i); }
+                    }
+                }
+                // The unattended fixer.
+                Rectangle {
+                    border-radius: Theme.radius-sm;
+                    background: Theme.glass-2;
+                    border-width: 1px;
+                    border-color: Meta.auto-running ? Theme.accent.transparentize(0.5) : Theme.border;
+                    VerticalLayout {
+                        padding: 12px;
+                        padding-left: 14px;
+                        spacing: 10px;
+                        if Meta.auto-running: HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout { alignment: center; Spinner { } }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: Meta.auto-text; color: Theme.text; font-weight: 600; }
+                                Text { text: Meta.auto-current; color: Theme.text-dim; font-size: Theme.fs-small; overflow: elide; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Btn {
+                                    text: Meta.auto-stopping ? "Stopping…" : "Stop";
+                                    enabled: !Meta.auto-stopping;
+                                    clicked => { Meta.auto-stop(); }
+                                }
+                            }
+                        }
+                        if Meta.auto-running: Bar { value: Meta.auto-progress; }
+                        if !Meta.auto-running: HorizontalLayout {
+                            spacing: 10px;
+                            SetNote {
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                                text: "Auto-fix applies what MusicBrainz is sure of (tags, and a missing or small cover) and skips anything that needs a look. Every change can be undone in Settings.";
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Btn {
+                                    accent: true;
+                                    icon: "sparkle";
+                                    text: "Auto-fix " + Meta.listed + " listed";
+                                    enabled: Meta.folder-set && Meta.listed > 0;
+                                    clicked => { Meta.auto-listed(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Btn {
+                                    text: "Auto-fix whole library";
+                                    tip: "Also finds missing or low-resolution covers the server doesn't report";
+                                    enabled: Meta.folder-set;
+                                    clicked => { Meta.auto-all(); }
+                                }
+                            }
+                        }
+                    }
+                }
+                if Meta.auto-log.length > 0: VerticalLayout {
+                    spacing: 4px;
+                    Rectangle {
+                        height: 28px;
+                        border-radius: 6px;
+                        background: lgta.has-hover ? Theme.glass-2 : transparent;
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            spacing: 6px;
+                            Icon { name: Meta.log-open ? "chevron-down" : "forward"; size: 13px; color: Theme.text-dim; }
+                            Text { text: Meta.auto-summary; color: Theme.text; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                        }
+                        lgta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Meta.log-open = !Meta.log-open; }
+                        }
+                    }
+                    if Meta.log-open: VerticalLayout {
+                        spacing: 1px;
+                        for r in Meta.auto-log: LogRow { r: r; }
+                    }
+                }
+                if Meta.counts[0] == 0: Note {
+                    text: "Every album has a genre, a year and a cover. Open any album and use \"Fix metadata\" to check names and numbering against MusicBrainz.";
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    for r in Meta.rows: AlbumRow { r: r; }
+                }
+                if Meta.more > 0: SetNote { text: "…and " + Meta.more + " more. Fix some, then check again."; }
+            }
+        }
+    }
+    if Meta.d-open: MetaFixDialog { }
+}

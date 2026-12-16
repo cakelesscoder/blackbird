@@ -1,0 +1,65 @@
+// The play queue (bridge/queue.rs). Rows come from Rust as they scroll into view.
+
+export struct QueueRow {
+    title: string,
+    artist: string,
+    artist-id: string,
+    cover: image,
+    has-cover: bool,
+    dur: string,
+    bpm: string,
+    // Far in tempo from the playing track: Auto DJ fades instead of blending.
+    bpm-far: bool,
+    key: string,
+    key-color: color,
+    key-fit: int,
+    deck-a: bool,
+    deck-b: bool,
+    // "next", "mix at 3:12", "mixing in" (Auto DJ's plan for the next track).
+    next: string,
+    next-tip: string,
+    current: bool,
+    past: bool,
+    selected: bool,
+    dragging: bool,
+}
+
+export struct ArtistCount {
+    id: string,
+    name: string,
+    n: int,
+}
+
+export global Queue {
+    in-out property <int> count;
+    in-out property <int> ver;
+    in-out property <int> current: -1;
+    in-out property <string> summary;
+    in-out property <int> selected;
+    in-out property <bool> server: true;
+    // Scroll so the playing row shows (bumped by Rust when the track changes).
+    in-out property <int> follow;
+    in-out property <length> follow-y;
+    in-out property <[ArtistCount]> artists;
+    pure callback row(int, int, int) -> QueueRow;
+    // index, ctrl, shift
+    callback click(int, bool, bool);
+    callback play(int);
+    callback remove(int);
+    callback menu(int, length, length);
+    callback drag(int);
+    callback play-next();
+    callback to-end();
+    callback remove-selected();
+    callback more(length, length);
+    // The queue actions as a menu (narrow panels).
+    callback actions(length, length);
+    callback select-none();
+    callback save();
+    callback replan();
+    callback shuffle-rest();
+    callback clear-played();
+    callback clear();
+    callback load-artists();
+    callback remove-artist(string, string);
+}

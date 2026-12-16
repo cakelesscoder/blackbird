@@ -1,0 +1,948 @@
+// The full-screen player (components/FullscreenPlayer.tsx): big cover, the visualiser, lyrics or
+// the queue beside it, and the classic full-screen visualisers. Shown while Ui.fullscreen is
+// true; close by setting it false. bridge/settings/fullscreen.rs and app/src/viz drive it.
+
+import { Theme } from "../theme.slint";
+import { Win } from "../globals.slint";
+import { Icon } from "../widgets/icons.slint";
+import { IconButton, Btn, TextBtn, Seg, Slider, Link, Spinner, TipArea } from "../widgets/controls.slint";
+import { ColorWell } from "../widgets/colorpicker.slint";
+import { Ui } from "../shell/state.slint";
+import { Player } from "state.slint";
+import { QueueList } from "../queue/queue.slint";
+import { Viz, VizSurface } from "../viz/viz.slint";
+import { LyLine } from "../viz/state.slint";
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <color> acc;
+    callback clicked();
+    height: 26px;
+    width: t.preferred-width + 20px;
+    border-radius: 13px;
+    background: root.on ? root.acc : ta.has-hover ? Theme.glass-3 : Theme.glass-2;
+    border-width: 1px;
+    border-color: root.on ? root.acc : Theme.border;
+    t := Text {
+        text: root.text;
+        color: root.on ? #ffffff : Theme.text;
+        font-size: Theme.fs-small;
+        font-weight: 500;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Tick inherits Rectangle {
+    in property <bool> checked;
+    in property <string> text;
+    in property <color> acc;
+    callback toggled(bool);
+    height: 22px;
+    width: tl.preferred-width;
+    tl := HorizontalLayout {
+        spacing: 7px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 15px;
+                height: 15px;
+                border-radius: 4px;
+                background: root.checked ? root.acc : Theme.glass-2;
+                border-width: root.checked ? 0 : 1.5px;
+                border-color: Theme.text-faint;
+                if root.checked: Icon { name: "check"; size: 11px; color: #ffffff; }
+            }
+        }
+        Text { text: root.text; color: Theme.text; font-size: Theme.fs-small; vertical-alignment: center; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+component PopSlider inherits VerticalLayout {
+    in property <string> label;
+    in property <string> shown;
+    in property <float> value;
+    in property <float> minimum;
+    in property <float> maximum;
+    in property <float> step;
+    in property <color> acc;
+    callback moved(float);
+    spacing: 4px;
+    changed value => { s.value = root.value; }
+    init => { s.value = root.value; }
+    HorizontalLayout {
+        Text { text: root.label; color: Theme.text; font-size: Theme.fs-small; horizontal-stretch: 1; }
+        Text { text: root.shown; color: Theme.text-dim; font-size: Theme.fs-small; }
+    }
+    s := Slider {
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: root.step;
+        fill: root.acc;
+        moved(v) => { root.moved(v); }
+    }
+}
+
+component Sub inherits Text {
+    color: Theme.text-faint;
+    font-size: Theme.fs-tiny;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+// Visualiser settings (the sparkle button).
+component VizPop inherits Rectangle {
+    in property <color> acc;
+    in property <bool> full;
+    callback toggle-full();
+    width: 340px;
+    height: lay.preferred-height;
+    background: Theme.panel-solid;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 30px;
+    drop-shadow-color: #00000099;
+    drop-shadow-offset-y: 10px;
+    TouchArea { }
+    pure function wrap-h(n: int, per: int) -> length { return Math.ceil(n / per) * 32px - 6px; }
+    lay := VerticalLayout {
+        padding: 14px;
+        spacing: 9px;
+        Text { text: "Visualiser"; font-weight: 700; color: Theme.text; }
+        Rectangle {
+            height: root.wrap-h(Viz.styles.length, 4);
+            for s[i] in Viz.styles: Chip {
+                x: mod(i, 4) * 78px;
+                y: Math.floor(i / 4) * 32px;
+                text: s.name;
+                acc: root.acc;
+                on: Viz.style == s.id;
+                clicked => { Viz.set-str("style", s.id); }
+            }
+        }
+        Sub { text: "CLASSIC (FULL SCREEN)"; }
+        Rectangle {
+            height: root.wrap-h(Viz.classic.length, 3);
+            for s[i] in Viz.classic: Chip {
+                x: mod(i, 3) * 104px;
+                y: Math.floor(i / 3) * 32px;
+                text: s.name;
+                acc: root.acc;
+                on: Viz.style == s.id;
+                clicked => { Viz.set-str("style", s.id); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Btn {
+                small: true;
+                accent: root.full;
+                text: root.full ? "Exit full screen" : "Full screen";
+                tip: "F";
+                clicked => { root.toggle-full(); }
+            }
+            Text { text: "Cycle"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; horizontal-stretch: 1; horizontal-alignment: right; }
+            Seg {
+                mini: true;
+                options: [{ label: "Off" }, { label: "20 s" }, { label: "45 s" }, { label: "90 s" }];
+                current: Viz.cycle == 20 ? 1 : Viz.cycle == 45 ? 2 : Viz.cycle == 90 ? 3 : 0;
+                picked(i) => { Viz.set-num("cycle", [0, 20, 45, 90][i]); }
+            }
+        }
+        Text { text: "F: full screen · [ and ]: change style · Esc: back"; color: Theme.text-faint; font-size: Theme.fs-tiny; }
+        Sub { text: "COLOURS"; }
+        Seg {
+            mini: true;
+            options: [{ label: "Album art" }, { label: "Theme" }, { label: "Rainbow" }, { label: "Custom" }];
+            current: Viz.palette == "theme" ? 1 : Viz.palette == "rainbow" ? 2 : Viz.palette == "custom" ? 3 : 0;
+            picked(i) => { Viz.set-str("palette", ["art", "theme", "rainbow", "custom"][i]); }
+        }
+        if Viz.palette == "custom": HorizontalLayout {
+            spacing: 8px;
+            ColorWell { value: Viz.c1; picked(c) => { Viz.set-color("c1", c); } }
+            ColorWell { value: Viz.c2; picked(c) => { Viz.set-color("c2", c); } }
+            Rectangle { }
+        }
+        if Viz.style == "lava": Sub { text: "LAMP"; }
+        if Viz.style == "lava": HorizontalLayout {
+            spacing: 5px;
+            Rectangle {
+                width: 26px;
+                height: 34px;
+                border-radius: 7px;
+                background: Theme.glass-2;
+                border-width: 2px;
+                border-color: Viz.lamp == "" ? Theme.text : Theme.border;
+                Text { text: "Aa"; color: Theme.text-dim; font-size: Theme.fs-tiny; }
+                TipArea { text: "Follow the colours above"; mouse-cursor: pointer; clicked => { Viz.set-str("lamp", ""); } }
+            }
+            for l in Viz.lamps: Rectangle {
+                width: 26px;
+                height: 34px;
+                border-radius: 7px;
+                background: @linear-gradient(180deg, l.liquid.transparentize(0.47) 0%, l.liquid 100%);
+                border-width: 2px;
+                border-color: Viz.lamp == l.name ? Theme.text : Theme.border;
+                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: l.wax; }
+                TipArea { text: l.name + " (wax / liquid)"; mouse-cursor: pointer; clicked => { Viz.set-str("lamp", l.name); } }
+            }
+        }
+        PopSlider {
+            label: "Sensitivity";
+            shown: Math.round(Viz.sensitivity * 100) + "%";
+            value: Viz.sensitivity;
+            minimum: 0.4;
+            maximum: 2.5;
+            step: 0.05;
+            acc: root.acc;
+            moved(v) => { Viz.set-num("sensitivity", v); }
+        }
+        PopSlider {
+            label: "Smoothing";
+            shown: Math.round(Viz.smoothing * 100) + "%";
+            value: Viz.smoothing;
+            minimum: 0;
+            maximum: 1;
+            step: 0.05;
+            acc: root.acc;
+            moved(v) => { Viz.set-num("smoothing", v); }
+        }
+        PopSlider {
+            label: "Detail";
+            shown: Viz.bands;
+            value: Viz.bands;
+            minimum: 16;
+            maximum: 128;
+            step: 4;
+            acc: root.acc;
+            moved(v) => { Viz.set-num("bands", v); }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            Tick { text: "Glow"; acc: root.acc; checked: Viz.glow; toggled(v) => { Viz.set-bool("glow", v); } }
+            Tick { text: "Peak caps"; acc: root.acc; checked: Viz.peaks; toggled(v) => { Viz.set-bool("peaks", v); } }
+            Rectangle { }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            Tick { text: "Cover pulses"; acc: root.acc; checked: Viz.pulse; toggled(v) => { Viz.set-bool("pulse", v); } }
+            Tick { text: "Spin record"; acc: root.acc; checked: Viz.spin; toggled(v) => { Viz.set-bool("spin", v); } }
+            Rectangle { }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Btn { small: true; text: "Reset"; clicked => { Viz.reset(); } }
+        }
+    }
+}
+
+component Seek inherits Rectangle {
+    in property <color> acc;
+    height: 34px;
+    property <float> drag-pos: -1;
+    property <float> shown: self.drag-pos >= 0 ? self.drag-pos : Player.pos;
+    VerticalLayout {
+        spacing: 4px;
+        Rectangle {
+            height: 14px;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: sta.has-hover || sta.pressed ? 6px : 4px;
+                border-radius: self.height / 2;
+                background: Theme.text.transparentize(0.82);
+                Rectangle {
+                    x: 0;
+                    width: clamp(Player.buf, 0, 1) * parent.width;
+                    border-radius: parent.border-radius;
+                    background: Theme.text.transparentize(0.85);
+                }
+                Rectangle {
+                    x: 0;
+                    width: clamp(root.shown, 0, 1) * parent.width;
+                    border-radius: parent.border-radius;
+                    background: root.acc;
+                }
+            }
+            if sta.has-hover || sta.pressed: Rectangle {
+                x: clamp(root.shown, 0, 1) * parent.width - 6px;
+                y: (parent.height - 12px) / 2;
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: Theme.text;
+            }
+            sta := TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                        root.drag-pos = clamp(self.mouse-x / self.width, 0, 1);
+                    }
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.drag-pos >= 0 {
+                        Player.seek(root.drag-pos);
+                        root.drag-pos = -1;
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        root.drag-pos = clamp(self.mouse-x / self.width, 0, 1);
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            Text { text: Player.time; color: Theme.text-dim; font-size: Theme.fs-small; horizontal-stretch: 1; }
+            Text { text: Player.remain; color: Theme.text-dim; font-size: Theme.fs-small; }
+        }
+    }
+}
+
+component Controls inherits HorizontalLayout {
+    in property <color> acc;
+    in property <bool> big: true;
+    alignment: center;
+    spacing: 22px;
+    IconButton { size: 42px; icon: "prev"; icon-size: 22px; idle-color: Theme.text; tip: "Previous"; clicked => { Player.prev(); } }
+    Rectangle {
+        width: root.big ? 62px : 50px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: pta.has-hover ? root.acc.brighter(0.12) : root.acc;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: root.acc.transparentize(0.6);
+        drop-shadow-offset-y: 6px;
+        Icon { name: Player.playing ? "pause" : "play"; size: root.big ? 26px : 22px; color: #ffffff; }
+        pta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Player.toggle-play(); }
+        }
+    }
+    IconButton { size: 42px; icon: "next"; icon-size: 22px; idle-color: Theme.text; tip: "Next"; clicked => { Player.next(); } }
+}
+
+component Lyrics inherits Rectangle {
+    in property <color> acc;
+    property <length> cur-y;
+    property <length> cur-h;
+    property <bool> free;
+    property <length> box-h: sa-box.height;
+    function follow() {
+        if !root.free && Viz.ly-synced {
+            fl.content-y = clamp(-(root.cur-y + root.cur-h / 2 - root.box-h * 0.4), -max(0px, fl.content-height - root.box-h * 0.5), root.box-h * 0.45);
+        }
+    }
+    changed cur-y => { root.follow(); }
+    // A wheel scrolls freely for a few seconds, then it glides back to the line.
+    function user-scroll(dy: length) {
+        root.free = true;
+        free-timer.running = false;
+        free-timer.running = true;
+        fl.content-y = clamp(fl.content-y + dy, -max(0px, fl.content-height - root.box-h * 0.5), root.box-h * 0.45);
+    }
+    changed box-h => { root.follow(); }
+    VerticalLayout {
+        sa-box := Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            if Viz.ly-loading && Viz.ly-lines.length == 0: HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                VerticalLayout { alignment: center; Spinner { } }
+                Text { text: "Looking for lyrics…"; color: Theme.text-dim; font-size: Theme.fs * 1.1; vertical-alignment: center; }
+            }
+            if !Viz.ly-loading && Viz.ly-lines.length == 0: VerticalLayout {
+                alignment: center;
+                spacing: 12px;
+                padding: 30px;
+                Text {
+                    text: Viz.ly-instrumental ? "♪ Instrumental ♪" : Viz.ly-empty;
+                    color: Theme.text-dim;
+                    font-size: Theme.fs * 1.1;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                if !Viz.ly-online && !Viz.ly-instrumental: HorizontalLayout {
+                    alignment: center;
+                    Btn { small: true; text: "Search online (LRCLIB)"; clicked => { Viz.ly-set-online(true); } }
+                }
+            }
+            fl := Flickable {
+                width: parent.width;
+                height: parent.height;
+                // Synced: it follows the song; a wheel over the lines scrolls it for a while.
+                interactive: !Viz.ly-synced;
+                content-height: ll.preferred-height + (Viz.ly-synced ? root.box-h * 0.5 : 0px);
+                animate content-y { duration: 700ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                ll := VerticalLayout {
+                    width: fl.width;
+                    padding-left: 26px;
+                    padding-right: 26px;
+                    padding-top: Viz.ly-synced ? 0px : root.box-h * 0.3;
+                    padding-bottom: Viz.ly-synced ? 0px : root.box-h * 0.3;
+                    if Viz.ly-intro: intro := Rectangle {
+                        property <bool> cur: Viz.ly-cur == -2;
+                        height: 44px;
+                        changed cur => {
+                            if self.cur {
+                                root.cur-y = self.y;
+                                root.cur-h = self.height;
+                            }
+                        }
+                        init => {
+                            if self.cur {
+                                root.cur-y = self.y;
+                                root.cur-h = self.height;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 7px;
+                            for k in 3: VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    border-radius: 4px;
+                                    background: Theme.text;
+                                    opacity: intro.cur ? clamp(Viz.ly-prog * 3 - k, 0.3, 1) : 0.35;
+                                }
+                            }
+                        }
+                    }
+                    for l[i] in Viz.ly-lines: Rectangle {
+                        property <bool> cur: Viz.ly-synced && i == Viz.ly-cur;
+                        property <int> d: Viz.ly-cur < 0 ? i + 1 : abs(i - Viz.ly-cur);
+                        property <float> p1: Viz.ly-prog * 1.12 - 0.1;
+                        property <float> p2: Viz.ly-prog * 1.12 - 0.02;
+                        height: lt.preferred-height + 14px;
+                        changed cur => {
+                            if self.cur {
+                                root.cur-y = self.y;
+                                root.cur-h = self.height;
+                            }
+                        }
+                        init => {
+                            if self.cur {
+                                root.cur-y = self.y;
+                                root.cur-h = self.height;
+                            }
+                        }
+                        opacity: !Viz.ly-synced || root.free ? 1 : max(0.35, 1 - min(self.d, 5) * 0.13);
+                        animate opacity { duration: 450ms; }
+                        lt := Text {
+                            y: 7px;
+                            width: parent.width;
+                            text: l.gap ? (Viz.ly-synced ? "• • •" : "♪") : l.text;
+                            wrap: word-wrap;
+                            font-size: !Viz.ly-synced ? Theme.fs * 1.25 : l.gap ? Theme.fs * 1.1 : Theme.fs * 1.55;
+                            font-weight: Viz.ly-synced ? 750 : 600;
+                            color: !Viz.ly-synced ? Theme.text
+                                : parent.cur && !l.gap ? @linear-gradient(90deg, Theme.text 0%, Theme.text parent.p1, Theme.text.transparentize(0.58) parent.p2, Theme.text.transparentize(0.58) 100%)
+                                : parent.cur ? Theme.text
+                                : lta.has-hover ? Theme.text.transparentize(0.3)
+                                : i < Viz.ly-cur ? Theme.text.transparentize(0.45) : Theme.text.transparentize(0.62);
+                        }
+                        lta := TouchArea {
+                            mouse-cursor: Viz.ly-synced ? pointer : default;
+                            clicked => {
+                                if Viz.ly-synced {
+                                    Viz.ly-seek(i);
+                                }
+                            }
+                            scroll-event(e) => {
+                                if !Viz.ly-synced {
+                                    return reject;
+                                }
+                                root.user-scroll(e.delta-y);
+                                accept
+                            }
+                        }
+                    }
+                }
+            }
+            free-timer := Timer {
+                interval: 3500ms;
+                running: false;
+                triggered => {
+                    self.running = false;
+                    root.free = false;
+                    root.follow();
+                }
+            }
+            // Soft edges top and bottom.
+            Rectangle {
+                y: 0;
+                height: 40px;
+                background: @linear-gradient(180deg, Theme.panel-solid.transparentize(0.5) 0%, Theme.panel-solid.transparentize(1) 100%);
+            }
+            Rectangle {
+                y: parent.height - 50px;
+                height: 50px;
+                background: @linear-gradient(0deg, Theme.panel-solid.transparentize(0.5) 0%, Theme.panel-solid.transparentize(1) 100%);
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding: 8px;
+            padding-left: 14px;
+            padding-right: 10px;
+            spacing: 6px;
+            height: 42px;
+            Text {
+                text: Viz.ly-source;
+                color: Theme.text-dim;
+                font-size: Theme.fs-small;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if Viz.ly-synced: HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout { alignment: center; Btn { small: true; text: "Later"; tip: "Lyrics ahead of the singing? Nudge them later (saved for this song)"; clicked => { Viz.ly-nudge(-0.25); } } }
+                VerticalLayout {
+                    alignment: center;
+                    TextBtn { text: Viz.ly-offset; tip: "Reset the timing"; clicked => { Viz.ly-reset-offset(); } }
+                }
+                VerticalLayout { alignment: center; Btn { small: true; text: "Earlier"; tip: "Lyrics behind? Nudge them earlier (saved for this song)"; clicked => { Viz.ly-nudge(0.25); } } }
+            }
+            Rectangle {
+                width: ot.preferred-width;
+                ot := HorizontalLayout {
+                    spacing: 5px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 14px;
+                            height: 14px;
+                            border-radius: 4px;
+                            background: Viz.ly-online ? root.acc : Theme.glass-2;
+                            border-width: Viz.ly-online ? 0 : 1.5px;
+                            border-color: Theme.text-faint;
+                            if Viz.ly-online: Icon { name: "check"; size: 10px; color: #ffffff; }
+                        }
+                    }
+                    Text { text: "Online"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+                }
+                TipArea { text: "Look up lyrics on lrclib.net when the server has none"; mouse-cursor: pointer; clicked => { Viz.ly-set-online(!Viz.ly-online); } }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton { size: 26px; icon: "refresh"; icon-size: 14px; tip: "Look again"; clicked => { Viz.ly-reload(); } }
+            }
+        }
+    }
+}
+
+export component FullscreenPlayer inherits Rectangle {
+    // While it's open, buttons take the visualiser's colours.
+    property <color> acc: Viz.col-a;
+    property <bool> full: Viz.full || Viz.is-classic;
+    property <bool> has-side: Viz.side != "";
+    property <bool> centred: !root.full && Viz.centred;
+    property <bool> pop-open;
+    property <bool> shown;
+    // Where the cover is (window coordinates), for the round styles to centre on.
+    property <length> cover-cx;
+    property <length> cover-cy;
+    property <bool> narrow: root.width < 860px;
+    // Cover size: the round styles leave room around it for the visualiser.
+    property <length> art-w: root.centred ? min(300px, root.height * 0.34, (root.has-side && !root.narrow ? root.width * 0.5 : root.width) * 0.7)
+        : root.has-side && root.narrow ? min(220px, root.height * 0.28)
+        : min(400px, root.height * 0.46, (root.has-side ? root.width * 0.5 : root.width) * 0.8);
+    property <float> pulse: Viz.pulse ? 1 + max(0, Viz.bass - 0.25) * 0.07 : 1;
+    init => {
+        root.shown = true;
+        Viz.opened(true);
+        fs.focus();
+    }
+    function close() {
+        Viz.opened(false);
+        Ui.fullscreen = false;
+    }
+    function toggle-full() {
+        if root.full {
+            Viz.set-bool("full", false);
+            if Viz.is-classic {
+                Viz.set-str("style", "radial");
+            }
+        } else {
+            Viz.set-bool("full", true);
+        }
+    }
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 320ms; easing: ease-out; }
+    background: Theme.bg;
+
+    // ---- backdrop ----
+    if Viz.has-backdrop: Image {
+        x: -40px;
+        y: -40px;
+        width: parent.width + 80px;
+        height: parent.height + 80px;
+        source: Viz.backdrop;
+        image-fit: cover;
+        opacity: root.full ? 0.35 : 0.75;
+        animate opacity { duration: 400ms; }
+    }
+    Rectangle {
+        background: root.full ? #0000008c : @radial-gradient(circle, Theme.bg.transparentize(1) 0%, Theme.bg.transparentize(0.15) 78%);
+    }
+    if !root.full: Rectangle { background: Theme.bg.transparentize(0.62); }
+
+    // ---- the visualiser ----
+    if root.full || root.centred: VizSurface {
+        cover-x: root.cover-cx - root.absolute-position.x;
+        cover-y: root.cover-cy - root.absolute-position.y;
+        cover-w: root.centred ? root.art-w : 0px;
+    }
+    if !root.full && !root.centred: VizSurface {
+        y: parent.height * 0.74;
+        height: parent.height * 0.26;
+        opacity: 0.5;
+    }
+
+    // Pointer at rest in full screen: controls and cursor get out of the way.
+    TouchArea {
+        mouse-cursor: Viz.idle && root.full ? none : default;
+        moved => { root.wake(); }
+        pointer-event(e) => { root.wake(); }
+    }
+    function wake() {
+        if Viz.idle {
+            Viz.idle = false;
+        }
+        idle-timer.running = false;
+        idle-timer.running = root.full;
+    }
+    idle-timer := Timer {
+        interval: 2800ms;
+        running: root.full;
+        triggered => {
+            self.running = false;
+            if !root.pop-open {
+                Viz.idle = true;
+            }
+        }
+    }
+    changed full => {
+        if !root.full {
+            Viz.idle = false;
+        }
+        root.wake();
+    }
+    // Classic auto-cycle between styles.
+    cycle-timer := Timer {
+        interval: max(1, Viz.cycle) * 1s;
+        running: root.full && Viz.cycle > 0 && Win.visible;
+        triggered => { Viz.step-style(1); }
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            root.wake();
+            if e.text == Key.Escape {
+                if root.pop-open {
+                    root.pop-open = false;
+                } else if root.full {
+                    root.toggle-full();
+                } else {
+                    root.close();
+                }
+                return accept;
+            }
+            if !e.modifiers.control && !e.modifiers.meta && (e.text == "f" || e.text == "F") {
+                root.toggle-full();
+                return accept;
+            }
+            if e.text == "]" {
+                Viz.step-style(1);
+                return accept;
+            }
+            if e.text == "[" {
+                Viz.step-style(-1);
+                return accept;
+            }
+            if Ui.key(e.text, e.modifiers.control || e.modifiers.meta, e.modifiers.alt, e.modifiers.shift) {
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // ---- top bar ----
+    top := HorizontalLayout {
+        y: 0;
+        width: parent.width;
+        height: 62px;
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 14px;
+        spacing: 8px;
+        opacity: Viz.idle && root.full ? 0 : 1;
+        animate opacity { duration: 600ms; }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 10px;
+                background: Theme.panel-solid.transparentize(0.55);
+                IconButton { size: 36px; icon: "chevron-down"; icon-size: 20px; idle-color: Theme.text; tip: "Close (Esc)"; clicked => { root.close(); } }
+            }
+        }
+        Text {
+            text: Viz.deck-label;
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+            font-weight: 700;
+            letter-spacing: 2px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        for b in [{ i: "lyrics", t: "Lyrics", k: "lyrics" }, { i: "queue", t: "Up next", k: "queue" }]: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 10px;
+                background: Viz.side == b.k ? root.acc.transparentize(0.75) : Theme.panel-solid.transparentize(0.55);
+                IconButton {
+                    size: 36px;
+                    icon: b.i;
+                    icon-size: 18px;
+                    on: Viz.side == b.k;
+                    on-color: root.acc;
+                    idle-color: Theme.text;
+                    tip: b.t;
+                    clicked => { Viz.set-side(Viz.side == b.k ? "" : b.k); }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 10px;
+                background: root.pop-open ? root.acc.transparentize(0.75) : Theme.panel-solid.transparentize(0.55);
+                IconButton {
+                    size: 36px;
+                    icon: "sparkle";
+                    icon-size: 18px;
+                    on: root.pop-open;
+                    on-color: root.acc;
+                    idle-color: Theme.text;
+                    tip: "Visualiser";
+                    clicked => { root.pop-open = !root.pop-open; }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 10px;
+                background: Ui.cast-open ? root.acc.transparentize(0.75) : Theme.panel-solid.transparentize(0.55);
+                IconButton {
+                    size: 36px;
+                    icon: "cast";
+                    icon-size: 18px;
+                    on: Player.casting;
+                    on-color: root.acc;
+                    idle-color: Theme.text;
+                    tip: Player.casting ? "Casting" : "Cast to a speaker";
+                    clicked => { Ui.cast-open = !Ui.cast-open; }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 10px;
+                background: Theme.panel-solid.transparentize(0.55);
+                IconButton {
+                    size: 36px;
+                    icon: "share";
+                    icon-size: 18px;
+                    on: Player.sharing;
+                    on-color: root.acc;
+                    idle-color: Theme.text;
+                    tip: Player.sharing ? "Sharing on the network" : "Share: let people on your Wi-Fi see and add to the queue";
+                    clicked => { Ui.share-open = true; }
+                }
+            }
+        }
+    }
+
+    // ---- main ----
+    main := Rectangle {
+        y: top.height;
+        height: root.height - top.height;
+        property <length> side-w: root.full ? min(440px, root.width * 0.3) : root.has-side && !root.narrow ? min(560px, max(320px, (self.width - 120px) * 0.45)) : 0px;
+        // The cover, title and controls.
+        left-col := VerticalLayout {
+            property <length> col-w: root.full ? min(560px, root.width - 40px) : min(520px, (root.has-side && !root.narrow ? main.width - main.side-w - 120px : main.width - 80px));
+            x: root.full ? (main.width - self.col-w) / 2
+                : root.has-side && !root.narrow ? max(40px, (main.width - main.side-w - 60px - self.col-w) / 2)
+                : (main.width - self.col-w) / 2;
+            y: root.full ? main.height - self.preferred-height - root.height * 0.04
+                : root.has-side && root.narrow ? 6px
+                : max(0px, (main.height - self.preferred-height) / 2 - 16px);
+            width: self.col-w;
+            height: self.preferred-height;
+            spacing: root.full ? 10px : 14px;
+            padding: root.full ? 16px : 0px;
+            opacity: Viz.idle && root.full ? 0 : 1;
+            animate opacity { duration: 600ms; }
+            if !root.full: HorizontalLayout {
+                alignment: center;
+                padding-top: root.centred ? root.height * 0.06 : 0px;
+                padding-bottom: root.centred ? root.height * 0.06 : 0px;
+                art := Rectangle {
+                    width: root.art-w;
+                    height: root.art-w;
+                    property <length> cx: self.absolute-position.x + self.width / 2;
+                    property <length> cy: self.absolute-position.y + self.height / 2;
+                    changed cx => { root.cover-cx = self.cx; }
+                    changed cy => { root.cover-cy = self.cy; }
+                    init => {
+                        root.cover-cx = self.cx;
+                        root.cover-cy = self.cy;
+                    }
+                    property <bool> round: Viz.style == "radial";
+                    // Its shadow stays put while the picture breathes with the kick.
+                    Rectangle {
+                        border-radius: parent.round ? self.width / 2 : Theme.radius;
+                        background: #000000;
+                        drop-shadow-blur: 60px;
+                        drop-shadow-color: #0000008c;
+                        drop-shadow-offset-y: 26px;
+                        opacity: 0.6;
+                    }
+                    Rectangle {
+                        property <float> grow: root.shown ? 1 : 0.85;
+                        animate grow { duration: 560ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+                        transform-scale: self.grow * root.pulse;
+                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                        border-radius: parent.round ? self.width / 2 : Theme.radius;
+                        clip: true;
+                        background: Theme.panel-3;
+                        if Viz.has-art: Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: Viz.art;
+                            image-fit: cover;
+                            transform-rotation: art.round && Viz.spin && Player.playing && Win.visible ? mod(animation-tick() / 83.333ms, 360) * 1deg : 0deg;
+                            transform-origin: { x: self.width / 2, y: self.height / 2 };
+                        }
+                        if !Viz.has-art: Icon { name: "music"; size: parent.width * 0.3; color: Theme.text-faint; }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: Player.title;
+                    font-size: root.full ? Theme.fs * 1.35 : Theme.fs * 1.9;
+                    font-weight: 800;
+                    color: Theme.text;
+                    overflow: elide;
+                    horizontal-alignment: root.full ? left : center;
+                    letter-spacing: -0.3px;
+                }
+                HorizontalLayout {
+                    alignment: root.full ? start : center;
+                    spacing: 0px;
+                    Link {
+                        text: Player.artist;
+                        font-size: root.full ? Theme.fs * 0.95 : Theme.fs * 1.1;
+                        enabled: Player.artist-id != "";
+                        clicked => {
+                            root.close();
+                            Player.open-artist(Player.artist-id);
+                        }
+                    }
+                    if Player.album != "": Text { text: " · "; color: Theme.text-dim; font-size: root.full ? Theme.fs * 0.95 : Theme.fs * 1.1; }
+                    if Player.album != "": Link {
+                        text: Player.album;
+                        font-size: root.full ? Theme.fs * 0.95 : Theme.fs * 1.1;
+                        enabled: Player.album-id != "";
+                        clicked => {
+                            root.close();
+                            Player.open-album(Player.album-id);
+                        }
+                    }
+                }
+            }
+            Seek { acc: root.acc; }
+            Controls { acc: root.acc; big: !root.full; }
+            if !root.full && Player.next-title != "": HorizontalLayout {
+                alignment: center;
+                spacing: 4px;
+                Text { text: "Up next:"; color: Theme.text-dim; font-size: Theme.fs-small; }
+                Text { text: Player.next-title; color: Theme.text; font-weight: 700; font-size: Theme.fs-small; overflow: elide; }
+                Text { text: "· " + Player.next-artist; color: Theme.text-dim; font-size: Theme.fs-small; overflow: elide; }
+            }
+        }
+        // In full screen the compact panel gets its own backing.
+        if root.full: Rectangle {
+            x: left-col.x;
+            y: left-col.y;
+            width: left-col.width;
+            height: left-col.height;
+            z: -1;
+            border-radius: Theme.radius + 4px;
+            background: Theme.panel-solid.transparentize(0.28);
+            opacity: left-col.opacity;
+        }
+        // Lyrics or the queue.
+        if root.has-side && (!root.full || root.width >= 1100px): Rectangle {
+            x: root.full ? main.width - self.width - root.width * 0.025 : root.narrow ? 24px : main.width - main.side-w - 60px;
+            y: root.full ? 2px : root.narrow ? left-col.y + left-col.preferred-height + 14px : max(0px, (main.height - self.height) / 2 - 16px);
+            width: root.full || !root.narrow ? main.side-w : main.width - 48px;
+            height: root.full ? main.height - root.height * 0.04 - 2px : root.narrow ? max(120px, main.height - (left-col.y + left-col.preferred-height + 14px) - 20px) : min(main.height * 0.88, 760px);
+            border-radius: Theme.radius + 4px;
+            background: Theme.panel-solid.transparentize(root.full ? 0.28 : 0.55);
+            border-width: 1px;
+            border-color: Theme.border;
+            clip: true;
+            opacity: Viz.idle && root.full ? 0 : 1;
+            animate opacity { duration: 600ms; }
+            if Viz.side == "lyrics": Lyrics { acc: root.acc; }
+            if Viz.side == "queue": Rectangle {
+                VerticalLayout {
+                    padding: 8px;
+                    QueueList { compact: true; }
+                }
+            }
+        }
+    }
+
+    // Resting in full screen: any movement brings the controls back.
+    if Viz.idle && root.full: TouchArea {
+        mouse-cursor: none;
+        moved => { root.wake(); }
+        pointer-event(e) => { root.wake(); }
+    }
+    // Visualiser settings.
+    if root.pop-open: TouchArea {
+        clicked => { root.pop-open = false; }
+    }
+    if root.pop-open: VizPop {
+        x: root.width - self.width - 18px;
+        y: 60px;
+        acc: root.acc;
+        full: root.full;
+        toggle-full => { root.toggle-full(); }
+    }
+}

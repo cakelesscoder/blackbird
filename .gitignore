@@ -1,7 +1,5 @@
-node_modules
-dist
-src-tauri/target
-src-tauri/gen
+/target
+/target-sep
 scripts/casttest/sil.mp3
 *.tsbuildinfo
 
@@ -15,6 +13,6 @@ loudness.json
 pads.json
 *.onnx
 # ...except the beat tracker, which is built into the program.
-!src-tauri/models/*.onnx
+!core/models/*.onnx
 .env
 .env.*

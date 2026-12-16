@@ -1,0 +1,358 @@
+// Artists (views/Library.tsx Artists): cards or a list, A–Z with a jump bar, or by album count.
+
+import { Tip } from "../widgets/services.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Input, Seg, Slider, ScrollArea, Note, TipBox } from "../widgets/controls.slint";
+import { Cover } from "../widgets/media.slint";
+import { Lib, Artists, ArtistRowData, ArtistItem } from "state.slint";
+import { PageTitle, Dim } from "common.slint";
+
+component ArtistCardView inherits Rectangle {
+    in property <ArtistItem> a;
+    in property <int> index;
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Artists.open(root.index); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                Artists.menu(root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: 3px;
+        art := Rectangle {
+            height: self.width;
+            Cover {
+                source: root.a.cover;
+                has: root.a.has-cover;
+                round: true;
+                label: root.a.initials;
+                tint: root.a.hue;
+            }
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Artists.open(root.index); }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                        Artists.menu(root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
+            Rectangle {
+                opacity: ta.has-hover || pta.has-hover ? 1 : 0;
+                animate opacity { duration: 150ms; }
+                x: (parent.width - 36px) / 2;
+                y: parent.height - 44px;
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.accent;
+                Icon {
+                    name: "shuffle";
+                    size: 15px;
+                    color: Theme.accent-text;
+                }
+                pta := TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            Tip.show("Shuffle everything by them", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                        } else {
+                            Tip.hide("Shuffle everything by them");
+                        }
+                    }
+                    mouse-cursor: pointer;
+                    clicked => { Artists.shuffle(root.index); }
+                }
+            }
+        }
+        Rectangle { height: 4px; }
+        Text {
+            text: root.a.name;
+            font-weight: 700;
+            color: Theme.text;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.a.albums;
+            font-size: Theme.fs-small;
+            color: Theme.text-dim;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component ArtistRowView inherits Rectangle {
+    in property <ArtistItem> a;
+    in property <int> index;
+    border-radius: 10px;
+    background: ta.has-hover ? Theme.glass-2 : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Artists.open(root.index); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                Artists.menu(root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding: 6px;
+        padding-left: 8px;
+        spacing: 12px;
+        Cover {
+            width: 40px;
+            height: 40px;
+            source: root.a.cover;
+            has: root.a.has-cover;
+            round: true;
+            label: root.a.initials;
+            tint: root.a.hue;
+        }
+        Text {
+            text: root.a.name;
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.a.albums;
+            font-size: Theme.fs-small;
+            color: Theme.text-dim;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component ArtistsView inherits Rectangle {
+    property <int> reset: Artists.reset;
+    changed reset => { sa.scroll-to(0); }
+    property <bool> bar: Artists.sort == 0 && Artists.letters.length > 1;
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 8px;
+            padding-bottom: 30px;
+            spacing: 16px;
+            HorizontalLayout {
+                spacing: 14px;
+                PageTitle {
+                    text: "Artists";
+                    horizontal-stretch: 0;
+                }
+                Dim {
+                    text: Artists.total;
+                    horizontal-stretch: 0;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Input {
+                        width: 200px;
+                        placeholder: "Filter…";
+                        text: Artists.filter;
+                        edited(t) => { Artists.set-filter(t); }
+                        escaped => { Artists.set-filter(""); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Seg {
+                        mini: true;
+                        options: [{ label: "A–Z", icon: "" }, { label: "Most albums", icon: "" }];
+                        current: Artists.sort;
+                        picked(i) => { Artists.set-sort(i); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Seg {
+                        mini: true;
+                        options: [{ label: "Cards", icon: "" }, { label: "List", icon: "" }];
+                        current: Artists.view;
+                        picked(i) => { Artists.set-view(i); }
+                    }
+                }
+                if Artists.view == 0: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            border-width: 1.5px;
+                            border-color: Theme.text-dim;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Slider {
+                            width: 110px;
+                            minimum: 90;
+                            maximum: 220;
+                            step: 5;
+                            wheel-step: 10;
+                            value: Artists.size;
+                            tip: "Card size";
+                            moved(v) => { Artists.set-size(v); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 13px;
+                            height: 13px;
+                            border-radius: 6.5px;
+                            border-width: 2px;
+                            border-color: Theme.text-dim;
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if Artists.loading || Artists.error != "": Note {
+                loading: Artists.loading;
+                error: Artists.error != "";
+                text: Artists.error != "" ? Artists.error : "Loading…";
+            }
+            if !Artists.loading && Artists.total == 0 && Artists.error == "": Note {
+                text: Artists.filter != "" ? "No artists match “" + Artists.filter + "”." : "No artists yet.";
+            }
+            body := Rectangle {
+                height: Artists.height;
+                property <length> w: self.width - (root.bar ? 40px : 0px);
+                property <int> cols: Artists.view == 0 ? max(1, Math.floor((self.w + 14px) / (Artists.size * 1px + 14px))) : max(1, Math.floor((self.w + 14px) / 294px));
+                property <length> cw: (self.w - (self.cols - 1) * 14px) / self.cols;
+                changed cw => { Artists.set-cols(self.cols, self.cw); }
+                init => { Artists.set-cols(self.cols, self.cw); }
+                property <length> top: -sa.viewport-y - self.y;
+                property <int> first: Artists.row-at(max(0px, self.top), Lib.ver);
+                property <int> last: Artists.row-at(max(0px, self.top + sa.visible-height), Lib.ver);
+                property <int> px: Math.round((Artists.view == 0 ? self.cw : 40px) / 1phx);
+                for k in max(0, min(Artists.rows - body.first, body.last - body.first + 1)): rw := Rectangle {
+                    property <int> ri: body.first + k;
+                    property <ArtistRowData> r: Artists.row(self.ri, Lib.ver);
+                    x: 0;
+                    y: Artists.row-y(self.ri, Lib.ver);
+                    width: body.w;
+                    height: Artists.row-y(self.ri + 1, Lib.ver) - self.y;
+                    if rw.r.letter != "": Rectangle {
+                        Text {
+                            x: 0;
+                            y: parent.height - 34px;
+                            text: rw.r.letter;
+                            font-size: Theme.fs-h2 * 1.1;
+                            font-weight: 700;
+                            color: Theme.text;
+                        }
+                        Rectangle {
+                            y: parent.height - 7px;
+                            height: 1px;
+                            background: Theme.border;
+                        }
+                    }
+                    for j in rw.r.n: Rectangle {
+                        x: j * (body.cw + 14px);
+                        y: 0;
+                        width: body.cw;
+                        height: Artists.view == 0 ? body.cw + 46px : 52px;
+                        if Artists.view == 0: ArtistCardView {
+                            index: rw.r.start + j;
+                            a: Artists.item(self.index, body.px, Lib.ver);
+                        }
+                        if Artists.view == 1: ArtistRowView {
+                            index: rw.r.start + j;
+                            a: Artists.item(self.index, body.px, Lib.ver);
+                        }
+                    }
+                }
+                // The A–Z bar: click or drag along it to jump.
+                if root.bar: jb := Rectangle {
+                    x: parent.width - 30px;
+                    // Held still while dragging, so the letter under the pointer doesn't drift as
+                    // the page scrolls beneath it.
+                    property <length> natural-y: clamp(body.top + 8px, 0px, max(0px, body.height - self.height));
+                    // Where it was on screen (relative to the top of the view) when the press began.
+                    property <length> pinned-y;
+                    property <bool> pinned;
+                    y: self.pinned ? self.pinned-y + body.top : self.natural-y;
+                    width: 30px;
+                    height: min(sa.visible-height - 24px, Artists.letters.length * 22px + 8px);
+                    border-radius: 15px;
+                    background: Theme.glass-2;
+                    property <string> active: Artists.letter-at(max(0px, body.top + 24px), Lib.ver);
+                    property <length> lh: (self.height - 8px) / Artists.letters.length;
+                    function jump(py: length) {
+                        let i = clamp(Math.floor((py - 4px) / self.lh), 0, Artists.letters.length - 1);
+                        sa.scroll-to(body.y + Artists.letter-y(Artists.letters[i], Lib.ver));
+                    }
+                    // The letter under the pointer swells (its neighbours a little), as on the old bar.
+                    property <int> hover-i: jta.has-hover ? clamp(Math.floor((jta.mouse-y - 4px) / self.lh), 0, Artists.letters.length - 1) : -1;
+                    for l[i] in Artists.letters: Rectangle {
+                        x: 3px;
+                        y: 4px + i * jb.lh;
+                        width: parent.width - 6px;
+                        height: jb.lh;
+                        border-radius: min(self.width, self.height) / 2;
+                        background: l == jb.active ? Theme.accent : transparent;
+                        animate background { duration: 150ms; }
+                        property <float> grow: i == jb.hover-i ? 1.45 : abs(i - jb.hover-i) == 1 && jb.hover-i >= 0 ? 1.18 : 1;
+                        Text {
+                            text: l == "[Unknown]" ? "?" : l;
+                            font-size: min(Theme.fs-tiny, jb.lh * 0.8) * parent.grow;
+                            animate font-size { duration: 150ms; easing: ease-out; }
+                            font-weight: 700;
+                            color: l == jb.active ? Theme.accent-text : i == jb.hover-i ? Theme.text : Theme.text-dim;
+                        }
+                    }
+                    jta := TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down {
+                                jb.pinned-y = jb.natural-y - body.top;
+                                jb.pinned = true;
+                                jb.jump(self.mouse-y);
+                            }
+                            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                                jb.pinned = false;
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                jb.jump(self.mouse-y);
+                            }
+                        }
+                    }
+                    // While dragging along the bar: the letter in a big bubble beside it.
+                    if jta.pressed && jb.hover-i >= 0: Rectangle {
+                        x: -self.width - 14px;
+                        y: 4px + (jb.hover-i + 0.5) * jb.lh - self.height / 2;
+                        width: 64px;
+                        height: 64px;
+                        border-radius: 18px;
+                        background: Theme.accent;
+                        drop-shadow-blur: 30px;
+                        drop-shadow-color: #00000073;
+                        drop-shadow-offset-y: 10px;
+                        animate y { duration: 90ms; }
+                        Text {
+                            text: Artists.letters[jb.hover-i] == "[Unknown]" ? "?" : Artists.letters[jb.hover-i];
+                            font-size: Theme.fs * 2;
+                            font-weight: 800;
+                            color: Theme.accent-text;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

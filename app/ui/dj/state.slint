@@ -1,0 +1,407 @@
+// State and actions of the DJ view, filled in and handled by app/src/bridge/dj.rs.
+//
+// Slow state (what's loaded, knobs, buttons) lives in small per-deck models that Rust only
+// touches when something changed. Fast state (positions, levels, beat phase) is a handful of
+// plain properties moved by a timer that runs only while the DJ view is on screen.
+
+export struct DeckInfo {
+    loaded: bool,
+    title: string,
+    artist: string,
+    song-id: string,
+    cover: image,
+    has-cover: bool,
+    duration: float,
+    // Track BPM (before the tempo fader), 0 when unknown.
+    bpm: float,
+    bpm-detected: float,
+    bpm-text: string,
+    corrected: bool,
+    analyzed: bool,
+    partial: bool,
+    analyzed-secs: float,
+    // Key as heard at the current tempo.
+    key-code: string,
+    key-name: string,
+    key-color: color,
+    key-shifted: bool,
+    // "perfect" | "good" | "clash" | "" (versus the other deck)
+    key-compat: string,
+    key-tip: string,
+    key-pending: bool,
+    buffering: bool,
+    // Decoded so far / waveform analysed so far, as fractions of the track.
+    decoded-frac: float,
+    wave-frac: float,
+}
+
+export struct DeckCtl {
+    playing: bool,
+    synced: bool,
+    keylock: bool,
+    pfl: bool,
+    scratching: bool,
+    tempo: float,
+    tempo-target: float,
+    rate: float,
+    cue: float,
+    loop-on: bool,
+    loop-start: float,
+    loop-end: float,
+    loop-in-on: bool,
+    loop-in: float,
+    loop-beats: float,
+    bar-jump: bool,
+    bar-jump-at: float,
+    bar-jump-to: float,
+    // Knobs, 0..1 (0.5 = unity for gain / EQ, centre for the filter).
+    gain: float,
+    hi: float,
+    mid: float,
+    low: float,
+    filter: float,
+    volume: float,
+    echo: float,
+    reverb: float,
+    echo-beats: float,
+    echo-label: string,
+    // Hot cue times in seconds (-1 = not set).
+    cues: [float],
+    stem-gain: [float],
+}
+
+export struct StemUi {
+    // "none" (nothing loaded), "idle", "model" (downloading the model), "job", "stems"
+    mode: string,
+    label: string,
+    progress: float,
+    error: bool,
+    can-stop: bool,
+    // Which parts of the track are separated so far (while still going).
+    map: image,
+    map-on: bool,
+    // Where Auto DJ brings this track in (fraction of the track), -1 if not planned.
+    in-at: float,
+    tip: string,
+}
+
+export struct PadUi {
+    loaded: bool,
+    name: string,
+    playing: bool,
+    pending: bool,
+    looped: bool,
+    mode: string,
+    tag: string,
+    tip: string,
+    progress: float,
+    gain: float,
+    start: float,
+    end: float,
+    beats: float,
+}
+
+export struct DjRow {
+    title: string,
+    artist: string,
+    dur: string,
+    bpm: string,
+    key-code: string,
+    key-color: color,
+    cover: image,
+    current: bool,
+    played: bool,
+    // On a deck: 0 / 1, else -1.
+    deck: int,
+}
+
+// Auto DJ's plan, as markers on one deck's waveforms.
+export struct MixMark {
+    on: bool,
+    // "in" | "out"
+    kind: string,
+    at: float,
+    len: float,
+}
+
+export struct WheelCell {
+    commands: string,
+    fill: color,
+    lx: float,
+    ly: float,
+    code: string,
+    name: string,
+    decks: string,
+    dim: bool,
+    here: bool,
+}
+
+export struct TempoOpt {
+    bpm: float,
+    label: string,
+}
+
+export global Dj {
+    // ---------- view ----------
+    in-out property <string> layout: "full";        // "full" | "simple"
+    in-out property <bool> coach: true;
+    in-out property <bool> scrub-link: false;
+    in-out property <bool> mx-more: false;
+    in-out property <[int]> pad-mode: [0, 0];        // 0 cues, 1 loop, 2 sampler
+    // A grab on both decks is under way (both waveforms / jogs show it).
+    in-out property <bool> scrubbing-both: false;
+    callback shown();
+    callback set-layout(string);
+    callback set-coach(bool);
+    callback set-scrub-link(bool);
+    callback set-mx-more(bool);
+    callback set-pad-mode(int, int);
+
+    // ---------- decks ----------
+    in property <[DeckInfo]> info: [{}, {}];
+    in property <[DeckCtl]> ctl: [{ cues: [-1, -1, -1, -1, -1, -1, -1, -1], stem-gain: [1, 1, 1, 1] }, { cues: [-1, -1, -1, -1, -1, -1, -1, -1], stem-gain: [1, 1, 1, 1] }];
+    in property <[StemUi]> stems: [{ mode: "none" }, { mode: "none" }];
+    in property <[MixMark]> mark: [{}, {}];
+    // The Auto DJ plan was adjusted by hand.
+    in property <bool> plan-custom;
+    in property <bool> auto;
+    in property <int> active;
+    in property <bool> stems-auto;
+    // "" when there's no model choice to show, else "Auto" / "Full" / "Fast".
+    in property <string> stems-model;
+    // Is the live deck allowed to skip, per deck.
+    in property <[bool]> can-skip: [false, false];
+    in property <[string]> skip-tip: ["", ""];
+
+    // Fast state, moved by the timer.
+    in property <float> pos-a;
+    in property <float> pos-b;
+    in property <float> level-a;
+    in property <float> level-b;
+    in property <bool> clip-a;
+    in property <bool> clip-b;
+    // Beat match: tempo difference text, phase (-0.5..0.5) and whether it's shown.
+    in property <string> bm-text: "Load both decks to compare";
+    in property <bool> bm-phase-on;
+    in property <float> bm-phase;
+    in property <bool> bm-locked;
+    in property <float> xf;
+    in property <bool> mixing;
+    in property <int> mixing-to;
+    in property <float> mix-progress;
+    in property <bool> recording;
+    in property <string> rec-time;
+    in property <[string]> times: ["0:00", "0:00"];
+    in property <[string]> remain: ["-0:00", "-0:00"];
+
+    callback deck-toggle(int);
+    callback deck-cue(int);
+    callback deck-sync(int);
+    callback deck-skip(int);
+    callback deck-set(int, string, float);
+    callback deck-nudge(int, float);
+    callback deck-keylock(int);
+    // Seek to a fraction of the track; quantize = on the next bar.
+    callback deck-seek(int, float, bool);
+    callback hotcue(int, int, string);
+    callback deck-loop(int, string, float);
+    callback grid(int, string, float);
+    // <= 0: back to the detected tempo.
+    callback set-bpm(int, float);
+    callback tempo-reset(int);
+    // Scratching / scrubbing: secs of record movement per call.
+    callback scratch-start(int, bool);
+    callback scratch-move(int, float);
+    callback scratch-end(int);
+    // Auto DJ mix point dragged to a fraction of the track.
+    callback move-mark(int, float);
+    callback reset-plan();
+
+    // Tap tempo (BPM popover).
+    in property <string> tap-text: "tap along to the beat";
+    in property <float> tap-bpm;
+    callback tap();
+    callback tap-clear();
+
+    // ---------- waveforms ----------
+    // Scrolling waveform strips: two masks (lows in the deck colour; mids, highs and the beat
+    // grid in the text colour), `strip-start` seconds at their left edge.
+    in property <image> wave-low-a;
+    in property <image> wave-hi-a;
+    in property <image> wave-low-b;
+    in property <image> wave-hi-b;
+    in property <float> strip-start-a;
+    in property <float> strip-start-b;
+    in property <float> strip-secs-a: 30;
+    in property <float> strip-secs-b: 30;
+    in property <[float]> span: [10, 10];
+    in property <image> overview-a;
+    in property <image> overview-b;
+    callback wave-size(int, length, length);
+    callback overview-size(int, length, length);
+    callback wave-zoom(int, float);
+
+    // ---------- mixer ----------
+    in property <int> mix-bars: 16;
+    in property <string> mix-style: "auto";
+    in property <bool> restore-tempo: true;
+    in property <bool> cue-split;
+    in property <float> cue-volume: 0.8;
+    in property <int> mix-cue;
+    in property <[bool]> playing: [false, false];
+    in property <string> auto-what;
+    in property <string> auto-why;
+    in property <string> focus-label;
+    callback set-xf(float);
+    callback mix-to(int);
+    callback mix-cancel();
+    callback set-mix-bars(int);
+    callback set-mix-style(string);
+    callback set-restore-tempo(bool);
+    callback set-auto(bool);
+    callback record();
+    callback set-cue-mode(bool, float);
+    callback set-mix-cue(int);
+    callback clear-focus();
+
+    // ---------- coach ----------
+    in property <string> tip;
+    in property <string> tip-tone;
+    in property <string> tip-more;
+    in property <[string]> bar-text: ["-", "-"];
+    in property <[int]> phrase: [0, 0];
+
+    // ---------- stems ----------
+    callback stems-separate(int);
+    callback stems-stop(int);
+    callback stems-stop-all();
+    callback stems-auto-toggle();
+    callback stems-model-next();
+    callback stem-toggle(int, int);
+    callback stem-solo(int, int);
+    callback stems-all-on(int);
+
+    // ---------- sampler ----------
+    in property <[PadUi]> pads;
+    in property <int> bank;
+    in property <[bool]> bank-live: [false, false, false, false];
+    in property <[bool]> bank-used: [false, false, false, false];
+    in property <int> quant;
+    in property <bool> sampler-live;
+    in property <int> edit-pad: -1;
+    in property <int> edit-deck;
+    in property <image> edit-peaks;
+    callback pad-press(int);
+    callback pad-release(int);
+    callback set-bank(int);
+    callback set-quant(int);
+    callback pads-stop();
+    callback pad-edit(int, int);
+    callback pad-edit-close();
+    callback pad-rename(int, string);
+    callback pad-mode-set(int, string);
+    callback pad-gain(int, float);
+    callback pad-trim(int, float, float);
+    callback pad-capture(int, int, float);
+    callback pad-load-file(int);
+    callback pad-clear(int);
+    callback pads-reset();
+
+    // ---------- browser (queue / search) ----------
+    in-out property <int> browser-tab;               // 0 queue, 1 search
+    in property <[DjRow]> queue;
+    in property <[DjRow]> results;
+    in property <string> queue-summary;
+    in property <int> queue-current: -1;
+    in property <bool> searching;
+    in property <string> search-note;
+    callback search(string);
+    callback row-shown(int, int);
+    // Load list `tab`'s row onto a deck.
+    callback load(int, int, int);
+    callback play-row(int, int);
+    callback queue-action(string);
+
+    // Dragging a row onto a deck (or a sampler pad).
+    in-out property <bool> dragging;
+    in-out property <string> drag-title;
+    in-out property <length> drag-x;
+    in-out property <length> drag-y;
+    // Where a drop would land: 0 / 1 = deck, 100 + n = sampler pad n, -1 = nowhere.
+    in-out property <int> drag-target: -1;
+
+    // ---------- overlays ----------
+    // One hover tip for the whole view (controls report hover; DjView draws it after a delay).
+    in-out property <string> hover-tip;
+    in-out property <length> hover-x;
+    in-out property <length> hover-y;
+    in-out property <bool> hover-on;
+    public function hint(on: bool, text: string, x: length, y: length) {
+        if on && text != "" {
+            self.hover-tip = text;
+            self.hover-x = x;
+            self.hover-y = y;
+            self.hover-on = true;
+        } else if !on && self.hover-tip == text {
+            self.hover-on = false;
+        }
+    }
+    in-out property <bool> key-wheel;
+    in property <[WheelCell]> wheel;
+    in property <string> wheel-note;
+
+    // ---------- simple mixer ----------
+    in property <float> sm-out-at;
+    in property <float> sm-in-at;
+    in property <float> sm-bars-secs: 32;
+    in property <int> sm-bars: 8;
+    in property <string> sm-style: "bass";
+    in property <string> sm-head;
+    in property <bool> sm-custom;
+    in property <image> lane-a;
+    in property <image> lane-b;
+    in property <image> lane-grid-a;
+    in property <image> lane-grid-b;
+    // Each lane image covers `lane-secs` seconds from `lane-start` (in that deck's own time).
+    in property <float> lane-start-a;
+    in property <float> lane-start-b;
+    in property <float> lane-secs: 120;
+    in property <float> sm-span: 40;
+    in property <string> sm-out-text;
+    in property <string> sm-in-text;
+    callback sm-size(length, length);
+    callback sm-drag(int, float, bool);
+    callback sm-set-bars(int);
+    callback sm-set-style(string);
+    callback sm-mix-now();
+    callback sm-reset();
+
+    // ---------- tempo check (by ear) ----------
+    in-out property <bool> tc-open;
+    in property <string> tc-status;
+    in property <string> tc-title;
+    in property <string> tc-artist;
+    in property <string> tc-album;
+    in property <image> tc-cover;
+    in property <string> tc-count;
+    in property <[TempoOpt]> tc-options;
+    in property <float> tc-pick;
+    in property <image> tc-wave;
+    in property <[float]> tc-clicks;
+    in property <float> tc-play;
+    in property <bool> tc-ready;
+    in property <string> tc-tap-bpm: "– BPM";
+    in property <string> tc-tap-note;
+    in property <bool> tc-tap-use;
+    in property <int> tc-flash;
+    in property <bool> tc-done;
+    in property <string> tc-done-text;
+    // Open with the whole library, or (from Rust) with a list of songs.
+    callback tc-start();
+    callback tc-preview(float);
+    callback tc-tap();
+    callback tc-answer(float);
+    callback tc-use-taps();
+    callback tc-skip();
+    callback tc-close();
+}

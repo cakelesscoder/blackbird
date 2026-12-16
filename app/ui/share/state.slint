@@ -1,0 +1,63 @@
+// Share the party (a web page for guests on the same Wi-Fi) and Cast to a speaker
+// (components/Share.tsx). bridge/settings/share.rs fills `Share`.
+
+export struct CastDev {
+    id: string,
+    name: string,
+    detail: string,
+}
+
+export global Share {
+    // ---- sharing ----
+    in property <bool> on;
+    in property <string> url;
+    in property <image> qr;
+    in property <bool> q-queue: true;
+    in property <bool> q-playback: true;
+    in property <bool> q-mix: true;
+    in property <[string]> clients;
+    in property <int> listeners;
+    in property <string> firewall;
+    in property <string> firewall-cmd;
+    in property <string> error;
+    in property <bool> copied;
+    in property <bool> fw-copied;
+    callback start();
+    callback stop();
+    callback set-perm(string, bool);
+    callback copy-url();
+    callback copy-firewall();
+    // The dialog opened / closed (it polls while open).
+    callback opened(bool);
+
+    // ---- casting ----
+    in property <bool> searching;
+    in property <[CastDev]> devices;
+    in property <bool> searched;
+    // "idle" | "connecting" | "playing" | "error"
+    in property <string> state: "idle";
+    in property <string> active-name;
+    in property <string> active-status;
+    // "ok" | "mid" | "bad" (how far behind the speaker is)
+    in property <string> lag-level;
+    in property <string> lag-tip;
+    in property <float> volume: 0.5;
+    in property <bool> mute-local: true;
+    in property <bool> smooth;
+    in property <bool> video: true;
+    in property <string> note;
+    in property <string> cast-error;
+    in property <string> last-error;
+    // Music Assistant: "" (signed in, fine), "setup" (not set up), or its error.
+    in property <string> ma;
+    callback cast-opened();
+    callback search();
+    callback cast-start(string);
+    callback cast-stop();
+    callback resync();
+    callback set-volume(float);
+    callback set-mute-local(bool);
+    callback set-smooth(bool);
+    callback set-video(bool);
+    callback open-ma();
+}

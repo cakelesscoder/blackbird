@@ -1,0 +1,140 @@
+// What the player bar, now-playing and EQ panels show (bridge/player.rs keeps it up to date).
+
+// One deck in DJ mode's player bar.
+export struct MiniDeck {
+    loaded: bool,
+    playing: bool,
+    buffering: bool,
+    has-song: bool,
+    title: string,
+    artist: string,
+    artist-id: string,
+    cover: image,
+    has-cover: bool,
+    // Live BPM ("128.0"), "" when unknown.
+    bpm: string,
+    bpm-provisional: bool,
+    bpm-tip: string,
+    key: string,
+    key-color: color,
+    // vs the other deck: 0 none, 1 good, 2 same, 3 clash.
+    key-fit: int,
+    synced: bool,
+    can-sync: bool,
+    // 0..1 of the track.
+    pos: float,
+    buf: float,
+    remain: string,
+    // Auto DJ's plan on this deck (fractions of the track; < 0: none).
+    am-in: float,
+    am-out: float,
+    am-w: float,
+    am-tip: string,
+}
+
+export global Player {
+    // ---- the song playing (Listen mode, now-playing panel) ----
+    in-out property <bool> has-song;
+    in-out property <string> song-id;
+    in-out property <string> title: "Nothing playing";
+    in-out property <string> artist;
+    in-out property <string> artist-id;
+    in-out property <string> album;
+    in-out property <string> album-id;
+    in-out property <string> year;
+    in-out property <image> cover;
+    in-out property <bool> has-cover;
+    in-out property <image> cover-big;
+    in-out property <int> rating;
+    in-out property <bool> can-rate;
+    // Where it comes from ("FLAC · 1000 kbps · Streaming").
+    in-out property <string> source;
+    in-out property <string> source-tip;
+    in-out property <string> next-title;
+    in-out property <string> next-artist;
+    in-out property <string> next-artist-id;
+    in-out property <string> bpm;
+    in-out property <bool> bpm-provisional;
+    in-out property <string> key;
+    in-out property <color> key-color;
+    // ---- transport ----
+    in-out property <bool> playing;
+    in-out property <bool> buffering;
+    // 0..1
+    in-out property <float> pos;
+    in-out property <float> buf;
+    in-out property <float> duration;
+    in-out property <string> time: "0:00";
+    in-out property <string> remain: "-0:00";
+    in-out property <bool> shuffle;
+    // "off" | "all" | "one"
+    in-out property <string> repeat: "off";
+    in-out property <bool> radio;
+    in-out property <bool> radio-blocked;
+    in-out property <string> radio-tip;
+    in-out property <bool> mix-on;
+    in-out property <bool> dj-mode;
+    in-out property <bool> auto;
+    in-out property <float> crossfade;
+    in-out property <bool> sync-mix;
+    in-out property <bool> restore-tempo;
+    in-out property <float> volume: 0.8;
+    in-out property <bool> casting;
+    in-out property <bool> sharing;
+    // ---- DJ mode ----
+    in-out property <[MiniDeck]> decks: [{}, {}];
+    in-out property <float> crossfader;
+    in-out property <bool> mixing;
+    in-out property <float> mix-progress;
+    // Mix button: which deck it mixes into (-1: none ready).
+    in-out property <int> mix-to: -1;
+    in-out property <string> mix-tip;
+    // Auto DJ steered by a genre or era mix.
+    in-out property <string> focus-kind;
+    in-out property <string> focus-label;
+    in-out property <string> focus-tip;
+    // ---- listening EQ ----
+    in-out property <bool> eq-enabled;
+    in-out property <[float]> eq-gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    in-out property <float> eq-preamp;
+    in-out property <bool> eq-auto-headroom: true;
+    in-out property <int> eq-preset;
+    in-out property <[string]> eq-presets;
+    in-out property <bool> dac-present;
+    // Engine trouble ("Audio output problem: …").
+    in-out property <string> output-error;
+
+    callback toggle-play();
+    callback prev();
+    callback next();
+    callback seek(float);
+    callback set-shuffle(bool);
+    callback cycle-repeat();
+    callback set-radio(bool);
+    callback set-volume(float);
+    callback toggle-mute();
+    callback set-crossfade(float, bool);
+    callback set-restore-tempo(bool);
+    callback rate(int);
+    callback open-artist(string);
+    callback open-album(string);
+    callback open-fullscreen();
+    callback deck-toggle(int);
+    callback deck-seek(int, float, bool);
+    callback deck-sync(int);
+    callback set-crossfader(float);
+    callback mix();
+    callback mix-cancel();
+    callback set-auto(bool);
+    callback clear-focus();
+    callback open-focus();
+    callback eq-set-enabled(bool);
+    callback eq-set-band(int, float);
+    callback eq-set-preamp(float);
+    callback eq-pick-preset(int);
+    callback eq-set-auto-headroom(bool);
+    callback eq-reset();
+    callback open-dac();
+    // The bar is on screen (timers only run while something shows them).
+    callback visible-changed(bool);
+}

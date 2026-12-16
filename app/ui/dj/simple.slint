@@ -1,0 +1,400 @@
+// The simple mixer, in the spirit of Spotify's Mix: what's playing, what's next, and the
+// transition between them laid out on one timeline you can drag.
+
+import { Theme } from "../theme.slint";
+import { Dj, DeckInfo, DeckCtl } from "state.slint";
+import { Pill, Seg, Fader, DeckChip } from "controls.slint";
+import { KeyChip, StemStrip } from "deck.slint";
+import { DropSpot } from "browser.slint";
+import { DropZone } from "../widgets/media.slint";
+
+component TrackCard inherits Rectangle {
+    in property <int> deck;
+    in property <string> label;
+    property <DeckInfo> info: Dj.info[deck];
+    property <DeckCtl> ctl: Dj.ctl[deck];
+    background: Theme.glass-2;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+    Rectangle { y: 0; height: 3px; background: Theme.deck-color(root.deck); }
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 15px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 6px;
+            DeckChip { deck: root.deck; }
+            Text {
+                text: root.label.to-uppercase();
+                font-size: Theme.fs-tiny;
+                font-weight: 700;
+                letter-spacing: 1px;
+                color: Theme.text-dim;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 76px;
+                height: 76px;
+                border-radius: 8px;
+                background: Theme.panel-3;
+                clip: true;
+                if root.info.has-cover: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.info.cover;
+                    image-fit: cover;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                horizontal-stretch: 1;
+                min-width: 40px;
+                Text {
+                    text: root.info.loaded ? root.info.title : "Empty: drop a track here";
+                    font-weight: 750;
+                    font-size: Theme.fs * 1.08;
+                    color: root.info.loaded ? Theme.text : Theme.text-dim;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.info.artist;
+                    color: Theme.text-dim;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    if root.info.bpm > 0: Text {
+                        text: Math.round(root.info.bpm * root.ctl.rate * 10) / 10 + " BPM";
+                        font-weight: 750;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    KeyChip { deck: root.deck; }
+                    if root.info.loaded: Text {
+                        // Position / length, as the old mixer showed it.
+                        property <int> secs: Math.round(root.info.duration);
+                        text: Dj.times[root.deck] + " / " + Math.floor(self.secs / 60) + ":" + (mod(self.secs, 60) < 10 ? "0" : "") + mod(self.secs, 60);
+                        color: Theme.text-dim;
+                        font-size: Theme.fs-small;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            if root.info.loaded: Rectangle {
+                y: (parent.height - 34px) / 2;
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: pta.has-hover ? Theme.text.brighter(0.1) : Theme.text;
+                Text {
+                    text: root.ctl.playing ? "❚❚" : "▶";
+                    color: Theme.panel-solid;
+                    font-size: Theme.fs-small;
+                }
+                pta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Dj.deck-toggle(root.deck); }
+                }
+            }
+        }
+        StemStrip { deck: root.deck; }
+    }
+    DropSpot { target: root.deck; tint: Theme.deck-color(root.deck); }
+    DropZone { key: "deck-" + root.deck; label: "Load to deck " + (root.deck == 0 ? "A" : "B"); }
+}
+
+component Timeline inherits Rectangle {
+    in property <int> a;
+    in property <int> b;
+    property <length> lane: 54px;
+    property <float> span: Dj.sm-span;
+    property <float> out: Dj.sm-out-at;
+    property <float> t0: out - 12;
+    property <float> shift: Dj.sm-in-at - out;
+    property <float> mix-secs: Dj.sm-bars-secs;
+    property <float> pos-a: a == 0 ? Dj.pos-a : Dj.pos-b;
+    property <int> drag-lane: -1;
+    property <length> drag-x;
+    property <float> drag-v;
+    pure function xof(t: float) -> length { return (t - t0) / span * self.width; }
+    height: lane * 2 + 10px;
+    border-radius: 8px;
+    background: Theme.glass-3;
+    clip: true;
+    changed width => { Dj.sm-size(self.width, self.lane); }
+    init => { Dj.sm-size(self.width, self.lane); }
+    // Mix window.
+    Rectangle {
+        x: root.xof(root.out);
+        width: root.mix-secs / root.span * root.width;
+        background: Theme.accent.with-alpha(0.14);
+    }
+    // Lane A: the outgoing track, in its own time.
+    Rectangle {
+        y: 0;
+        height: root.lane;
+        clip: true;
+        Image {
+            x: root.xof(Dj.lane-start-a);
+            width: Dj.lane-secs / root.span * root.width;
+            height: parent.height;
+            source: Dj.lane-a;
+            colorize: Theme.deck-color(root.a);
+            image-fit: fill;
+        }
+        Image {
+            x: root.xof(Dj.lane-start-a);
+            width: Dj.lane-secs / root.span * root.width;
+            height: parent.height;
+            source: Dj.lane-grid-a;
+            colorize: Theme.text.with-alpha(0.1);
+            image-fit: fill;
+        }
+        // After the mix: faded.
+        Rectangle {
+            x: max(0px, root.xof(root.out + root.mix-secs));
+            width: max(0px, root.width - self.x);
+            background: Theme.panel-solid.with-alpha(0.6);
+        }
+    }
+    // Lane B: the incoming track, shifted so its in point sits at the mix start.
+    Rectangle {
+        y: root.lane + 10px;
+        height: root.lane;
+        clip: true;
+        Image {
+            x: root.xof(Dj.lane-start-b - root.shift);
+            width: Dj.lane-secs / root.span * root.width;
+            height: parent.height;
+            source: Dj.lane-b;
+            colorize: Theme.deck-color(root.b);
+            image-fit: fill;
+        }
+        Image {
+            x: root.xof(Dj.lane-start-b - root.shift);
+            width: Dj.lane-secs / root.span * root.width;
+            height: parent.height;
+            source: Dj.lane-grid-b;
+            colorize: Theme.text.with-alpha(0.1);
+            image-fit: fill;
+        }
+        Rectangle {
+            x: 0;
+            width: max(0px, min(root.width, root.xof(root.out)));
+            background: Theme.panel-solid.with-alpha(0.6);
+        }
+    }
+    // Fade curves.
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        stroke: Theme.deck-color(root.a);
+        stroke-width: 2px;
+        commands: "M " + root.xof(root.out) / 1px + " 4 L " + root.xof(root.out + root.mix-secs) / 1px + " " + (root.lane / 1px - 4);
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        stroke: Theme.deck-color(root.b);
+        stroke-width: 2px;
+        commands: "M " + root.xof(root.out) / 1px + " " + (2 * root.lane / 1px + 6) + " L " + root.xof(root.out + root.mix-secs) / 1px + " " + (root.lane / 1px + 14);
+    }
+    // Outgoing playhead.
+    if root.xof(root.pos-a) >= 0 && root.xof(root.pos-a) <= root.width: Rectangle {
+        x: root.xof(root.pos-a);
+        y: 0;
+        width: 1px;
+        height: root.lane;
+        background: Theme.text;
+    }
+    ta := TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, "Drag the top lane to change where the current track mixes out; drag the bottom lane to change where the next one comes in", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        mouse-cursor: ew-resize;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.drag-lane = self.mouse-y < root.lane + 5px ? 0 : 1;
+                root.drag-x = self.mouse-x;
+                root.drag-v = root.drag-lane == 0 ? root.out : Dj.sm-in-at;
+            } else if e.kind == PointerEventKind.up && root.drag-lane >= 0 {
+                root.move(true);
+                root.drag-lane = -1;
+            }
+        }
+        moved => { root.move(false); }
+    }
+    function move(done: bool) {
+        if drag-lane < 0 {
+            return;
+        }
+        let dt = (ta.mouse-x - drag-x) / self.width * span;
+        if drag-lane == 0 {
+            Dj.sm-drag(0, max(0, drag-v + dt), done);
+        } else {
+            Dj.sm-drag(1, max(0, drag-v - dt), done);
+        }
+    }
+}
+
+export component SimpleMix inherits VerticalLayout {
+    property <int> a: Dj.active;
+    property <int> b: 1 - Dj.active;
+    spacing: 12px;
+    HorizontalLayout {
+        spacing: 12px;
+        TrackCard { deck: root.a; label: "Now playing"; horizontal-stretch: 1; }
+        Text {
+            text: "→";
+            font-size: Theme.fs * 1.6;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+        }
+        TrackCard { deck: root.b; label: Dj.auto ? "Up next" : "Other deck"; horizontal-stretch: 1; }
+    }
+    Rectangle {
+        background: Theme.glass-2;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            padding: 12px;
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "Transition"; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+                Text {
+                    text: Dj.sm-head;
+                    color: Theme.text-dim;
+                    font-size: Theme.fs-small;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                if Dj.sm-custom: Pill {
+                    text: "Reset to Auto DJ's plan";
+                    outline: false;
+                    fill: transparent;
+                    clicked => { Dj.sm-reset(); }
+                }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    Text { text: Dj.sm-out-text; font-size: Theme.fs-small; color: Theme.text-dim; horizontal-stretch: 1; }
+                    Text { text: Dj.sm-in-text; font-size: Theme.fs-small; color: Theme.text-dim; }
+                }
+                tl := Timeline {
+                    a: root.a;
+                    b: root.b;
+                }
+            }
+            FlexboxLayout {
+                spacing: 10px;
+                cross-axis-alignment: center;
+                Seg {
+                    item-height: 24px;
+                    font-size: Theme.fs-small;
+                    pad-x: 10px;
+                    items: ["4 bars", "8 bars", "16 bars", "32 bars"];
+                    selected: Dj.sm-bars == 4 ? 0 : Dj.sm-bars == 8 ? 1 : Dj.sm-bars == 16 ? 2 : 3;
+                    select(i) => { Dj.sm-set-bars(i == 0 ? 4 : i == 1 ? 8 : i == 2 ? 16 : 32); }
+                }
+                Seg {
+                    item-height: 24px;
+                    font-size: Theme.fs-small;
+                    pad-x: 10px;
+                    items: ["Fade", "Bass swap", "Filter", "Stems"];
+                    tips: ["A plain crossfade", "Bring the new track in without its bass, then swap the basslines halfway", "Sweep a filter over the outgoing track as it fades", "Blend on separated stems: drums and music first, vocals handed over without clashing (a bass swap if stems aren't ready)"];
+                    selected: Dj.sm-style == "fade" ? 0 : Dj.sm-style == "bass" ? 1 : Dj.sm-style == "filter" ? 2 : 3;
+                    select(i) => { Dj.sm-set-style(i == 0 ? "fade" : i == 1 ? "bass" : i == 2 ? "filter" : "stems"); }
+                }
+                Text {
+                    text: Dj.sm-bars + " bars ≈ " + Math.round(Dj.sm-bars-secs) + " s";
+                    color: Theme.text-dim;
+                    font-size: Theme.fs-small;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                if Dj.mixing: Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 120px;
+                    height: 8px;
+                    y: (parent.height - 8px) / 2;
+                    border-radius: 4px;
+                    background: Theme.panel-3;
+                    clip: true;
+                    Rectangle { x: 0; width: parent.width * Dj.mix-progress; background: Theme.accent; }
+                }
+                if Dj.mixing: Pill {
+                    height: 30px;
+                    text: "Cancel";
+                    clicked => { Dj.mix-cancel(); }
+                }
+                if !Dj.mixing: Pill {
+                    height: 36px;
+                    pad-x: 18px;
+                    text: "Mix now ▸";
+                    font-size: Theme.fs;
+                    weight: 700;
+                    on: true;
+                    enabled: Dj.info[root.b].loaded;
+                    tip: "Start the transition on the next bar";
+                    clicked => { Dj.sm-mix-now(); }
+                }
+                Pill {
+                    height: 30px;
+                    text: "Auto DJ " + (Dj.auto ? "on" : "off");
+                    on: Dj.auto;
+                    on-bg: Theme.accent-soft;
+                    on-fg: Theme.accent;
+                    tip: "Auto DJ: mixes through the queue on its own (and your edits above apply to the next transition)";
+                    clicked => { Dj.set-auto(!Dj.auto); }
+                }
+                if Dj.focus-label != "": Pill {
+                    height: 30px;
+                    text: Dj.focus-label + "  ✕";
+                    tip: "Auto DJ's radio keeps to this mix. Click to go back to everything.";
+                    clicked => { Dj.clear-focus(); }
+                }
+                if !Dj.mixing: Rectangle { horizontal-stretch: 1; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    DeckChip { deck: 0; y: (parent.height - 16px) / 2; }
+                    Fader {
+                        width: 220px;
+                        height: 20px;
+                        y: (parent.height - 20px) / 2;
+                        minimum: -1;
+                        maximum: 1;
+                        center: true;
+                        value: Dj.xf;
+                        tip: "Crossfader (double-click to centre)";
+                        moved(v) => { Dj.set-xf(v); }
+                        reset => { Dj.set-xf(0); }
+                    }
+                    DeckChip { deck: 1; y: (parent.height - 16px) / 2; }
+                }
+            }
+            if !Dj.auto: Text {
+                text: "Auto DJ is off: “Mix now” starts the transition on the next bar, bringing the other deck in from the point marked on its lane.";
+                color: Theme.text-dim;
+                font-size: Theme.fs-small;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

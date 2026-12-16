@@ -1,0 +1,368 @@
+// Small controls of the DJ view: buttons, knobs, faders, meters.
+// (DJ-specific for now; the generic ones could move to widgets/ once that exists.)
+
+import { Theme } from "../theme.slint";
+import { Dj } from "state.slint";
+
+// A rounded button: text, optional "on" state in a colour, hover / pressed / disabled looks.
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <color> on-bg: Theme.accent;
+    in property <color> on-fg: Theme.accent-text;
+    in property <color> fg: Theme.text-dim;
+    in property <color> fill: Theme.panel-2;
+    in property <bool> outline: true;
+    in property <length> font-size: Theme.fs-small;
+    in property <int> weight: 650;
+    in property <length> pad-x: 10px;
+    in property <length> radius: self.height / 2;
+    in property <string> tip;
+    in property <float> letter: 0;
+    in property <TextHorizontalAlignment> align: center;
+    out property <bool> hover: ta.has-hover;
+    out property <bool> down: ta.pressed;
+    callback clicked();
+    callback right-clicked();
+    callback double-clicked();
+    callback press(PointerEvent);
+    height: 24px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    preferred-width: label.preferred-width + 2 * pad-x;
+    min-width: label.min-width + 2 * pad-x;
+    border-radius: radius;
+    background: !enabled ? fill : on ? (ta.pressed ? on-bg.darker(0.15) : ta.has-hover ? on-bg.brighter(0.08) : on-bg)
+        : ta.pressed ? Theme.panel-3.darker(0.1) : ta.has-hover ? Theme.panel-3 : fill;
+    border-width: outline && !on ? 1px : 0;
+    border-color: Theme.border;
+    opacity: enabled ? 1 : 0.4;
+    animate background { duration: 90ms; }
+    label := Text {
+        x: root.pad-x;
+        width: parent.width - 2 * root.pad-x;
+        text: root.text;
+        color: root.on && root.enabled ? root.on-fg : ta.has-hover && root.enabled ? Theme.text : root.fg;
+        font-size: root.font-size;
+        font-weight: root.weight;
+        letter-spacing: root.letter * 1px;
+        horizontal-alignment: root.align;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, root.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+        double-clicked => { root.double-clicked(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                root.right-clicked();
+            }
+            root.press(e);
+        }
+    }
+}
+
+// A segmented choice ("Off | Beat | Bar").
+export component Seg inherits Rectangle {
+    in property <[string]> items;
+    in property <int> selected;
+    in property <[string]> tips;
+    in property <[bool]> live;
+    in property <[bool]> faint;
+    in property <length> item-height: 20px;
+    in property <length> font-size: Theme.fs-tiny;
+    in property <color> on-bg: Theme.accent;
+    in property <color> on-fg: Theme.accent-text;
+    in property <length> pad-x: 7px;
+    callback select(int);
+    height: item-height + 4px;
+    border-radius: self.height / 2;
+    background: Theme.panel-2;
+    border-width: 1px;
+    border-color: Theme.border;
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 0;
+        for it[i] in root.items: Rectangle {
+            horizontal-stretch: 0;
+            min-width: sp.min-width;
+            preferred-width: sp.preferred-width;
+            sp := Pill {
+                width: parent.width;
+                height: root.item-height;
+                text: it;
+                on: i == root.selected;
+                on-bg: root.on-bg;
+                on-fg: root.on-fg;
+                fill: transparent;
+                outline: false;
+                font-size: root.font-size;
+                pad-x: root.pad-x;
+                fg: root.faint[i] ? Theme.text-faint : Theme.text-dim;
+                tip: root.tips[i];
+                clicked => { root.select(i); }
+            }
+            if root.live[i]: Rectangle {
+                x: parent.width - 6px;
+                y: 3px;
+                width: 4px;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.accent2;
+            }
+        }
+    }
+}
+
+// A round knob: drag up / down (Shift: fine), scroll, double-click to reset.
+export component Knob {
+    in property <float> value;
+    in property <string> label;
+    in property <color> color: Theme.accent;
+    in property <bool> bipolar;
+    in property <float> default-value: 0.5;
+    in property <length> size: 30px;
+    in property <string> tip;
+    callback moved(float);
+    min-width: size;
+    max-width: size;
+    min-height: label != "" ? size + Theme.fs-tiny : size;
+    max-height: label != "" ? size + Theme.fs-tiny : size;
+    property <float> start;
+    property <bool> fine;
+    property <float> ang: -135 + clamp(value, 0, 1) * 270;
+    property <float> from: bipolar ? 0 : -135;
+    property <float> lo: min(from, ang);
+    property <float> hi: max(from, ang);
+    // Points on the arc in a 100 × 100 box (radius 42).
+    pure function px(a: float) -> float { return 50 + 42 * Math.sin(a * 1deg); }
+    pure function py(a: float) -> float { return 50 - 42 * Math.cos(a * 1deg); }
+    Rectangle {
+        y: 0;
+        width: root.size;
+        height: root.size;
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            stroke: Theme.panel-3;
+            stroke-width: max(2.5px, root.size / 11);
+            stroke-line-cap: round;
+            commands: "M " + px(-135) + " " + py(-135) + " A 42 42 0 1 1 " + px(135) + " " + py(135);
+        }
+        if root.hi - root.lo > 0.6: Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            stroke: root.color;
+            stroke-width: max(2.5px, root.size / 11);
+            stroke-line-cap: round;
+            commands: "M " + px(root.lo) + " " + py(root.lo) + " A 42 42 0 " + (root.hi - root.lo > 180 ? "1" : "0") + " 1 " + px(root.hi) + " " + py(root.hi);
+        }
+        cap := Rectangle {
+            width: parent.width * 0.56;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: ta.has-hover || ta.pressed ? Theme.panel-3.brighter(0.15) : Theme.panel-3;
+        }
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            stroke: Theme.text;
+            stroke-width: max(1.5px, root.size / 16);
+            stroke-line-cap: round;
+            commands: "M " + (50 + 6 * Math.sin(root.ang * 1deg)) + " " + (50 - 6 * Math.cos(root.ang * 1deg)) + " L " + (50 + 27 * Math.sin(root.ang * 1deg)) + " " + (50 - 27 * Math.cos(root.ang * 1deg));
+        }
+    }
+    if root.label != "": Text {
+        y: root.size - 1px;
+        width: root.size + 12px;
+        x: -6px;
+        text: root.label;
+        font-size: Theme.fs-tiny * 0.85;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+        color: Theme.text-faint;
+        horizontal-alignment: center;
+    }
+    ta := TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, root.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        mouse-cursor: ns-resize;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.start = root.value;
+                root.fine = e.modifiers.shift;
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.moved(clamp(root.start + (self.pressed-y - self.mouse-y) / 160px * (root.fine ? 0.25 : 1), 0, 1));
+            }
+        }
+        double-clicked => { root.moved(root.default-value); }
+        scroll-event(e) => {
+            root.moved(clamp(root.value + (e.delta-y > 0 ? 0.03 : -0.03), 0, 1));
+            accept
+        }
+    }
+}
+
+// A fader. Relative drag (the value moves from where you grab it; Shift: 5× finer),
+// scroll steps, double-click to reset. `center`: fills from the middle.
+export component Fader {
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <bool> vertical;
+    in property <bool> center;
+    in property <float> marker;
+    in property <bool> show-marker;
+    in property <color> color: Theme.accent;
+    in property <float> wheel-step: (maximum - minimum) / 40;
+    in property <length> track-size: 4px;
+    in property <length> thumb-long: vertical ? 10px : 12px;
+    in property <brush> track: Theme.panel-3;
+    in property <bool> show-fill: true;
+    in property <string> tip;
+    callback moved(float);
+    callback reset();
+    callback released();
+    out property <bool> active: ta.pressed;
+    property <float> t: clamp((value - minimum) / (maximum - minimum), 0, 1);
+    property <float> lo: center ? min(t, 0.5) : 0;
+    property <float> hi: center ? max(t, 0.5) : t;
+    property <length> span: vertical ? self.height : self.width;
+    property <float> base;
+    property <length> anchor;
+    property <bool> fine;
+    // The track.
+    Rectangle {
+        x: root.vertical ? (parent.width - root.track-size) / 2 : 0;
+        y: root.vertical ? 0 : (parent.height - root.track-size) / 2;
+        width: root.vertical ? root.track-size : parent.width;
+        height: root.vertical ? parent.height : root.track-size;
+        border-radius: root.track-size / 2;
+        background: root.track;
+        if root.show-fill: Rectangle {
+            x: root.vertical ? 0 : parent.width * root.lo;
+            y: root.vertical ? parent.height * (1 - root.hi) : 0;
+            width: root.vertical ? parent.width : parent.width * (root.hi - root.lo);
+            height: root.vertical ? parent.height * (root.hi - root.lo) : parent.height;
+            border-radius: parent.border-radius;
+            background: root.color;
+        }
+    }
+    if root.center: Rectangle {
+        x: root.vertical ? 3px : (parent.width - 1px) / 2;
+        y: root.vertical ? (parent.height - 1px) / 2 : 3px;
+        width: root.vertical ? parent.width - 6px : 1px;
+        height: root.vertical ? 1px : parent.height - 6px;
+        background: Theme.text-faint;
+    }
+    if root.show-marker && abs(root.marker - root.value) > (root.maximum - root.minimum) * 0.004: Rectangle {
+        property <float> m: clamp((root.marker - root.minimum) / (root.maximum - root.minimum), 0, 1);
+        x: root.vertical ? 3px : parent.width * m - 1px;
+        y: root.vertical ? parent.height * (1 - m) - 1px : 3px;
+        width: root.vertical ? parent.width - 6px : 2px;
+        height: root.vertical ? 2px : parent.height - 6px;
+        background: Theme.text-faint;
+    }
+    thumb := Rectangle {
+        x: root.vertical ? 2px : (parent.width - self.width) * root.t;
+        y: root.vertical ? (parent.height - self.height) * (1 - root.t) : 2px;
+        width: root.vertical ? parent.width - 4px : root.thumb-long;
+        height: root.vertical ? root.thumb-long : parent.height - 4px;
+        border-radius: 3px;
+        background: ta.has-hover || ta.pressed ? root.color : Theme.text;
+        drop-shadow-blur: 4px;
+        drop-shadow-color: #00000080;
+        drop-shadow-offset-y: 1px;
+    }
+    ta := TouchArea {
+        changed has-hover => { Dj.hint(self.has-hover, root.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.base = root.value;
+                root.anchor = root.vertical ? self.mouse-y : self.mouse-x;
+                root.fine = e.modifiers.shift;
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                root.released();
+            }
+            if e.kind == PointerEventKind.move && self.pressed && e.modifiers.shift != root.fine {
+                // Switching precision mid-drag: re-anchor so the thumb doesn't leap.
+                root.base = root.base + (root.vertical ? root.anchor - self.mouse-y : self.mouse-x - root.anchor) / root.span * (root.maximum - root.minimum) * (root.fine ? 0.2 : 1);
+                root.anchor = root.vertical ? self.mouse-y : self.mouse-x;
+                root.fine = e.modifiers.shift;
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.moved(clamp(root.base + (root.vertical ? root.anchor - self.mouse-y : self.mouse-x - root.anchor) / root.span * (root.maximum - root.minimum) * (root.fine ? 0.2 : 1), root.minimum, root.maximum));
+            }
+        }
+        double-clicked => { root.reset(); }
+        scroll-event(e) => {
+            root.moved(clamp(root.value + (e.delta-y > 0 ? root.wheel-step : -root.wheel-step), root.minimum, root.maximum));
+            accept
+        }
+    }
+}
+
+// Level meter: `level` 0..1 (dB-scaled by Rust), red top when clipping.
+export component Meter inherits Rectangle {
+    in property <float> level;
+    in property <bool> hot;
+    width: 5px;
+    border-radius: 3px;
+    background: Theme.glass-3;
+    clip: true;
+    Rectangle {
+        y: parent.height * (1 - clamp(root.level, 0, 1));
+        height: parent.height * clamp(root.level, 0, 1);
+        clip: true;
+        Rectangle {
+            y: parent.height - root.height;
+            height: root.height;
+            background: @linear-gradient(0deg, Theme.accent2 0%, Theme.accent 70%, #ffb020 90%);
+        }
+    }
+    if root.hot: Rectangle {
+        y: 0;
+        height: 3px;
+        background: #ff4d4d;
+    }
+}
+
+// A small square deck letter.
+export component DeckChip inherits Rectangle {
+    in property <int> deck;
+    in property <length> size: 16px;
+    width: size;
+    height: size;
+    border-radius: 4px;
+    background: Theme.deck-color(deck);
+    Text {
+        text: deck == 0 ? "A" : "B";
+        color: Theme.deck-text(root.deck);
+        font-size: root.size * 0.62;
+        font-weight: 800;
+    }
+}
+
+// Section label in small caps.
+export component Caps inherits Text {
+    font-size: Theme.fs-tiny * 0.9;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: Theme.text-faint;
+}

@@ -1,0 +1,10 @@
+[package]
+name = "shelf3d"
+version = "0.1.0"
+edition = "2021"
+description = "Software 3D for Skylark's album shelf: record sleeves on a sweeping arc"
+
+[dependencies]
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

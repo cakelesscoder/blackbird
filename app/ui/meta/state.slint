@@ -1,0 +1,96 @@
+// Fix metadata (views/Metadata.tsx, components/MetaFix.tsx): albums whose tags look incomplete,
+// the unattended fixer, and the review dialog. bridge/settings/meta.rs fills `Meta`.
+
+export struct IssueRow {
+    id: string,
+    name: string,
+    sub: string,
+    cover: image,
+    has-cover: bool,
+    issues: [string],
+    fixed: bool,
+}
+
+export struct AutoLogRow {
+    id: string,
+    name: string,
+    artist: string,
+    // "fixed" | "skipped" | "error"
+    status: string,
+    what: string,
+}
+
+export struct ChangeRow {
+    id: string,
+    label: string,
+    old: string,
+    new: string,
+    picked: bool,
+}
+
+export struct ChangeGroup {
+    title: string,
+    changes: [ChangeRow],
+    all-picked: bool,
+}
+
+export global Meta {
+    in property <string> folder;
+    in property <bool> folder-set;
+    in property <bool> loading;
+    in property <string> error;
+    in property <bool> checked;
+    // All, No genre, No year, No cover, Split in two.
+    in property <[string]> kinds: ["All", "No genre", "No year", "No cover", "Split in two"];
+    in property <[int]> counts: [0, 0, 0, 0, 0];
+    in property <int> filter;
+    in property <[IssueRow]> rows;
+    in property <int> more;
+    in property <int> listed;
+    // The unattended fixer.
+    in property <bool> auto-running;
+    in property <bool> auto-stopping;
+    in property <string> auto-text;
+    in property <string> auto-current;
+    in property <float> auto-progress;
+    in property <[AutoLogRow]> auto-log;
+    in property <string> auto-summary;
+    in-out property <bool> log-open: true;
+
+    callback check();
+    callback rescan();
+    callback set-filter(int);
+    callback auto-listed();
+    callback auto-all();
+    callback auto-stop();
+    callback review(string);
+    callback open-album(string);
+
+    // ---- the review dialog ----
+    in property <bool> d-open;
+    in property <bool> d-loading;
+    in property <string> d-error;
+    in property <string> d-album;
+    in property <string> d-artist;
+    in property <string> d-folder;
+    in property <[string]> d-releases;
+    in property <int> d-release;
+    in property <bool> d-has-release;
+    in property <string> d-note;
+    in property <bool> d-nothing;
+    in property <bool> d-has-cover;
+    in property <image> d-cover;
+    in property <bool> d-cover-loaded;
+    in property <string> d-cover-text;
+    in property <bool> d-cover-on;
+    in property <[ChangeGroup]> d-groups;
+    in property <int> d-count;
+    in property <bool> d-busy;
+    callback d-pick-release(int);
+    callback d-toggle(string);
+    callback d-group(int, bool);
+    callback d-set-cover(bool);
+    callback d-apply();
+    callback d-close();
+    callback d-open-release();
+}

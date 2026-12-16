@@ -1,0 +1,120 @@
+// The shell's state: panel layout, sidebar, top bar pills, dialogs (bridge/shell.rs).
+
+export struct PanelSlot {
+    // "nav" | "player" | "queue" | "eq" | "nowplaying"
+    id: string,
+    title: string,
+    order: int,
+    // Height when stacked top / bottom (0 = natural).
+    height: length,
+    // Floating rectangle.
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+}
+
+export struct NavItem {
+    key: string,
+    label: string,
+    icon: string,
+    badge: string,
+    dot: bool,
+    dot-tip: string,
+}
+
+export struct NavPlaylist {
+    id: string,
+    name: string,
+}
+
+export global Ui {
+    // ---- layout (Panels.tsx / layout.ts) ----
+    in-out property <[PanelSlot]> left;
+    in-out property <[PanelSlot]> right;
+    in-out property <[PanelSlot]> top;
+    in-out property <[PanelSlot]> bottom;
+    in-out property <[PanelSlot]> floating;
+    in-out property <length> left-w: 230px;
+    in-out property <length> right-w: 330px;
+    // "auto" | "rail" | "full"
+    in-out property <string> nav-mode: "auto";
+    in-out property <bool> locked;
+    in-out property <bool> queue-open;
+    in-out property <bool> eq-open;
+    in-out property <bool> np-open;
+    callback toggle-panel(string);
+    callback close-panel(string);
+    // id, place ("left" | "right" | "top" | "bottom"), order
+    callback dock-panel(string, string, int);
+    // id, x, y (window)
+    callback float-panel(string, length, length);
+    callback set-float-rect(string, length, length, length, length);
+    callback set-region(string, length);
+    callback set-panel-height(string, length);
+    callback set-nav-mode(string);
+    // A panel being dragged by its grip.
+    in-out property <string> pdrag;
+    in-out property <length> pdrag-x;
+    in-out property <length> pdrag-y;
+    // Set when the grip is released: the shell drops the panel where it is.
+    in-out property <bool> pdrag-drop;
+    // The docked panel under the pointer: its place, order to drop at, and preview rectangle.
+    in-out property <string> pdrop-place;
+    in-out property <int> pdrop-order;
+    in-out property <length> pdrop-x;
+    in-out property <length> pdrop-y;
+    in-out property <length> pdrop-w;
+    in-out property <length> pdrop-h;
+
+    // ---- sidebar ----
+    in-out property <[NavItem]> nav-items;
+    in-out property <[NavPlaylist]> playlists;
+    in-out property <bool> dac-present;
+    callback nav-click(string);
+    // Dragged a page to position N (of the shown ones).
+    callback nav-move(string, int);
+    callback playlist-menu(string, length, length);
+
+    // ---- top bar ----
+    in-out property <string> search-text;
+    // Bump to put the keyboard in the search box (Ctrl+F).
+    in-out property <int> search-focus-req;
+    callback search-edited(string);
+    callback search-focused();
+    callback search-escape();
+    in-out property <bool> server;
+    in-out property <bool> offline;
+    in-out property <bool> offline-forced;
+    in-out property <int> downloads-active;
+    in-out property <string> update-version;
+    in-out property <string> analyse-text;
+    in-out property <string> analyse-tip;
+    callback analyse-stop();
+    callback open-update();
+
+    // ---- dialogs and app-wide state ----
+    in-out property <bool> shortcuts-open;
+    // Fullscreen player / visualiser (drawn by player/fullscreen.slint).
+    in-out property <bool> fullscreen;
+    in-out property <bool> share-open;
+    in-out property <bool> cast-open;
+    in-out property <bool> key-wheel-open;
+    in-out property <bool> logged-in: true;
+    in-out property <bool> ready;
+    // Keys the shell doesn't handle itself: text, ctrl, alt, shift. True = handled.
+    callback key(string, bool, bool, bool) -> bool;
+    // The route or its parameter changed (bridge/library.rs loads the page).
+    callback route-changed(string, string);
+}
+
+// Login (no server yet).
+export global Login {
+    in-out property <string> url;
+    in-out property <string> user;
+    in-out property <string> password;
+    in-out property <bool> busy;
+    in-out property <string> error;
+    callback submit();
+    callback local-only();
+}

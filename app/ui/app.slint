@@ -1,0 +1,43 @@
+import "fonts/NotoSans-Regular.ttf";
+import "fonts/NotoSans-Medium.ttf";
+import "fonts/NotoSans-Bold.ttf";
+import "fonts/NotoSansMono-Regular.ttf";
+
+import { Theme, ThemeConfig } from "theme.slint";
+import { Nav, Win } from "globals.slint";
+import { Shell } from "shell/shell.slint";
+
+// ---- Globals reachable from Rust. Each area adds its own export line here (only here). ----
+export { Theme, ThemeConfig, Nav, Win }
+import { Dj } from "dj/dj.slint";
+export { Dj }
+import { Ui, Login, PanelSlot, NavItem, NavPlaylist } from "shell/state.slint";
+import { Player, MiniDeck } from "player/state.slint";
+import { Queue, QueueRow, ArtistCount } from "queue/state.slint";
+import { Lib, TrackRow, Home, Albums, Songs, Artists, ArtistRowData, ArtistItem, Detail, Disco, DiscoBlock, Playlists, Favorites, Search, Genres, GenreChip, GenreFamily, Eras, EraBar, EraDecade, EraMonth, EraCover, Local } from "library/state.slint";
+import { Menu, MenuEntry, Toasts, ToastData, Prompt, Dnd, KeyFocus } from "widgets/services.slint";
+import { CardData } from "widgets/media.slint";
+export { Ui, Login, PanelSlot, NavItem, NavPlaylist, Player, MiniDeck, Queue, QueueRow, ArtistCount, Lib, TrackRow, Home, Albums, Songs, Artists, ArtistRowData, ArtistItem, Detail, Disco, DiscoBlock, Playlists, Favorites, Search, Genres, GenreChip, GenreFamily, Eras, EraBar, EraDecade, EraMonth, EraCover, Local, Menu, MenuEntry, Toasts, ToastData, Prompt, Dnd, KeyFocus, CardData }
+import { Settings, StemModelRow, UndoRow, NoteLine, PresetSwatch } from "settings/state.slint";
+import { Midi, MidiDevice, MidiRow } from "midi/midi.slint";
+import { Integ } from "integrations/integrations.slint";
+import { Meta, IssueRow, AutoLogRow, ChangeRow, ChangeGroup } from "meta/state.slint";
+import { Dac, DacBand } from "dac/state.slint";
+import { Dl, DlRow, DlCard } from "downloads/state.slint";
+import { Share, CastDev } from "share/state.slint";
+import { Viz, VizStyleItem, LampItem, LyLine } from "viz/state.slint";
+export { Settings, StemModelRow, UndoRow, NoteLine, PresetSwatch, Midi, MidiDevice, MidiRow, Integ, Meta, IssueRow, AutoLogRow, ChangeRow, ChangeGroup, Dac, DacBand, Dl, DlRow, DlCard, Share, CastDev, Viz, VizStyleItem, LampItem, LyLine }
+// ---- end of global exports ----
+
+export component AppWindow inherits Window {
+    title: "Skylark";
+    icon: @image-url("../../core/icons/128x128.png");
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 640px;
+    min-height: 480px;
+    background: Theme.window-bg;
+    default-font-family: "Noto Sans";
+    default-font-size: Theme.fs;
+    Shell {}
+}

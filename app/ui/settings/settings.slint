@@ -1,0 +1,107 @@
+// Settings (views/Settings.tsx), and the pages reached from it: Fix metadata ("metadata"), USB
+// DAC EQ ("dac") and an integration's page ("integration"). The shell shows SettingsView for all
+// four routes; this picks the page.
+
+import { Theme } from "../theme.slint";
+import { Nav } from "../globals.slint";
+import { ScrollArea, TipBox } from "../widgets/controls.slint";
+import { Dj, TempoCheckDialog } from "../dj/dj.slint";
+import { Settings } from "state.slint";
+import { AppearanceCard, LayoutCard } from "appearance.slint";
+import { PlaybackCard, StemsCard } from "playback.slint";
+import { StreamingCard, UpdatesCard, MetaFixCard, DesktopCard, LocalCard, ServerCard } from "more.slint";
+import { MidiCard } from "../midi/midi.slint";
+import { IntegrationsCard, IntegrationView } from "../integrations/integrations.slint";
+import { MetadataView } from "../meta/metadata.slint";
+import { DacView } from "../dac/dac.slint";
+
+export { Settings }
+
+component Jump inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 26px;
+    width: t.preferred-width + 22px;
+    border-radius: 13px;
+    background: ta.has-hover ? Theme.glass-3 : Theme.glass-2;
+    border-width: 1px;
+    border-color: Theme.border;
+    t := Text {
+        text: root.text;
+        color: ta.has-hover ? Theme.text : Theme.text-dim;
+        font-size: Theme.fs-small;
+        font-weight: 500;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component SettingsPage inherits Rectangle {
+    init => { Settings.shown(); }
+    function go(y: length) {
+        sa.scroll-to(y - 10px);
+    }
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            x: 0;
+            width: min(sa.visible-width, 900px);
+            padding: 24px;
+            padding-top: 18px;
+            spacing: 16px;
+            Text {
+                text: "Settings";
+                font-size: Theme.fs-h1;
+                font-weight: 700;
+                color: Theme.text;
+            }
+            // Jump to a section.
+            VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    Jump { text: "Appearance"; clicked => { root.go(appearance.y); } }
+                    Jump { text: "Layout"; clicked => { root.go(layout-card.y); } }
+                    Jump { text: "Playback"; clicked => { root.go(playback.y); } }
+                    Jump { text: "Stems"; clicked => { root.go(stems.y); } }
+                    if Settings.connected: Jump { text: "Streaming"; clicked => { root.go(streaming.y); } }
+                    Jump { text: "Updates"; clicked => { root.go(updates.y); } }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    if Settings.connected: Jump { text: "Fix metadata"; clicked => { root.go(metafix.y); } }
+                    if !Settings.is-windows: Jump { text: "Desktop"; clicked => { root.go(desktop.y); } }
+                    Jump { text: "Controllers"; clicked => { root.go(midi.y); } }
+                    Jump { text: "Local music"; clicked => { root.go(local.y); } }
+                    Jump { text: "Integrations"; clicked => { root.go(integ.y); } }
+                    Jump { text: "Server"; clicked => { root.go(server.y); } }
+                }
+            }
+            appearance := AppearanceCard { }
+            layout-card := LayoutCard { }
+            playback := PlaybackCard { }
+            stems := StemsCard { }
+            streaming := StreamingCard { visible: Settings.connected; height: Settings.connected ? self.preferred-height : 0; }
+            updates := UpdatesCard { }
+            metafix := MetaFixCard { visible: Settings.connected; height: Settings.connected ? self.preferred-height : 0; }
+            desktop := DesktopCard { visible: !Settings.is-windows; height: !Settings.is-windows ? self.preferred-height : 0; }
+            midi := MidiCard { }
+            local := LocalCard { }
+            integ := IntegrationsCard { }
+            server := ServerCard { }
+            Rectangle { height: 12px; }
+        }
+    }
+    if Dj.tc-open: TempoCheckDialog { }
+}
+
+export component SettingsView inherits Rectangle {
+    if Nav.route == "settings": SettingsPage { }
+    if Nav.route == "metadata": MetadataView { }
+    if Nav.route == "dac": DacView { }
+    if Nav.route == "integration": IntegrationView { id: Nav.param == "" ? "music-assistant" : Nav.param; }
+}

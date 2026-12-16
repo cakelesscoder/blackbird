@@ -1,0 +1,133 @@
+// App-wide services the overlay layer draws: right-click menus, toasts, a small text / confirm
+// dialog, and track drag & drop. Driven from Rust (bridge/shell.rs).
+
+export struct MenuEntry {
+    id: string,
+    label: string,
+    icon: string,
+    // "item", "sep", "rating" (five stars), "deck-a", "deck-b" (deck chip as icon)
+    kind: string,
+    danger: bool,
+    // Opens a submenu (the entry's id is passed to Menu.open-sub).
+    more: bool,
+}
+
+export global Menu {
+    in-out property <bool> open;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <string> title;
+    in-out property <string> title-icon;
+    in-out property <[MenuEntry]> entries;
+    // The rating row's stars (0 = unrated).
+    in-out property <int> rating;
+    in-out property <bool> sub-open;
+    in-out property <int> sub-at;
+    in-out property <[MenuEntry]> sub-entries;
+    callback activate(string);
+    callback rate(int);
+    callback open-sub(string, int);
+    callback close();
+}
+
+export struct ToastData {
+    id: int,
+    text: string,
+    action: string,
+}
+
+export global Toasts {
+    in-out property <[ToastData]> items;
+    callback act(int);
+    callback dismiss(int);
+}
+
+export global Prompt {
+    in-out property <bool> open;
+    in-out property <string> title;
+    // An optional explanation under the title.
+    in-out property <string> message;
+    in-out property <string> value;
+    in-out property <string> ok: "Save";
+    // A yes / no question (no text field).
+    in-out property <bool> confirm;
+    // The OK button in red (something is removed or lost).
+    in-out property <bool> danger;
+    callback done(bool, string);
+}
+
+// Dragging tracks (or queue rows) onto the queue, the player or a deck.
+//
+// A drag source calls `begin` with what it carries (Rust knows the payload), then `moved` with
+// window coordinates, and `end` on release. Drop targets are `DropZone`s: each one notices the
+// pointer over it and claims `target` with its key ("queue", "queue:N", "play", "deck-0", …).
+export global Dnd {
+    in-out property <bool> active;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <string> target;
+    // What dropping on the target does ("Add to queue"), set by the DropZone.
+    in-out property <string> target-label;
+    // What the ghost shows.
+    in-out property <string> title;
+    in-out property <int> extra;
+    in-out property <image> cover;
+    in-out property <bool> has-cover;
+    // "songs" or "queue" (moving queue rows).
+    in-out property <string> kind;
+    callback drop(string);
+    callback cancel();
+    public function begin(kind: string) {
+        self.kind = kind;
+        self.target = "";
+        self.active = true;
+    }
+    public function moved(x: length, y: length) {
+        self.x = x;
+        self.y = y;
+    }
+    public function end() {
+        if self.active {
+            self.active = false;
+            self.drop(self.target);
+            self.target = "";
+        }
+    }
+}
+
+// Give the keyboard back to the window (a click on a list after typing in a search box):
+// bump `reset` and the shell takes focus, so Space plays / pauses again.
+export global KeyFocus {
+    in-out property <int> reset;
+    public function release() {
+        self.reset += 1;
+    }
+}
+
+// One tooltip for the whole window (cheaper than a popup per control): controls call `show`
+// when hovered and `hide` when left; the overlay shows it after a short delay.
+export global Tip {
+    in-out property <string> text;
+    // The hovered element's rectangle (window coordinates).
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <length> w;
+    in-out property <length> h;
+    in-out property <bool> pending;
+    in-out property <bool> shown;
+    public function show(t: string, x: length, y: length, w: length, h: length) {
+        self.text = t;
+        self.x = x;
+        self.y = y;
+        self.w = w;
+        self.h = h;
+        self.shown = false;
+        self.pending = t != "";
+    }
+    public function hide(t: string) {
+        if self.text == t {
+            self.pending = false;
+            self.shown = false;
+        }
+    }
+}

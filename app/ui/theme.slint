@@ -1,0 +1,80 @@
+// Design tokens. Values come from the theme settings (bridge/theme.rs); defaults = "Midnight".
+// Mirrors the CSS variables of the old interface (see ~/Projects/Deckify/src/styles.css).
+export global Theme {
+    in-out property <color> bg: #0a0b0f;
+    in-out property <color> panel: #14161d;
+    in-out property <color> panel-2: #1b1d25;
+    in-out property <color> panel-3: #23262f;
+    // The panel colour without its see-through alpha.
+    in-out property <color> panel-solid: #14161d;
+    // DJ surfaces (decks, mixer, waveforms): tint the panel instead of covering it when a
+    // wallpaper or the desktop shows through.
+    in-out property <color> glass-2: #1b1d25;
+    in-out property <color> glass-3: #23262f;
+    // Light theme (Daylight, light pywal schemes).
+    in-out property <bool> light: false;
+    // See-through window: the shell carries this tint over the desktop.
+    in-out property <color> shell-tint: transparent;
+    // The window's own background (transparent when see-through).
+    in-out property <color> window-bg: #0a0b0f;
+    in-out property <color> border: #ffffff14;
+    in-out property <color> text: #e4e5ee;
+    in-out property <color> text-dim: #9a9cab;
+    in-out property <color> text-faint: #6b6d7a;
+    in-out property <color> accent: #7c5cff;
+    in-out property <color> accent-soft: #7c5cff29;
+    in-out property <color> accent-text: #ffffff;
+    in-out property <color> accent2: #00d1b2;
+    in-out property <color> accent2-soft: #00d1b229;
+    in-out property <color> accent2-text: #111111;
+    in-out property <color> ok: #6bdc6b;
+    in-out property <color> warn: #ffb020;
+    in-out property <color> danger: #ff6b6b;
+    // Panels' opacity over a wallpaper / see-through window (1 = solid).
+    in-out property <float> panel-alpha: 1;
+    in-out property <length> gap: 8px;
+    in-out property <length> radius: 12px;
+    in-out property <length> radius-sm: 7px;
+    in-out property <float> font-scale: 1;
+    // Text sizes (13px base like the old UI, times font-scale).
+    out property <length> fs: 13px * font-scale;
+    out property <length> fs-small: 11.5px * font-scale;
+    out property <length> fs-tiny: 10px * font-scale;
+    out property <length> fs-h2: 15px * font-scale;
+    out property <length> fs-h1: 24px * font-scale;
+    // Background picture (wallpaper), with blur done ahead of time in Rust.
+    in-out property <image> wallpaper;
+    in-out property <bool> has-wallpaper: false;
+    in-out property <float> wallpaper-dim: 0.45;
+    // Deck colours: A = accent, B = accent2.
+    pure public function deck-color(deck: int) -> color { return deck == 0 ? accent : accent2; }
+    pure public function deck-text(deck: int) -> color { return deck == 0 ? accent-text : accent2-text; }
+}
+
+// Appearance settings, edited on the Settings screen (bridge/theme.rs applies and saves them).
+export global ThemeConfig {
+    in-out property <string> source: "preset";      // "preset" | "pywal"
+    in-out property <string> preset: "Midnight";
+    in property <[string]> presets: ["Midnight", "Graphite", "Nord", "Forest", "Rose", "Daylight"];
+    in-out property <string> accent: "";            // "#rrggbb" override, "" = theme's own
+    in-out property <string> accent2: "";
+    in-out property <int> wal-accent: 4;            // pywal colour index for accent
+    in-out property <int> wal-accent2: -1;          // -1 = pick automatically
+    in-out property <bool> wallpaper: false;        // pywal wallpaper behind the panels
+    in-out property <float> wall-blur: 24;
+    in-out property <float> wall-dim: 0.45;
+    in-out property <float> panel-alpha: 0.92;
+    in-out property <bool> see-through: false;      // the real desktop behind the window
+    in-out property <float> tint: 0.5;
+    in-out property <int> blur-strength: 0;         // niri blur 1–5, 0 = leave to niri config
+    in-out property <float> gap: 8;
+    in-out property <float> radius: 12;
+    in-out property <float> font-scale: 1;
+    // Feedback for the Settings screen.
+    in property <string> wal-error: "";
+    in property <string> niri-note: "";
+    in property <bool> see-through-supported: true;
+    // Call after changing any property above: applies and saves.
+    callback apply();
+    callback reset();
+}

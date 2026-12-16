@@ -1,0 +1,174 @@
+// The album shelf at the top of Albums (CoverFlow.tsx): the album in the middle faces you, the
+// rest fan out on both sides and slide along as you move. Wheel, drag, arrows, or the scrubber.
+
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { IconButton, Link, Slider } from "../widgets/controls.slint";
+import { Albums, Lib } from "state.slint";
+import { CardData } from "../widgets/media.slint";
+
+export component CoverFlow inherits Rectangle {
+    in property <string> list: "albums";
+    in property <int> count;
+    // Fractional position (animated towards `target`).
+    property <float> target: 0;
+    property <float> pos: root.target;
+    animate pos { duration: 320ms; easing: ease-out; }
+    property <int> mid: clamp(Math.round(root.pos), 0, max(0, root.count - 1));
+    changed mid => { Albums.cf-centered(self.mid); }
+    changed count => {
+        if root.target > root.count - 1 {
+            root.target = max(0, root.count - 1);
+        }
+    }
+    property <int> reset: Albums.cf-reset;
+    changed reset => { root.target = 0; }
+
+    property <length> stage-h: root.height - 64px;
+
+    public function move-to(i: float) {
+        root.target = clamp(Math.round(i), 0, max(0, root.count - 1));
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.RightArrow { root.move-to(root.target + (e.modifiers.shift ? 10 : 1)); return accept; }
+            if e.text == Key.LeftArrow { root.move-to(root.target - (e.modifiers.shift ? 10 : 1)); return accept; }
+            if e.text == Key.Home { root.move-to(0); return accept; }
+            if e.text == Key.End { root.move-to(root.count - 1); return accept; }
+            if e.text == Key.Return { Lib.card-open(root.list, root.mid); return accept; }
+            reject
+        }
+    }
+
+    // The sleeves, drawn in 3D in Rust (bridge/library/shelf.rs) for the current position.
+    stage := Rectangle {
+        height: root.stage-h;
+        clip: true;
+        property <length> grab-x;
+        property <float> grab-pos;
+        property <bool> dragged;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: Albums.cf-frame(root.pos, Math.round(parent.width / 1phx), Math.round(parent.height / 1phx), Lib.ver);
+            image-fit: fill;
+        }
+        sta := TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    stage.grab-x = self.mouse-x;
+                    stage.grab-pos = root.target;
+                    stage.dragged = false;
+                    fs.focus();
+                }
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                    let i = Albums.cf-hit(self.mouse-x / 1phx, self.mouse-y / 1phx);
+                    if i >= 0 {
+                        Lib.card-menu(root.list, i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
+            moved => {
+                if self.pressed {
+                    if abs(self.mouse-x - stage.grab-x) > 5px {
+                        stage.dragged = true;
+                    }
+                    if stage.dragged {
+                        // A sleeve's width of drag moves one album.
+                        root.target = clamp(stage.grab-pos - (self.mouse-x - stage.grab-x) / max(12px, root.height * 0.2), 0, max(0, root.count - 1));
+                    }
+                }
+            }
+            clicked => {
+                if stage.dragged {
+                    stage.dragged = false;
+                    root.move-to(root.target);
+                    return;
+                }
+                let i = Albums.cf-hit(self.mouse-x / 1phx, self.mouse-y / 1phx);
+                if i < 0 {
+                    return;
+                }
+                if i == Math.round(root.target) {
+                    Lib.card-open(root.list, i);
+                } else {
+                    root.move-to(i);
+                }
+            }
+            scroll-event(e) => {
+                let d = abs(e.delta-x) > abs(e.delta-y) ? e.delta-x : -e.delta-y;
+                if d > 0 { root.move-to(root.target + 1); }
+                if d < 0 { root.move-to(root.target - 1); }
+                accept
+            }
+        }
+    }
+
+    // What's in the middle, with play and shuffle.
+    HorizontalLayout {
+        y: root.stage-h + 2px;
+        height: 40px;
+        alignment: center;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: "play";
+                icon-size: 14px;
+                tip: "Play";
+                clicked => { Albums.cf-play(root.mid, false); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            max-width: min(root.width - 120px, 420px);
+            Text {
+                text: Albums.cf-current.title;
+                font-weight: 700;
+                color: Theme.text;
+                horizontal-alignment: center;
+                overflow: elide;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Lib.card-open(root.list, root.mid); }
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                Link {
+                    text: Albums.cf-current.sub;
+                    font-size: Theme.fs-small;
+                    enabled: Albums.cf-current.sub-id != "";
+                    clicked => { Lib.card-sub(root.list, root.mid); }
+                }
+                Text {
+                    text: Albums.cf-current.extra;
+                    font-size: Theme.fs-small;
+                    color: Theme.text-dim;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: "shuffle";
+                icon-size: 14px;
+                tip: "Shuffle";
+                clicked => { Albums.cf-play(root.mid, true); }
+            }
+        }
+    }
+    if root.count > 1: Slider {
+        x: (root.width - self.width) / 2;
+        y: root.height - 18px;
+        width: min(root.width * 0.6, 520px);
+        minimum: 0;
+        maximum: max(1, root.count - 1);
+        step: 1;
+        wheel-step: 1;
+        value: root.mid;
+        moved(v) => { root.move-to(v); }
+    }
+}

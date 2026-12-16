@@ -1,0 +1,529 @@
+// USB DAC EQ page (route "dac").
+
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Btn, TextBtn, Input, Select, ScrollArea, Note, Spinner, TipArea } from "../widgets/controls.slint";
+import { SetCard, SetRow, SetNote, Callout, CodeLine, Clipboard } from "../settings/parts.slint";
+import { Dac, DacBand } from "state.slint";
+
+export { Dac }
+
+// A number box: type and press Enter (or leave it), or nudge with the arrow keys / wheel.
+component NumIn inherits HorizontalLayout {
+    in property <float> value;
+    in property <float> step: 1;
+    in property <float> minimum;
+    in property <float> maximum;
+    in property <string> suffix;
+    in property <int> decimals: 2;
+    callback changed-to(float);
+    spacing: 4px;
+    pure function fmt(v: float) -> string {
+        return root.decimals == 0 ? Math.round(v) : Math.round(v * 100) / 100;
+    }
+    property <float> shown: root.value;
+    changed value => {
+        if !inp.has-focus {
+            inp.text = root.fmt(root.value);
+        }
+    }
+    function commit() {
+        if inp.text.is-float() {
+            root.changed-to(clamp(inp.text.to-float(), root.minimum, root.maximum));
+        }
+        inp.text = root.fmt(root.value);
+    }
+    function nudge(d: float) {
+        let v = clamp(Math.round((root.value + d) * 100) / 100, root.minimum, root.maximum);
+        inp.text = root.fmt(v);
+        root.changed-to(v);
+    }
+    inp := Input {
+        width: 76px;
+        height: 28px;
+        text: root.fmt(root.value);
+        accepted => { root.commit(); }
+        key(k) => {
+            if k == "up" {
+                root.nudge(root.step);
+                return true;
+            }
+            if k == "down" {
+                root.nudge(-root.step);
+                return true;
+            }
+            false
+        }
+        changed has-focus => {
+            if !self.has-focus {
+                root.commit();
+            }
+        }
+        TouchArea {
+            scroll-event(e) => {
+                if e.delta-y > 0 { root.nudge(root.step); } else if e.delta-y < 0 { root.nudge(-root.step); }
+                accept
+            }
+            clicked => { inp.focus-input(); }
+        }
+    }
+    if root.suffix != "": Text {
+        text: root.suffix;
+        color: Theme.text-faint;
+        font-size: Theme.fs-small;
+        vertical-alignment: center;
+    }
+}
+
+component Graph inherits Rectangle {
+    height: 240px;
+    border-radius: Theme.radius-sm;
+    background: Theme.glass-3.transparentize(0.4);
+    clip: true;
+    // Grid: frequencies and gains (the same positions the curves use).
+    property <[{ f: string, x: float }]> fl: [
+        { f: "50", x: 0.1326 }, { f: "100", x: 0.2330 }, { f: "200", x: 0.3333 }, { f: "500", x: 0.4660 },
+        { f: "1k", x: 0.5663 }, { f: "2k", x: 0.6667 }, { f: "5k", x: 0.7993 }, { f: "10k", x: 0.8997 },
+    ];
+    for g in root.fl: Rectangle {
+        x: g.x * root.width;
+        width: 1px;
+        background: Theme.border;
+        Text {
+            x: 4px;
+            y: root.height - 16px;
+            text: g.f;
+            color: Theme.text-faint;
+            font-size: Theme.fs-tiny;
+        }
+    }
+    for g in [{ v: "+10", y: 0.0833 }, { v: "+5", y: 0.2917 }, { v: "-5", y: 0.7083 }, { v: "-10", y: 0.9167 }]: Rectangle {
+        y: g.y * root.height;
+        height: 1px;
+        background: Theme.border;
+        Text {
+            x: 5px;
+            y: -14px;
+            text: g.v;
+            color: Theme.text-faint;
+            font-size: Theme.fs-tiny;
+        }
+    }
+    Rectangle {
+        y: root.height / 2;
+        height: 1px;
+        background: Theme.text-faint;
+    }
+    if Dac.curve-one != "": Path {
+        viewbox-width: 1000;
+        viewbox-height: 240;
+        width: root.width;
+        height: root.height;
+        commands: Dac.curve-one;
+        stroke: Theme.accent2;
+        stroke-width: 1.5px;
+        fill: transparent;
+        opacity: 0.8;
+    }
+    Path {
+        viewbox-width: 1000;
+        viewbox-height: 240;
+        width: root.width;
+        height: root.height;
+        commands: Dac.curve-pre;
+        stroke: Theme.text-faint;
+        stroke-width: 1.5px;
+        fill: transparent;
+    }
+    Path {
+        viewbox-width: 1000;
+        viewbox-height: 240;
+        width: root.width;
+        height: root.height;
+        commands: Dac.curve;
+        stroke: Theme.accent;
+        stroke-width: 2.5px;
+        fill: transparent;
+    }
+    for b[i] in Dac.bands: Rectangle {
+        x: b.x * root.width - 11px;
+        y: clamp(b.y, 0, 1) * root.height - 11px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: Dac.hover == i || dta.pressed ? Theme.accent : Theme.panel-solid;
+        border-width: 2px;
+        border-color: Theme.accent;
+        opacity: b.idle && Dac.hover != i ? 0.75 : 1;
+        Text {
+            text: i + 1;
+            font-size: Theme.fs-tiny;
+            font-weight: 700;
+            color: Dac.hover == i || dta.pressed ? Theme.accent-text : Theme.text;
+        }
+        dta := TipArea {
+            text: b.tip;
+            mouse-cursor: move;
+            changed has-hover => {
+                if self.has-hover {
+                    Dac.hover = i;
+                } else if Dac.hover == i && !self.pressed {
+                    Dac.hover = -1;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    Dac.drag(i, (parent.x + self.mouse-x) / root.width, (parent.y + self.mouse-y) / root.height);
+                }
+            }
+            scroll-event(e) => {
+                Dac.wheel(i, e.delta-y > 0);
+                accept
+            }
+        }
+    }
+}
+
+component Editor inherits VerticalLayout {
+    callback copy-text();
+    property <int> hv: Dac.hover;
+    changed hv => { Dac.hovered(); }
+    spacing: 16px;
+    SetCard {
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 9px;
+                    height: 9px;
+                    border-radius: 4.5px;
+                    background: Theme.ok;
+                    drop-shadow-blur: 6px;
+                    drop-shadow-color: Theme.ok;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text { text: Dac.name; font-weight: 700; color: Theme.text; }
+                Text { text: Dac.info; color: Theme.text-dim; font-size: Theme.fs-small; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 6px;
+                    if Dac.busy: VerticalLayout { alignment: center; Spinner { } }
+                    Text {
+                        text: Dac.state-text;
+                        color: Dac.dirty ? Theme.warn : Theme.text-dim;
+                        font-size: Theme.fs-small;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Btn {
+                    small: true;
+                    text: "Revert";
+                    tip: "Discard edits and read what's stored on the DAC";
+                    enabled: !Dac.busy;
+                    clicked => { Dac.reload(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Btn {
+                    accent: true;
+                    text: "Save to DAC";
+                    tip: "Store this EQ in the DAC so it stays after unplugging";
+                    enabled: !Dac.busy && Dac.dirty;
+                    clicked => { Dac.save(); }
+                }
+            }
+        }
+        Graph { }
+        HorizontalLayout {
+            spacing: 10px;
+            Text { text: "Preamp"; color: Theme.text; vertical-alignment: center; }
+            NumIn {
+                value: Dac.preamp;
+                step: 1;
+                minimum: -30;
+                maximum: 0;
+                decimals: 0;
+                suffix: "dB";
+                changed-to(v) => { Dac.set-preamp(v); }
+            }
+            VerticalLayout {
+                alignment: center;
+                Btn {
+                    small: true;
+                    text: "Auto";
+                    tip: "Lower the preamp by the biggest boost so loud songs can't clip";
+                    clicked => { Dac.auto-preamp(); }
+                }
+            }
+            Text {
+                text: Dac.boost-text;
+                color: Dac.clip-warn ? Theme.warn : Theme.text-dim;
+                font-size: Theme.fs-small;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+        // The bands.
+        VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 12px;
+                padding-left: 6px;
+                Text { width: 20px; text: "#"; color: Theme.text-faint; font-size: Theme.fs-small; }
+                Text { width: 120px; text: "Type"; color: Theme.text-faint; font-size: Theme.fs-small; }
+                Text { width: 104px; text: "Frequency"; color: Theme.text-faint; font-size: Theme.fs-small; }
+                Text { width: 104px; text: "Gain"; color: Theme.text-faint; font-size: Theme.fs-small; }
+                Text { width: 80px; text: "Q"; color: Theme.text-faint; font-size: Theme.fs-small; }
+                Rectangle { }
+            }
+            for b[i] in Dac.bands: Rectangle {
+                height: 34px;
+                border-radius: 7px;
+                background: Dac.hover == i ? Theme.accent-soft : rta.has-hover ? Theme.glass-3 : transparent;
+                opacity: b.idle ? 0.7 : 1;
+                rta := TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            Dac.hover = i;
+                        } else if Dac.hover == i {
+                            Dac.hover = -1;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    padding-left: 6px;
+                    Text { width: 20px; text: i + 1; color: Theme.text-dim; vertical-alignment: center; }
+                    VerticalLayout {
+                        alignment: center;
+                        Select {
+                            width: 120px;
+                            height: 28px;
+                            options: ["Peak", "Low shelf", "High shelf"];
+                            current: b.kind;
+                            picked(k) => { Dac.set-kind(i, k); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        NumIn { width: 104px; value: b.freq; step: 1; minimum: 20; maximum: 20000; decimals: 0; suffix: "Hz"; changed-to(v) => { Dac.set-freq(i, v); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        NumIn { width: 104px; value: b.gain; step: 0.5; minimum: -10; maximum: 10; suffix: "dB"; changed-to(v) => { Dac.set-gain(i, v); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        NumIn { width: 80px; value: b.q; step: 0.05; minimum: 0.1; maximum: 10; changed-to(v) => { Dac.set-q(i, v); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        TextBtn {
+                            text: "0";
+                            tip: "Zero this band's gain";
+                            clicked => { Dac.set-gain(i, 0); }
+                        }
+                    }
+                    Rectangle { }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Btn { small: true; text: "Flat"; clicked => { Dac.flat(); } }
+            if Dac.can-copy-app: Btn {
+                small: true;
+                text: "Copy Skylark's EQ";
+                tip: "Copy Skylark's 10-band EQ to the DAC (then switch the software EQ off so it isn't applied twice)";
+                clicked => { Dac.copy-app-eq(); }
+            }
+            Btn { small: true; text: "Import AutoEQ…"; clicked => { Dac.importing = true; } }
+            Btn { small: true; text: "Copy as text"; tip: "Equalizer APO / AutoEQ text"; clicked => { root.copy-text(); } }
+            Rectangle { horizontal-stretch: 1; }
+            if Dac.presets.length > 1: Select {
+                width: 150px;
+                height: 24px;
+                options: Dac.presets;
+                current: 0;
+                tip: "Load one of your presets";
+                picked(i) => { if i > 0 { Dac.load-preset(i - 1); } }
+            }
+            Btn { small: true; text: "Save preset"; clicked => { Dac.save-preset(); } }
+            if Dac.presets.length > 1: Select {
+                width: 110px;
+                height: 24px;
+                options: Dac.presets-del;
+                current: 0;
+                tip: "Delete a preset";
+                picked(i) => { if i > 0 { Dac.delete-preset(i - 1); } }
+            }
+        }
+        if Dac.error != "": Callout { error: true; text: Dac.error; }
+        SetNote { text: "Edits play on the DAC as you make them. Save to DAC keeps them after unplugging, on any computer or phone. Drag a dot on the graph to move a band; scroll on it to change its width (Q)."; }
+    }
+    if Dac.importing: SetCard {
+        title: "Import a parametric EQ";
+        intro: "Paste the ParametricEQ.txt from AutoEQ (autoeq.app: pick \"Equalizer APO\" or \"Parametric EQ\") or any Equalizer APO config, or open the file.";
+        Rectangle {
+            height: 150px;
+            border-radius: 8px;
+            background: Theme.glass-2;
+            border-width: 1px;
+            border-color: ti.has-focus ? Theme.accent : Theme.border;
+            ti := TextInput {
+                x: 10px;
+                y: 8px;
+                width: parent.width - 20px;
+                height: parent.height - 16px;
+                text: Dac.import-text;
+                edited => { Dac.import-text = self.text; }
+                font-family: "Noto Sans Mono";
+                font-size: Theme.fs-small;
+                color: Theme.text;
+                wrap: word-wrap;
+                single-line: false;
+                selection-background-color: Theme.accent-soft;
+            }
+            if Dac.import-text == "": Text {
+                x: 10px;
+                y: 8px;
+                text: "Preamp: -6.2 dB\nFilter 1: ON LSC Fc 105 Hz Gain 6.0 dB Q 0.70\nFilter 2: ON PK Fc 2800 Hz Gain -3.1 dB Q 1.80\n…";
+                font-family: "Noto Sans Mono";
+                font-size: Theme.fs-small;
+                color: Theme.text-faint;
+            }
+        }
+        if Dac.import-error != "": Callout { error: true; text: Dac.import-error; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Btn { accent: true; text: "Import"; enabled: Dac.import-text != ""; clicked => { Dac.do-import(Dac.import-text); } }
+            Btn { text: "Open file…"; icon: "folder"; clicked => { Dac.open-file(); } }
+            Btn { text: "Cancel"; clicked => { Dac.importing = false; } }
+        }
+    }
+    if Dac.has-gain || Dac.has-filter: SetCard {
+        title: "DAC settings";
+        if Dac.has-gain: SetRow {
+            label: "Gain";
+            VerticalLayout {
+                alignment: center;
+                Select {
+                    width: 300px;
+                    options: ["Low gain (sensitive IEMs)", "High gain (harder-to-drive headphones)"];
+                    current: Dac.high-gain ? 1 : 0;
+                    picked(i) => { Dac.set-high-gain(i == 1); }
+                }
+            }
+            Rectangle { }
+        }
+        if Dac.has-filter: SetRow {
+            label: "Digital filter";
+            VerticalLayout {
+                alignment: center;
+                Select {
+                    width: 300px;
+                    options: ["Fast, low latency", "Fast, linear phase", "Slow, low latency", "Slow, linear phase", "Non-oversampling"];
+                    current: Dac.filter;
+                    picked(i) => { Dac.set-filter(i); }
+                }
+            }
+            Rectangle { }
+        }
+        SetNote { text: "These are stored in the DAC straight away."; }
+    }
+}
+
+export component DacView inherits Rectangle {
+    init => { Dac.shown(); }
+    clip := Clipboard { }
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            x: 0;
+            width: min(sa.visible-width, 960px);
+            padding: 24px;
+            padding-top: 18px;
+            spacing: 16px;
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    text: "USB DAC EQ";
+                    font-size: Theme.fs-h1;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-stretch: 1;
+                }
+                if Dac.devices.length > 1: VerticalLayout {
+                    alignment: center;
+                    Select {
+                        width: 220px;
+                        options: Dac.devices;
+                        current: Dac.device;
+                        picked(i) => { Dac.pick-device(i); }
+                    }
+                }
+            }
+            if !Dac.loaded: Note { loading: true; text: "Looking for USB DACs…"; }
+            if Dac.loaded && !Dac.has-device: SetCard {
+                title: "No USB DAC with a hardware EQ is plugged in";
+                icon: "headphones";
+                SetNote {
+                    text: "Skylark can tune the built-in parametric EQ of dongles with a WalkPlay DSP, such as the EPZ TP35 Pro. Plug one in and it shows up here (no driver needed). The EQ runs inside the DAC, so it applies to every app and stays on the dongle when you take it to another computer or your phone.";
+                }
+            }
+            if Dac.loaded && Dac.has-device && !Dac.access: SetCard {
+                title: "Allow Skylark to talk to the " + Dac.name;
+                icon: "lock";
+                SetNote {
+                    text: "On Linux, only the system may talk to a DAC's control interface until a small rule lets the signed-in user do it too. It's a one-time step: the rule covers this DAC (and other WalkPlay dongles) in any USB port. Nothing else changes.";
+                }
+                if Dac.can-grant: HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    Btn {
+                        accent: true;
+                        text: Dac.granting ? "Waiting for your password…" : "Allow access";
+                        enabled: !Dac.granting;
+                        clicked => { Dac.grant(); }
+                    }
+                    Text { text: "Asks for your password once."; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+                }
+                Text { text: "Or run it yourself in a terminal:"; color: Theme.text-dim; font-size: Theme.fs-small; }
+                CodeLine { text: Dac.grant-cmd; wrap: true; }
+                HorizontalLayout {
+                    alignment: start;
+                    Btn { small: true; text: "Copy"; clicked => { clip.copy(Dac.grant-cmd); Dac.copy-command(); } }
+                }
+            }
+            if Dac.loaded && Dac.has-device && Dac.access && !Dac.ready: SetCard {
+                HorizontalLayout {
+                    spacing: 10px;
+                    if Dac.busy: Spinner { }
+                    Text { text: Dac.status; color: Theme.text; wrap: word-wrap; horizontal-stretch: 1; }
+                }
+                if Dac.error != "": HorizontalLayout {
+                    alignment: start;
+                    Btn { text: "Try again"; clicked => { Dac.reload(); } }
+                }
+            }
+            if Dac.loaded && Dac.has-device && Dac.access && Dac.ready: Editor {
+                copy-text => {
+                    clip.copy(Dac.as-text);
+                    Dac.copy-text();
+                }
+            }
+        }
+    }
+}

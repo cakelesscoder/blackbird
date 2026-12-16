@@ -1,0 +1,436 @@
+// Home, Albums, Songs, Playlists, Favourites and search results (views/Library.tsx).
+
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Btn, IconButton, TextBtn, Input, Select, ScrollArea, Note } from "../widgets/controls.slint";
+import { Lib, Home, Albums, Songs, Playlists, Favorites, Search } from "state.slint";
+import { TrackTable } from "tracktable.slint";
+import { CardGrid, Shelf } from "grid.slint";
+import { CoverFlow } from "coverflow.slint";
+import { PageTitle, SectionTitle, Dim } from "common.slint";
+
+component ShelfSection inherits VerticalLayout {
+    in property <string> title;
+    in property <string> list;
+    in property <int> count;
+    in property <bool> loading;
+    in property <string> error;
+    in property <bool> see-all;
+    in property <bool> centered;
+    in property <string> play-icon: "play";
+    in property <string> play-tip: "Play";
+    spacing: 10px;
+    HorizontalLayout {
+        SectionTitle { text: root.title; }
+        Rectangle { horizontal-stretch: 1; }
+        if root.see-all: TextBtn {
+            text: "See all";
+            clicked => { Home.see-all(); }
+        }
+    }
+    if root.count > 0: Shelf {
+        list: root.list;
+        count: root.count;
+        centered: root.centered;
+        play-icon: root.play-icon;
+        play-tip: root.play-tip;
+    }
+    if root.count == 0: Note {
+        loading: root.loading;
+        error: root.error != "";
+        text: root.error != "" ? root.error : root.loading ? "Loading…" : "Nothing here yet.";
+    }
+}
+
+export component HomeView inherits Rectangle {
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 8px;
+            padding-bottom: 30px;
+            spacing: 22px;
+            HorizontalLayout {
+                spacing: 14px;
+                PageTitle {
+                    text: Home.greeting;
+                    horizontal-stretch: 0;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        text: "Random mix";
+                        icon: "shuffle";
+                        accent: true;
+                        tip: "100 random songs, in a smooth running order where they're analysed";
+                        clicked => { Home.random-mix(); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            ShelfSection { title: "Recently played"; list: "home:recent"; count: Home.counts[0]; loading: Home.loading[0]; error: Home.errors[0]; see-all: true; }
+            ShelfSection { title: "Recently added"; list: "home:newest"; count: Home.counts[1]; loading: Home.loading[1]; error: Home.errors[1]; see-all: true; }
+            ShelfSection { title: "Most played"; list: "home:frequent"; count: Home.counts[2]; loading: Home.loading[2]; error: Home.errors[2]; see-all: true; }
+            ShelfSection { title: "Rediscover"; list: "home:random"; count: Home.counts[3]; loading: Home.loading[3]; error: Home.errors[3]; see-all: true; }
+        }
+    }
+}
+
+export component AlbumsView inherits Rectangle {
+    property <int> reset: Albums.cf-reset;
+    changed reset => { sa.scroll-to(0); }
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        property <bool> near-end: -self.viewport-y + self.visible-height > self.viewport-height - 900px;
+        changed near-end => {
+            if self.near-end && !Albums.done && !Albums.loading {
+                Albums.more();
+            }
+        }
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 8px;
+            padding-bottom: 30px;
+            spacing: 18px;
+            HorizontalLayout {
+                spacing: 14px;
+                PageTitle {
+                    text: "Albums";
+                    horizontal-stretch: 0;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Select {
+                        options: Albums.sorts;
+                        current: Albums.sort;
+                        tip: "Order";
+                        picked(i) => { Albums.set-sort(i); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: "album";
+                        on: Albums.shelf;
+                        tip: Albums.shelf ? "Hide the album shelf" : "Show the album shelf";
+                        clicked => { Albums.set-shelf(!Albums.shelf); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if Albums.shelf && Albums.count > 0: Rectangle {
+                height: Albums.shelf-h;
+                cf := CoverFlow {
+                    count: Albums.count;
+                }
+                IconButton {
+                    x: parent.width - 32px;
+                    y: 0;
+                    icon: "close";
+                    icon-size: 14px;
+                    opacity: sh.has-hover || self.hovered ? 0.85 : 0;
+                    tip: "Hide the shelf (bring it back with the button next to the sort)";
+                    clicked => { Albums.set-shelf(false); }
+                }
+                sh := TouchArea {
+                    y: parent.height - 5px;
+                    height: 10px;
+                    mouse-cursor: ns-resize;
+                    property <length> start-h;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            self.start-h = Albums.shelf-h;
+                        } else if e.kind == PointerEventKind.up {
+                            Albums.set-shelf-h(Albums.shelf-h);
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            Albums.shelf-h = clamp(self.start-h + self.mouse-y - self.pressed-y, 150px, sa.visible-height * 0.75);
+                        }
+                    }
+                }
+                Rectangle {
+                    x: (parent.width - 44px) / 2;
+                    y: parent.height - 2px;
+                    width: 44px;
+                    height: 3px;
+                    border-radius: 2px;
+                    background: sh.has-hover || sh.pressed ? Theme.accent : Theme.text-faint;
+                    opacity: sh.has-hover || sh.pressed ? 1 : 0.35;
+                }
+            }
+            grid := CardGrid {
+                list: "albums";
+                count: Albums.count;
+                view-top: -sa.viewport-y - self.y;
+                view-h: sa.visible-height;
+            }
+            if Albums.loading || Albums.error != "": Note {
+                loading: Albums.loading;
+                error: Albums.error != "";
+                text: Albums.error != "" ? Albums.error : "Loading…";
+            }
+            if !Albums.loading && Albums.count == 0 && Albums.error == "": Note {
+                text: "No albums yet.";
+            }
+        }
+    }
+}
+
+export component SongsView inherits Rectangle {
+    property <int> reset: Songs.reset;
+    changed reset => { sa.scroll-to(0); }
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 8px;
+            padding-bottom: 30px;
+            spacing: 14px;
+            // Wraps onto a second line when the window is narrow.
+            FlexboxLayout {
+                spacing: 10px;
+                cross-axis-alignment: center;
+                HorizontalLayout {
+                    spacing: 14px;
+                    PageTitle {
+                        text: "Songs";
+                        horizontal-stretch: 0;
+                    }
+                    Dim {
+                        text: (Songs.filter != "" ? Songs.count + " of " : "") + Songs.total + (Songs.done ? "" : "…") + " songs";
+                        horizontal-stretch: 0;
+                    }
+                    Rectangle { width: 8px; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Input {
+                        width: clamp(sa.visible-width * 0.3, 180px, 300px);
+                        placeholder: "Filter by title, artist, album, genre…";
+                        text: Songs.filter;
+                        edited(t) => { Songs.set-filter(t); }
+                        escaped => { Songs.set-filter(""); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Select {
+                        options: Songs.sorts;
+                        current: Songs.sort;
+                        picked(i) => { Songs.set-sort(i); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        text: "Play";
+                        icon: "play";
+                        accent: true;
+                        enabled: Songs.count > 0;
+                        tip: "Play these (the first 1000)";
+                        clicked => { Songs.play(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        text: "Shuffle";
+                        icon: "shuffle";
+                        enabled: Songs.count > 0;
+                        tip: "500 of these at random, in a smooth running order";
+                        clicked => { Songs.shuffle(); }
+                    }
+                }
+                if Lib.dj: VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        text: "♩ Analyse BPM & key";
+                        tip: "Detect BPM and key for these tracks in the background (downloads each one once; results are saved)";
+                        clicked => { Lib.analyse("songs"); }
+                    }
+                }
+                if Lib.dj: VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        text: "♩? Check tempos by ear";
+                        tip: "Some tempos can be counted two ways (81 or 162?). Hear a click at each likely tempo and pick the one that matches the beat: your answer becomes the song's BPM";
+                        clicked => { Lib.tempo-check("songs"); }
+                    }
+                }
+            }
+            if Songs.total == 0: Note {
+                loading: Songs.error == "";
+                error: Songs.error != "";
+                text: Songs.error != "" ? Songs.error : "Loading…";
+            }
+            if Songs.total > 0 && Songs.count == 0: Note {
+                text: "No songs match “" + Songs.filter + "”.";
+            }
+            if Songs.count > 0: TrackTable {
+                list: "songs";
+                count: Songs.count;
+                has-genre: true;
+                view-top: -sa.viewport-y - self.y;
+                view-h: sa.visible-height;
+            }
+        }
+    }
+}
+
+export component PlaylistsView inherits Rectangle {
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 8px;
+            padding-bottom: 30px;
+            spacing: 18px;
+            HorizontalLayout {
+                spacing: 14px;
+                PageTitle {
+                    text: "Playlists";
+                    horizontal-stretch: 0;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        text: "New playlist";
+                        icon: "plus";
+                        accent: true;
+                        clicked => { Playlists.create(); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if Playlists.count == 0: Note {
+                loading: Playlists.loading;
+                error: Playlists.error != "";
+                text: Playlists.error != "" ? Playlists.error : Playlists.loading ? "Loading…" : "No playlists yet. Make one here, or right-click any song, album or artist and choose “Add to playlist”.";
+            }
+            CardGrid {
+                list: "playlists";
+                count: Playlists.count;
+                view-top: -sa.viewport-y - self.y;
+                view-h: sa.visible-height;
+            }
+        }
+    }
+}
+
+export component FavoritesView inherits Rectangle {
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 8px;
+            padding-bottom: 30px;
+            spacing: 22px;
+            HorizontalLayout {
+                spacing: 14px;
+                PageTitle {
+                    text: "Favourites";
+                    horizontal-stretch: 0;
+                }
+                if Favorites.rows > 0: VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        text: "Play all";
+                        icon: "play";
+                        accent: true;
+                        clicked => { Favorites.play-all(); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if Favorites.loading || Favorites.error != "": Note {
+                loading: Favorites.loading;
+                error: Favorites.error != "";
+                text: Favorites.error != "" ? Favorites.error : "Loading…";
+            }
+            if Favorites.albums > 0: VerticalLayout {
+                spacing: 10px;
+                SectionTitle { text: "Albums"; }
+                Shelf {
+                    list: "fav:albums";
+                    count: Favorites.albums;
+                }
+            }
+            if !Favorites.loading && Favorites.error == "": VerticalLayout {
+                spacing: 10px;
+                SectionTitle { text: "Tracks"; }
+                if Favorites.rows == 0: Note {
+                    text: "No favourite tracks yet. Right-click a track and choose Favourite.";
+                }
+                if Favorites.rows > 0: TrackTable {
+                    list: "fav";
+                    count: Favorites.rows;
+                    view-top: -sa.viewport-y - self.y - parent.y;
+                    view-h: sa.visible-height;
+                }
+            }
+        }
+    }
+}
+
+export component SearchView inherits Rectangle {
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 8px;
+            padding-bottom: 30px;
+            spacing: 22px;
+            PageTitle { text: "Results for “" + Search.query + "”"; }
+            if Search.loading: Note {
+                loading: true;
+                text: "Searching…";
+            }
+            if Search.artists > 0: VerticalLayout {
+                spacing: 10px;
+                SectionTitle { text: "Artists"; }
+                Shelf {
+                    list: "search:artists";
+                    count: Search.artists;
+                    centered: true;
+                    play-icon: "shuffle";
+                    play-tip: "Shuffle everything by them";
+                }
+            }
+            if Search.albums > 0: VerticalLayout {
+                spacing: 10px;
+                SectionTitle { text: "Albums"; }
+                Shelf {
+                    list: "search:albums";
+                    count: Search.albums;
+                }
+            }
+            if Search.rows > 0: VerticalLayout {
+                spacing: 10px;
+                SectionTitle { text: "Tracks"; }
+                TrackTable {
+                    list: "search";
+                    count: Search.rows;
+                    view-top: -sa.viewport-y - self.y - parent.y;
+                    view-h: sa.visible-height;
+                }
+            }
+            if !Search.loading && Search.artists == 0 && Search.albums == 0 && Search.rows == 0: Note {
+                text: "Nothing found.";
+            }
+        }
+    }
+}

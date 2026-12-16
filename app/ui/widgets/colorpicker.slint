@@ -1,0 +1,162 @@
+// A colour well: a swatch that opens a small HSV picker (saturation / brightness square, a hue
+// strip, and quick swatches). `picked(color)` fires as you drag; `done(color)` when you let go.
+
+import { Theme } from "../theme.slint";
+import { TipArea } from "controls.slint";
+
+export component ColorWell inherits Rectangle {
+    in property <color> value;
+    in property <string> tip;
+    // Quick picks shown under the picker (e.g. the pywal palette).
+    in property <[color]> swatches;
+    callback picked(color);
+    callback done(color);
+    width: 34px;
+    height: 24px;
+    border-radius: 6px;
+    background: root.value;
+    border-width: 2px;
+    border-color: ta.has-hover || pop.is-open ? Theme.text : Theme.border;
+    property <float> h;
+    property <float> s;
+    property <float> v;
+    function load() {
+        let x = root.value.to-hsv();
+        root.h = x.hue;
+        root.s = x.saturation;
+        root.v = x.value;
+    }
+    function emit() {
+        root.picked(hsv(root.h, root.s, root.v));
+    }
+    ta := TipArea {
+        text: root.tip;
+        mouse-cursor: pointer;
+        clicked => {
+            root.load();
+            pop.show();
+        }
+    }
+    pop := PopupWindow {
+        x: 0;
+        y: root.height + 6px;
+        width: 232px;
+        height: box.preferred-height;
+        close-policy: close-on-click-outside;
+        box := Rectangle {
+            background: Theme.panel-solid;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000088;
+            drop-shadow-offset-y: 8px;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 10px;
+                // Saturation (across) and brightness (up).
+                sq := Rectangle {
+                    height: 140px;
+                    border-radius: 6px;
+                    clip: true;
+                    Rectangle { background: @linear-gradient(90deg, #ffffff 0%, hsv(root.h, 1, 1) 100%); }
+                    Rectangle { background: @linear-gradient(0deg, #000000 0%, #00000000 100%); }
+                    Rectangle {
+                        x: root.s * parent.width - 7px;
+                        y: (1 - root.v) * parent.height - 7px;
+                        width: 14px;
+                        height: 14px;
+                        border-radius: 7px;
+                        border-width: 2px;
+                        border-color: #ffffff;
+                        background: hsv(root.h, root.s, root.v);
+                        drop-shadow-blur: 3px;
+                        drop-shadow-color: #00000099;
+                    }
+                    TouchArea {
+                        mouse-cursor: crosshair;
+                        function at() {
+                            root.s = clamp(self.mouse-x / parent.width, 0, 1);
+                            root.v = 1 - clamp(self.mouse-y / parent.height, 0, 1);
+                            root.emit();
+                        }
+                        pointer-event(e) => {
+                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                                self.at();
+                            }
+                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                                root.done(hsv(root.h, root.s, root.v));
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                self.at();
+                            }
+                        }
+                    }
+                }
+                // Hue.
+                Rectangle {
+                    height: 14px;
+                    border-radius: 7px;
+                    background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.7%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.7%, #ff00ff 83.3%, #ff0000 100%);
+                    Rectangle {
+                        x: root.h / 360 * (parent.width - 14px);
+                        width: 14px;
+                        height: 14px;
+                        border-radius: 7px;
+                        border-width: 2px;
+                        border-color: #ffffff;
+                        background: hsv(root.h, 1, 1);
+                        drop-shadow-blur: 3px;
+                        drop-shadow-color: #00000099;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        function at() {
+                            root.h = clamp((self.mouse-x - 7px) / max(1px, parent.width - 14px), 0, 1) * 359.9;
+                            root.emit();
+                        }
+                        pointer-event(e) => {
+                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                                self.at();
+                            }
+                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                                root.done(hsv(root.h, root.s, root.v));
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                self.at();
+                            }
+                        }
+                    }
+                }
+                if root.swatches.length > 0: Rectangle {
+                    height: (Math.ceil(root.swatches.length / 8) * 26px) - 4px;
+                    for c[i] in root.swatches: Rectangle {
+                        x: mod(i, 8) * 26.5px;
+                        y: Math.floor(i / 8) * 26px;
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 5px;
+                        background: c;
+                        border-width: 1px;
+                        border-color: sw.has-hover ? Theme.text : Theme.border;
+                        sw := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                let x = c.to-hsv();
+                                root.h = x.hue;
+                                root.s = x.saturation;
+                                root.v = x.value;
+                                root.picked(c);
+                                root.done(c);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

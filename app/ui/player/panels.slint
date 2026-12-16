@@ -1,0 +1,226 @@
+// The Now Playing and Equalizer panels (Panels.tsx).
+
+import { Tip } from "../widgets/services.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { IconButton, TextBtn, Switch, CheckBox, Select, VFader, Link, ScrollArea, TipBox } from "../widgets/controls.slint";
+import { Cover } from "../widgets/media.slint";
+import { Player } from "state.slint";
+import { HoverTip } from "../widgets/controls.slint";
+
+export component NowPlayingPanel inherits Rectangle {
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: sa.visible-width;
+            padding: 14px;
+            spacing: 4px;
+            Rectangle {
+                height: self.width;
+                Cover {
+                    source: Player.cover-big;
+                    has: Player.has-cover;
+                }
+                TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            Tip.show("Now playing (V)", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                        } else {
+                            Tip.hide("Now playing (V)");
+                        }
+                    }
+                    mouse-cursor: pointer;
+                    clicked => { Player.open-fullscreen(); }
+                }
+            }
+            Rectangle { height: 8px; }
+            Text {
+                text: Player.title;
+                font-size: Theme.fs-h2;
+                font-weight: 700;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                Link {
+                    text: Player.artist;
+                    enabled: Player.artist-id != "";
+                    clicked => { Player.open-artist(Player.artist-id); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                Link {
+                    text: Player.album;
+                    enabled: Player.album-id != "";
+                    clicked => { Player.open-album(Player.album-id); }
+                }
+                Text {
+                    text: Player.year != "" ? " · " + Player.year : "";
+                    color: Theme.text-dim;
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if Player.source != "": Text {
+                text: Player.source;
+                color: Theme.text-dim;
+                font-size: Theme.fs-small;
+                wrap: word-wrap;
+                HoverTip { text: Player.source-tip; }
+            }
+            if Player.next-title != "": VerticalLayout {
+                padding-top: 10px;
+                spacing: 10px;
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    Text {
+                        text: "Up next";
+                        color: Theme.text-dim;
+                        font-size: Theme.fs-small;
+                    }
+                    Text {
+                        text: Player.next-title;
+                        color: Theme.text;
+                        font-size: Theme.fs-small;
+                        overflow: elide;
+                        horizontal-stretch: 0;
+                    }
+                    Text {
+                        text: "·";
+                        color: Theme.text-dim;
+                        font-size: Theme.fs-small;
+                    }
+                    Link {
+                        text: Player.next-artist;
+                        font-size: Theme.fs-small;
+                        enabled: Player.next-artist-id != "";
+                        clicked => { Player.open-artist(Player.next-artist-id); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+    }
+}
+
+component Band inherits VerticalLayout {
+    in property <string> label;
+    in property <float> value;
+    in property <bool> pre;
+    callback moved(float);
+    spacing: 4px;
+    min-width: 26px;
+    horizontal-stretch: 1;
+    Text {
+        height: 14px;
+        text: (root.value > 0 ? "+" : "") + (Math.round(root.value * 2) / 2);
+        font-size: Theme.fs-tiny;
+        color: Theme.text-dim;
+        horizontal-alignment: center;
+    }
+    HorizontalLayout {
+        alignment: center;
+        vertical-stretch: 1;
+        VFader {
+            value: root.value;
+            fill: root.pre ? Theme.accent2 : Theme.accent;
+            moved(v) => { root.moved(v); }
+            reset => { root.moved(0); }
+        }
+    }
+    Text {
+        text: root.label;
+        font-size: Theme.fs-tiny;
+        color: Theme.text-faint;
+        horizontal-alignment: center;
+    }
+}
+
+export component EqPanel inherits Rectangle {
+    property <[string]> bands: ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
+    VerticalLayout {
+        HorizontalLayout {
+            height: 40px;
+            padding-left: 12px;
+            padding-right: 76px;
+            spacing: 8px;
+            Text {
+                text: "Equalizer";
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: Player.eq-enabled;
+                    tip: "Enable EQ";
+                    toggled(v) => { Player.eq-set-enabled(v); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Select {
+                    height: 26px;
+                    options: Player.eq-presets;
+                    current: Player.eq-preset;
+                    picked(i) => { Player.eq-pick-preset(i); }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                CheckBox {
+                    nowrap: true;
+                    text: "Auto headroom";
+                    checked: Player.eq-auto-headroom;
+                    tip: "Lower the preamp by the biggest boost so boosted bands never clip";
+                    toggled(v) => { Player.eq-set-auto-headroom(v); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                TextBtn {
+                    text: "Reset";
+                    clicked => { Player.eq-reset(); }
+                }
+            }
+            if Player.dac-present: VerticalLayout {
+                alignment: center;
+                TextBtn {
+                    text: "DAC EQ ▸";
+                    tip: "Tune the EQ built into your DAC";
+                    clicked => { Player.open-dac(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-bottom: 12px;
+            padding-top: 4px;
+            spacing: 4px;
+            opacity: Player.eq-enabled ? 1 : 0.45;
+            Band {
+                label: "Pre";
+                pre: true;
+                value: Player.eq-preamp;
+                moved(v) => { Player.eq-set-preamp(v); }
+            }
+            Rectangle {
+                width: 1px;
+                background: Theme.border;
+            }
+            for b[i] in root.bands: Band {
+                label: b;
+                value: i < Player.eq-gains.length ? Player.eq-gains[i] : 0;
+                moved(v) => { Player.eq-set-band(i, v); }
+            }
+        }
+    }
+}

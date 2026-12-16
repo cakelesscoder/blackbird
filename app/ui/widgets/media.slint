@@ -1,0 +1,243 @@
+// Pieces that show music: covers, album / artist cards, key chips, star ratings.
+
+import { Theme } from "../theme.slint";
+import { Icon } from "icons.slint";
+import { TipBox } from "controls.slint";
+import { Dnd } from "services.slint";
+import { Tip } from "services.slint";
+import { HoverTip } from "controls.slint";
+
+// A cover picture, or a soft gradient while there's none (.art-ph).
+export component Cover inherits Rectangle {
+    in property <image> source;
+    in property <bool> has;
+    in property <bool> round;
+    in property <length> radius: Theme.radius-sm;
+    // Shown on the placeholder (artist initials, deck letter, album name).
+    in property <string> label;
+    in property <color> tint: Theme.glass-2;
+    border-radius: root.round ? min(self.width, self.height) / 2 : root.radius;
+    clip: true;
+    background: @linear-gradient(135deg, root.tint 0%, Theme.glass-3 100%);
+    if !root.has && root.label != "": Text {
+        width: parent.width - 8px;
+        text: root.label;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
+        font-weight: 700;
+        font-size: max(10px, min(parent.height * 0.2, 28px));
+        color: #ffffffd9;
+    }
+    if root.has: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.source;
+        image-fit: ImageFit.cover;
+    }
+}
+
+export struct CardData {
+    id: string,
+    title: string,
+    // Under the title: an artist (sub-id links to them) and extra text (" · 2004").
+    sub: string,
+    sub-id: string,
+    extra: string,
+    cover: image,
+    has-cover: bool,
+    round: bool,
+    // Artist initials on a coloured disc when there's no photo.
+    initials: string,
+    hue: color,
+}
+
+// An album / artist / playlist card (.card): art, title, subtitle; a play button on hover.
+export component Card inherits Rectangle {
+    in property <CardData> data;
+    in property <string> play-icon: "play";
+    in property <string> play-tip: "Play";
+    in property <bool> centered;
+    callback open();
+    callback play();
+    callback menu(length, length);
+    callback sub-clicked();
+    VerticalLayout {
+        spacing: 2px;
+        art := Rectangle {
+            height: self.width;
+            Cover {
+                source: root.data.cover;
+                has: root.data.has-cover;
+                round: root.data.round;
+                label: root.data.initials;
+                tint: root.data.initials != "" ? root.data.hue : Theme.glass-2;
+            }
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open(); }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                        root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
+            Rectangle {
+                opacity: ta.has-hover || pta.has-hover ? 1 : 0;
+                animate opacity { duration: 150ms; }
+                x: root.centered ? (parent.width - 36px) / 2 : parent.width - 44px;
+                y: parent.height - 44px;
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: pta.has-hover ? Theme.accent.brighter(0.12) : Theme.accent;
+                drop-shadow-blur: 14px;
+                drop-shadow-color: #00000066;
+                drop-shadow-offset-y: 4px;
+                Icon {
+                    name: root.play-icon;
+                    size: 15px;
+                    color: Theme.accent-text;
+                }
+                pta := TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            Tip.show(root.play-tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                        } else {
+                            Tip.hide(root.play-tip);
+                        }
+                    }
+                    mouse-cursor: pointer;
+                    clicked => { root.play(); }
+                }
+            }
+        }
+        Rectangle { height: 5px; }
+        Text {
+            text: root.data.title;
+            font-weight: 700;
+            color: Theme.text;
+            overflow: elide;
+            horizontal-alignment: root.centered ? center : left;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open(); }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                        root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: root.centered ? center : start;
+            if root.data.sub != "": Text {
+                text: root.data.sub;
+                font-size: Theme.fs-small;
+                overflow: elide;
+                color: root.data.sub-id != "" && sta.has-hover ? Theme.accent : Theme.text-dim;
+                horizontal-stretch: 0;
+                sta := TouchArea {
+                    enabled: root.data.sub-id != "";
+                    mouse-cursor: root.data.sub-id != "" ? pointer : default;
+                    clicked => { root.sub-clicked(); }
+                }
+            }
+            if root.data.extra != "": Text {
+                text: root.data.extra;
+                font-size: Theme.fs-small;
+                color: Theme.text-dim;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
+// A key in Camelot notation, coloured like the wheel (.kchip). fit: 0 nothing to compare with,
+// 1 mixes well, 2 same key, 3 clashes with what's playing.
+export component KeyChip inherits Rectangle {
+    in property <string> text;
+    in property <color> chip-color;
+    in property <int> fit;
+    in property <bool> big;
+    in property <string> tip;
+    height: root.big ? 22px : 17px;
+    min-width: root.big ? 38px : 30px;
+    preferred-width: t.preferred-width + (root.big ? 16px : 12px);
+    border-radius: 5px;
+    background: root.chip-color;
+    border-width: root.fit == 2 ? 2.5px : root.fit == 1 ? 1.5px : 0;
+    border-color: Theme.text;
+    t := Text {
+        text: root.text;
+        font-size: root.big ? Theme.fs : Theme.fs-tiny;
+        font-weight: 700;
+        color: #0b0b10;
+    }
+    HoverTip { text: root.tip; }
+}
+
+// Five stars: click one to rate, the current rating again to clear it (.stars).
+export component Stars inherits Rectangle {
+    in property <int> rating;
+    in property <length> size: 12px;
+    in property <bool> enabled: true;
+    // Faint until hovered (track rows).
+    in property <bool> quiet;
+    callback rate(int);
+    property <int> hover: 0;
+    property <int> shown: root.hover > 0 ? root.hover : root.rating;
+    width: 5 * (root.size + 2px);
+    height: root.size + 4px;
+    visible: root.enabled;
+    HorizontalLayout {
+        spacing: 0;
+        for n in 5: Rectangle {
+            width: root.size + 2px;
+            Icon {
+                name: "star";
+                size: root.size;
+                color: n < root.shown ? (root.hover > 0 ? Theme.accent.brighter(0.15) : Theme.accent)
+                    : root.quiet && root.rating == 0 && root.hover == 0 ? Theme.text-faint.with-alpha(0.25) : Theme.text-faint.with-alpha(0.55);
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                changed has-hover => {
+                    if self.has-hover {
+                        root.hover = n + 1;
+                    } else if root.hover == n + 1 {
+                        root.hover = 0;
+                    }
+                }
+                clicked => { root.rate(n + 1 == root.rating ? 0 : n + 1); }
+            }
+        }
+    }
+}
+
+// A drop target for dragged tracks: claims Dnd.target while the pointer is over it.
+// Use inside anything (it fills its parent): `DropZone { key: "queue"; label: "Add to queue"; }`.
+export component DropZone inherits Rectangle {
+    in property <string> key;
+    in property <string> label;
+    // Highlight while a drag is over it (e.g. a border); the parent can read `over`.
+    in property <bool> show-highlight: true;
+    out property <bool> over: Dnd.active && self.key != ""
+        && Dnd.x >= self.absolute-position.x && Dnd.x < self.absolute-position.x + self.width
+        && Dnd.y >= self.absolute-position.y && Dnd.y < self.absolute-position.y + self.height;
+    changed over => {
+        if self.over {
+            Dnd.target = self.key;
+            Dnd.target-label = self.label;
+        } else if Dnd.target == self.key {
+            Dnd.target = "";
+            Dnd.target-label = "";
+        }
+    }
+    border-radius: Theme.radius-sm;
+    border-width: root.over && root.show-highlight ? 2px : 0;
+    border-color: Theme.accent;
+    background: root.over && root.show-highlight ? Theme.accent-soft : transparent;
+}

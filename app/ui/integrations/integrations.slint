@@ -1,0 +1,262 @@
+// Integrations (views/Integrations.tsx): the list on the Settings page, and each one's own page
+// (route "integration", param = its id). bridge/settings/integrations.rs fills `Integ`.
+
+import { Theme } from "../theme.slint";
+import { Nav } from "../globals.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Btn, TextBtn, Input, Spinner, ScrollArea } from "../widgets/controls.slint";
+import { SetCard, SetRow, SetNote, Callout } from "../settings/parts.slint";
+
+export global Integ {
+    // Music Assistant.
+    in property <string> ma-status;
+    in property <bool> ma-loaded;
+    in property <bool> ma-connected;
+    in property <string> ma-url;
+    in property <string> ma-error;
+    in property <string> ma-found-name;
+    // Its speakers ("" while looking).
+    in property <string> ma-players;
+    in property <bool> ma-looking;
+    in-out property <string> url;
+    in-out property <string> user;
+    in-out property <string> pass;
+    in property <bool> busy;
+    in property <bool> waiting;
+    in-out property <bool> with-password;
+    in property <string> err;
+    callback refresh();
+    callback login-browser();
+    callback login-cancel();
+    callback login();
+    callback logout();
+}
+
+export component IntegrationsCard inherits SetCard {
+    title: "Integrations";
+    icon: "cast";
+    intro: "Connect Skylark to other apps and services.";
+    Rectangle {
+        height: 62px;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: ita.has-hover ? Theme.glass-3 : transparent;
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 12px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 9px;
+                    background: Theme.accent.transparentize(0.8);
+                    Icon { name: "cast"; size: 17px; color: Theme.accent; }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text { text: "Music Assistant"; font-weight: 700; color: Theme.text; }
+                Text {
+                    text: "Play the live mix on its speakers: AirPlay, Sonos, Snapcast, DLNA, squeezelite and more.";
+                    color: Theme.text-dim;
+                    font-size: Theme.fs-small;
+                    overflow: elide;
+                }
+            }
+            if Integ.ma-status != "": VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 22px;
+                    width: st.preferred-width + 18px;
+                    border-radius: 11px;
+                    background: Integ.ma-connected ? Theme.accent-soft : Theme.glass-2;
+                    border-width: Integ.ma-connected ? 0 : 1px;
+                    border-color: Theme.border;
+                    st := Text {
+                        text: Integ.ma-status;
+                        color: Integ.ma-connected ? Theme.accent : Theme.text-dim;
+                        font-size: Theme.fs-small;
+                    }
+                }
+            }
+            Icon { name: "forward"; size: 16px; color: Theme.text-dim; }
+        }
+        ita := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Nav.navigate-to("integration", "music-assistant"); }
+        }
+    }
+}
+
+component MusicAssistant inherits SetCard {
+    title: "Music Assistant";
+    intro: "Music Assistant runs your speakers, often alongside Home Assistant. Once Skylark is signed in, its speakers show up under the Cast button and play the whole live mix (transitions, EQ and effects). Expect a few seconds' delay: each kind of speaker buffers in its own way.";
+    if !Integ.ma-loaded: HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Spinner { }
+        Text { text: "Looking for Music Assistant…"; color: Theme.text-dim; }
+    }
+    if Integ.ma-loaded && Integ.ma-connected: VerticalLayout {
+        spacing: 12px;
+        SetRow {
+            label: "Connected to";
+            Text { text: Integ.ma-url; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            VerticalLayout {
+                alignment: center;
+                Btn { small: true; danger: true; text: "Sign out"; clicked => { Integ.logout(); } }
+            }
+        }
+        if Integ.ma-error != "": Callout { error: true; text: Integ.ma-error; }
+        SetRow {
+            label: "Speakers";
+            Text {
+                text: Integ.ma-looking ? "Looking…" : Integ.ma-players == "" ? "None available right now" : Integ.ma-players;
+                color: Theme.text-dim;
+                font-size: Theme.fs-small;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                Btn { small: true; icon: "refresh"; text: "Refresh"; enabled: !Integ.ma-looking; clicked => { Integ.refresh(); } }
+            }
+        }
+    }
+    if Integ.ma-loaded && !Integ.ma-connected: VerticalLayout {
+        spacing: 12px;
+        if Integ.ma-found-name != "": SetNote { text: "Found " + Integ.ma-found-name + " on your network."; }
+        SetRow {
+            label: "Server";
+            Input {
+                max-width: 340px;
+                horizontal-stretch: 1;
+                placeholder: "192.168.1.20:8095";
+                text: Integ.url;
+                edited(t) => { Integ.url = t; }
+            }
+            Rectangle { }
+        }
+        HorizontalLayout {
+            padding-left: 186px;
+            spacing: 12px;
+            SetNote {
+                vertical-alignment: center;
+                text: Integ.waiting ? "Finish signing in in your browser, then come back here." : "Opens Music Assistant's sign-in page in your browser: sign in there with your Music Assistant or Home Assistant account.";
+            }
+            VerticalLayout {
+                alignment: center;
+                if Integ.waiting: Btn { small: true; text: "Cancel"; clicked => { Integ.login-cancel(); } }
+                if !Integ.waiting: Btn {
+                    small: true;
+                    accent: true;
+                    text: "Sign in in your browser";
+                    enabled: Integ.url != "";
+                    clicked => { Integ.login-browser(); }
+                }
+            }
+        }
+        if !Integ.with-password && !Integ.waiting: HorizontalLayout {
+            padding-left: 180px;
+            alignment: start;
+            TextBtn {
+                text: "Or use a Music Assistant username and password";
+                clicked => { Integ.with-password = true; }
+            }
+        }
+        if Integ.with-password: VerticalLayout {
+            spacing: 10px;
+            SetRow {
+                label: "Username";
+                Input {
+                    max-width: 340px;
+                    horizontal-stretch: 1;
+                    text: Integ.user;
+                    edited(t) => { Integ.user = t; }
+                }
+                Rectangle { }
+            }
+            SetRow {
+                label: "Password";
+                Input {
+                    max-width: 340px;
+                    horizontal-stretch: 1;
+                    password: true;
+                    text: Integ.pass;
+                    edited(t) => { Integ.pass = t; }
+                    accepted => {
+                        if !Integ.busy && Integ.url != "" && Integ.user != "" && Integ.pass != "" {
+                            Integ.login();
+                        }
+                    }
+                }
+                Rectangle { }
+            }
+            HorizontalLayout {
+                padding-left: 186px;
+                spacing: 12px;
+                SetNote { vertical-alignment: center; text: "Music Assistant's own accounts only (not Home Assistant ones)."; }
+                VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        small: true;
+                        accent: true;
+                        text: Integ.busy ? "Signing in…" : "Sign in";
+                        enabled: !Integ.busy && Integ.url != "" && Integ.user != "" && Integ.pass != "";
+                        clicked => { Integ.login(); }
+                    }
+                }
+            }
+        }
+        if Integ.err != "": Callout { error: true; text: Integ.err; }
+        SetNote { text: "Skylark keeps only a sign-in token (valid for a year), never a password."; }
+    }
+}
+
+// One integration's page.
+export component IntegrationView inherits Rectangle {
+    in property <string> id;
+    init => { Integ.refresh(); }
+    sa := ScrollArea {
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            x: 0;
+            width: min(sa.visible-width, 900px);
+            padding: 24px;
+            padding-top: 18px;
+            spacing: 16px;
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: crumb.preferred-width;
+                    crumb := Text {
+                        text: "Settings";
+                        font-size: Theme.fs-h1;
+                        font-weight: 700;
+                        color: cta.has-hover ? Theme.text : Theme.text-dim;
+                    }
+                    cta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Nav.navigate("settings"); }
+                    }
+                }
+                Text { text: "›"; font-size: Theme.fs-h1; color: Theme.text-faint; }
+                Text {
+                    text: root.id == "music-assistant" ? "Music Assistant" : "Integration";
+                    font-size: Theme.fs-h1;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-stretch: 1;
+                }
+            }
+            if root.id == "music-assistant": MusicAssistant { }
+            if root.id != "music-assistant": SetNote { text: "Unknown integration."; }
+        }
+    }
+}

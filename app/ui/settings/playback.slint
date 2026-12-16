@@ -1,0 +1,333 @@
+// Settings → Playback (listening and DJ) and Stem separation.
+
+import { Theme } from "../theme.slint";
+import { Icon } from "../widgets/icons.slint";
+import { Seg, Btn, TextBtn, Select, Spinner, TipBox } from "../widgets/controls.slint";
+import { Dj } from "../dj/dj.slint";
+import { SetCard, SetRow, SetCheck, SetSlider, SetNote, Bar } from "parts.slint";
+import { Settings, StemModelRow } from "state.slint";
+
+export component PlaybackCard inherits SetCard {
+    title: "Playback";
+    icon: "play";
+    SetCheck {
+        text: "DJ mode";
+        hint: "Analyses each track for BPM, beat grid and waveform, and shows the decks. Off is lean listening.";
+        checked: Settings.dj-mode;
+        toggled(v) => { Settings.set-bool("dj-mode", v); }
+    }
+    if !Settings.is-windows: SetCheck {
+        text: "Hi-res output";
+        hint: "Sends each song at its own sample rate, 96 or 192 kHz included, so a DAC shows hi-res. Not in DJ mode, which mixes at one rate. There's a short gap when the rate changes between songs.";
+        checked: Settings.hires-out;
+        toggled(v) => { Settings.set-bool("hires-out", v); }
+    }
+    SetRow {
+        label: "Volume levelling";
+        Seg {
+            options: [{ label: "Off" }, { label: "Per track" }, { label: "Per album" }];
+            current: Settings.normalize == "track" ? 1 : Settings.normalize == "album" ? 2 : 0;
+            picked(i) => { Settings.set-str("normalize", i == 1 ? "track" : i == 2 ? "album" : "off"); }
+        }
+        Text {
+            text: "to −14 LUFS";
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+    VerticalLayout {
+        spacing: 4px;
+        SetSlider {
+            label: "Crossfade";
+            minimum: 0;
+            maximum: 16;
+            step: 1;
+            value: Settings.crossfade;
+            shown: Settings.crossfade > 0 ? Math.round(Settings.crossfade) + " s" : "Auto";
+            released(v) => { Settings.set-num("crossfade", v); }
+        }
+        HorizontalLayout {
+            padding-left: 186px;
+            SetNote {
+                text: Settings.crossfade > 0
+                    ? "DJ mode only. Listen mode, and albums or playlists played in order, are always gapless."
+                    : "Auto: in DJ mode about 16 s, with the mix points picked for each track. Listen mode, and albums or playlists played in order, are always gapless.";
+            }
+        }
+    }
+    SetCheck {
+        text: "Beat-match crossfades";
+        hint: "The outgoing track eases to the next track's BPM, then it drops in on the beat, half/double time aware. Turn on KEY lock to stop big ramps shifting pitch.";
+        checked: Settings.sync-mix;
+        toggled(v) => { Settings.set-bool("sync-mix", v); }
+    }
+    SetCheck {
+        text: "Return to original tempo after mixing";
+        hint: "Auto DJ and the Mix button ease the new track back to its own BPM.";
+        checked: Settings.restore-tempo;
+        toggled(v) => { Settings.set-bool("restore-tempo", v); }
+    }
+    SetRow {
+        label: "Auto DJ plays";
+        tip: "Where Auto DJ mixes out of each track. Varied picks differently for each track and sometimes brings the next one in early or late; Full plays to the outro; Most of it mixes out after the second chorus or drop; Highlights after the first, with a quicker blend.";
+        Seg {
+            options: [{ label: "Varied" }, { label: "Full track" }, { label: "Most of it" }, { label: "Highlights" }];
+            current: Settings.mix-play == "full" ? 1 : Settings.mix-play == "medium" ? 2 : Settings.mix-play == "short" ? 3 : 0;
+            picked(i) => { Settings.set-str("mix-play", i == 1 ? "full" : i == 2 ? "medium" : i == 3 ? "short" : "varied"); }
+        }
+        Rectangle { }
+    }
+    SetRow {
+        label: "Mix on cue";
+        tip: "Use a hot cue as each song's way in and out";
+        VerticalLayout {
+            alignment: center;
+            Select {
+                width: 110px;
+                options: ["Off", "Cue 1", "Cue 2", "Cue 3", "Cue 4", "Cue 5", "Cue 6", "Cue 7", "Cue 8"];
+                current: Settings.mix-cue;
+                picked(i) => { Settings.set-num("mix-cue", i); }
+            }
+        }
+        SetNote {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            text: "When the playing song reaches this hot cue, the other deck comes in from its own cue with the same number. Songs without that cue mix as usual.";
+        }
+    }
+    SetCheck {
+        text: "Stem blends in Auto DJ";
+        hint: "When both tracks have stems: vocals hand over without clashing, basslines swap, drums carry the mix.";
+        checked: Settings.mix-stems;
+        toggled(v) => { Settings.set-bool("mix-stems", v); }
+    }
+    SetCheck {
+        text: "Live recordings in Auto DJ";
+        hint: "Off: Auto DJ passes over live versions in the queue (\"Song (Live)\", \"Live at…\" albums), and radio doesn't add them.";
+        checked: Settings.mix-live;
+        toggled(v) => { Settings.set-bool("mix-live", v); }
+    }
+    SetCheck {
+        text: "Radio when the queue runs out";
+        hint: "Auto DJ keeps going with songs like the one playing: play one song, turn Auto on, done.";
+        checked: Settings.radio;
+        toggled(v) => { Settings.set-bool("radio", v); }
+    }
+    SetRow {
+        label: "DJ view";
+        tip: "Full decks, or a simple mixer for transitions and mashups";
+        Seg {
+            options: [{ label: "Full decks" }, { label: "Simple mixer" }];
+            current: Dj.layout == "simple" ? 1 : 0;
+            picked(i) => { Dj.set-layout(i == 1 ? "simple" : "full"); }
+        }
+        Rectangle { }
+    }
+    SetRow {
+        label: "Tempo check";
+        SetNote {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            text: "Rate borderline songs by ear: hear a click at each likely tempo and pick the right one. About 5 minutes for 40 songs. Your answers fix those songs and tune the detector.";
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                text: "Check tempos by ear…";
+                clicked => { Dj.tc-start(); }
+            }
+        }
+    }
+    if Settings.outdated > 0: SetRow {
+        label: "Re-analyse library";
+        SetNote {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            text: Settings.outdated + " songs have BPM and key from an older detector. They still work, and each is redone when it's loaded on a deck. Redoing them all at once is heavy, so it only runs when you start it (cancel from the progress pill).";
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                text: "Re-analyse " + Settings.outdated;
+                clicked => { Settings.act("reanalyse"); }
+            }
+        }
+    }
+}
+
+component ModelRow inherits Rectangle {
+    in property <StemModelRow> m;
+    in property <bool> chosen;
+    border-radius: Theme.radius-sm;
+    background: root.chosen ? Theme.accent-soft : Theme.glass-2;
+    border-width: 1px;
+    border-color: root.chosen ? Theme.accent.transparentize(0.5) : Theme.border;
+    HorizontalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: root.m.downloaded ? Theme.accent.transparentize(0.75) : Theme.glass-3;
+                Icon {
+                    name: root.m.id == "full" ? "headphones" : "sliders";
+                    size: 17px;
+                    color: root.m.downloaded ? Theme.accent : Theme.text-dim;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 3px;
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.m.title;
+                    font-weight: 700;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.m.name;
+                    color: Theme.text-dim;
+                    font-size: Theme.fs-small;
+                    vertical-alignment: center;
+                }
+                if root.m.in-use: Rectangle {
+                    width: iu.preferred-width + 14px;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: Theme.ok.transparentize(0.8);
+                    iu := Text {
+                        text: "In use";
+                        font-size: Theme.fs-tiny;
+                        font-weight: 700;
+                        color: Theme.ok;
+                    }
+                }
+                Rectangle { }
+            }
+            Text {
+                text: root.m.blurb;
+                color: Theme.text-dim;
+                font-size: Theme.fs-small;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.m.size + " download · about " + root.m.memory + " of memory while it works";
+                color: Theme.text-dim;
+                font-size: Theme.fs-small;
+            }
+            if root.m.progress >= 0: VerticalLayout {
+                spacing: 4px;
+                padding-top: 4px;
+                Bar { value: root.m.progress; }
+                Text { text: root.m.progress-text; color: Theme.text-dim; font-size: Theme.fs-tiny; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            if root.m.downloaded: HorizontalLayout {
+                spacing: 5px;
+                Icon { name: "check"; size: 14px; color: Theme.ok; }
+                Text { text: "Downloaded"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; }
+            }
+            if !root.m.downloaded && root.m.progress < 0: Btn {
+                small: true;
+                icon: "download";
+                text: "Download";
+                accent: root.chosen;
+                clicked => { Settings.act-arg("stems-download", root.m.id); }
+            }
+            if !root.m.downloaded && root.m.progress >= 0: Spinner { size: 16px; }
+        }
+    }
+}
+
+export component StemsCard inherits SetCard {
+    title: "Stem separation";
+    icon: "mix";
+    intro: "Splits a track into vocals, drums, bass and the rest, so in DJ mode you can mute, solo and blend each one, and Auto DJ can hand vocals over cleanly.";
+    SetRow {
+        label: "Model";
+        Seg {
+            options: [{ label: "Auto" }, { label: "Full quality" }, { label: "Fast" }];
+            current: Settings.stems-setting == "full" ? 1 : Settings.stems-setting == "fast" ? 2 : 0;
+            picked(i) => { Settings.set-str("stems-model", i == 1 ? "full" : i == 2 ? "fast" : "auto"); }
+        }
+        Rectangle { }
+    }
+    if Settings.stems-auto-line != "": HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+            Icon { name: "sparkle"; size: 14px; color: Theme.accent; }
+        }
+        Text {
+            text: Settings.stems-auto-line;
+            color: Theme.text;
+            font-size: Theme.fs-small;
+            wrap: word-wrap;
+        }
+    }
+    for m in Settings.stems-models: ModelRow {
+        m: m;
+        chosen: m.chosen;
+    }
+    if Settings.stems-status != "": SetNote { text: Settings.stems-status; }
+    SetCheck {
+        text: "Separate stems automatically";
+        hint: "Every track loaded onto a deck in DJ mode, in the background, so stems are ready when you want them.";
+        checked: Settings.stems-auto;
+        enabled: Settings.stems-auto || Settings.dj-mode;
+        tip: !Settings.dj-mode && !Settings.stems-auto ? "Turn on DJ mode first" : "";
+        toggled(v) => { Settings.set-bool("stems-auto", v); }
+    }
+    SetRow {
+        label: "Parallel separations";
+        tip: "Auto: two at once on a powerful machine (12+ threads, 16+ GB), otherwise one in the background and two for ones you ask for. A number runs that many at once, splitting the CPU between them; free memory still caps it.";
+        Seg {
+            options: [{ label: "Auto" }, { label: "1" }, { label: "2" }, { label: "3" }, { label: "4" }];
+            current: Settings.stems-parallel;
+            picked(i) => { Settings.set-num("stems-parallel", i); }
+        }
+        Rectangle { }
+    }
+    if Settings.machine-note != "": SetNote { text: Settings.machine-note; }
+    if Settings.gpu-api != "": SetCheck {
+        text: "Use the GPU";
+        hint: "Stem separation and beat detection run on the graphics chip through " + Settings.gpu-api + ", integrated laptop ones included: much faster, and it leaves the CPU to the audio. Off, or with no suitable GPU, they use the CPU.";
+        checked: Settings.use-gpu;
+        toggled(v) => { Settings.set-bool("use-gpu", v); }
+    }
+    if Settings.gpu-note != "": SetNote { text: Settings.gpu-note; }
+    SetRow {
+        label: "Saved stems";
+        Text {
+            text: Settings.stems-cache;
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                small: true;
+                icon: "trash";
+                text: "Clear";
+                tip: "Delete the separated stems kept on disk (tracks are separated again when needed)";
+                clicked => { Settings.act("stems-clear"); }
+            }
+        }
+    }
+}
