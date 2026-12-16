@@ -94,18 +94,39 @@ export component AlbumView inherits Rectangle {
                         vertical-alignment: center;
                         horizontal-stretch: 0;
                     }
-                    if Detail.quality != "": Rectangle {
+                    // Quality badge: a tier pill (gold for hi-res) and what the files are.
+                    if Detail.quality-tier >= 0: Rectangle {
                         horizontal-stretch: 0;
-                        height: 16px;
-                        width: q.preferred-width + 10px;
-                        border-radius: 4px;
+                        height: 20px;
+                        width: qb.width + ql.preferred-width + 3px + 6px + 8px;
+                        border-radius: self.height / 2;
+                        background: Theme.panel-solid.with-alpha(0.55);
                         border-width: 1px;
-                        border-color: Theme.accent2;
-                        q := Text {
+                        border-color: Theme.border;
+                        qb := Rectangle {
+                            x: 3px;
+                            height: parent.height - 6px;
+                            width: qt.preferred-width + 14px;
+                            border-radius: self.height / 2;
+                            background: Detail.quality-tier == 2 ? @linear-gradient(135deg, #f5c84c 0%, #e0a526 100%)
+                                : Detail.quality-tier == 1 ? Theme.accent : Theme.text.with-alpha(0.22);
+                            qt := Text {
+                                text: Detail.quality-tier == 2 ? "HI-RES" : Detail.quality-tier == 1 ? "LOSSLESS" : "LOSSY";
+                                font-size: Theme.fs-tiny;
+                                font-weight: 700;
+                                letter-spacing: 0.6px;
+                                color: Detail.quality-tier == 2 ? #2a1f00 : Detail.quality-tier == 1 ? Theme.accent-text : Theme.text;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        ql := Text {
+                            x: qb.x + qb.width + 6px;
                             text: Detail.quality;
                             font-size: Theme.fs-tiny;
-                            font-weight: 700;
-                            color: Theme.accent2;
+                            letter-spacing: 0.4px;
+                            color: Theme.text;
+                            vertical-alignment: center;
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }

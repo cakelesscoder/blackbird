@@ -25,6 +25,8 @@ export struct TrackRow {
     can-rate: bool,
     downloaded: bool,
     dur: string,
+    // The file: "24/192" (bits/kHz) when lossless, "MP3 320" when lossy.
+    quality: string,
     selected: bool,
     playing: bool,
     // Offline and not downloaded.
@@ -175,6 +177,8 @@ export global Detail {
     in-out property <string> artist-id;
     in-out property <string> info;
     in-out property <string> quality;
+    // The quality badge's tier: -1 none, 0 lossy, 1 lossless, 2 hi-res (gold).
+    in-out property <int> quality-tier: -1;
     in-out property <image> cover;
     // The same cover, tiny: stretched behind the hero it looks blurred.
     in-out property <image> cover-bg;

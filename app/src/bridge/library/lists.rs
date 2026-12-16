@@ -357,6 +357,7 @@ fn track_row(name: &str, row: usize) -> TrackRow {
                     can_rate: !s.local && !is_local(&s.id),
                     downloaded,
                     dur: fmt_time(s.duration as f64).into(),
+                    quality: quality(s).into(),
                     selected: t.sel.contains(&p),
                     playing: st.playing.as_deref() == Some(&*s.id),
                     unavailable: st.offline && !downloaded && !s.local,
@@ -384,6 +385,21 @@ fn track_row(name: &str, row: usize) -> TrackRow {
             }
         }
     })
+}
+
+/// One track's file quality for its row: "24/192" (bit depth / kHz) for lossless files,
+/// "MP3 320" for lossy ones, "" when the server doesn't say.
+fn quality(s: &super::model::Track) -> String {
+    let f = s.suffix.to_lowercase();
+    let lossless = matches!(f.as_str(), "flac" | "alac" | "wav" | "aiff" | "aif" | "ape" | "wv" | "dsf" | "dff" | "tta" | "shn") || (f == "m4a" && s.bit_depth > 0);
+    let r = s.sampling_rate;
+    let khz = if r % 1000 != 0 { format!("{:.1}", r as f64 / 1000.0) } else { (r / 1000).to_string() };
+    match (lossless, s.bit_depth, r) {
+        (true, d, r) if d > 0 && r > 0 => format!("{d}/{khz}"),
+        (true, _, r) if r > 0 => format!("{khz} kHz"),
+        (false, _, _) if s.bit_rate > 0 => format!("{} {}", f.to_uppercase(), s.bit_rate),
+        _ => f.to_uppercase(),
+    }
 }
 
 fn sort_state(name: &str) -> SharedString {

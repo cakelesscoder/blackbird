@@ -68,8 +68,11 @@ export component TrackTable inherits Rectangle {
     property <bool> show-artist: root.want-artist && !root.artist-inline;
     property <bool> dj: Lib.dj;
     property <length> g: 10px;
-    property <int> ncols: 6 + (root.show-artist ? 1 : 0) + (root.show-album ? 1 : 0) + (root.show-genre ? 1 : 0) + (root.dj ? 2 : 0);
-    property <length> fixed: 36px + (root.dj ? 86px : 0px) + 74px + 22px + 54px + (root.ncols - 1) * root.g + 20px;
+    // The file's quality (bits/kHz or codec and bitrate), once there's room for it.
+    property <bool> show-q: root.width >= 640px;
+    property <length> w-q: 62px;
+    property <int> ncols: 6 + (root.show-artist ? 1 : 0) + (root.show-album ? 1 : 0) + (root.show-genre ? 1 : 0) + (root.dj ? 2 : 0) + (root.show-q ? 1 : 0);
+    property <length> fixed: 36px + (root.dj ? 86px : 0px) + (root.show-q ? root.w-q : 0px) + 74px + 22px + 54px + (root.ncols - 1) * root.g + 20px;
     property <float> units: 2 + (root.show-artist ? 1.2 : 0) + (root.show-album ? 1.2 : 0) + (root.show-genre ? 0.8 : 0);
     property <length> unit: max(40px, root.width - root.fixed) / root.units;
     // Column x positions.
@@ -83,7 +86,8 @@ export component TrackTable inherits Rectangle {
     property <length> w-genre: root.show-genre ? 0.8 * root.unit : 0px;
     property <length> x-bpm: root.x-genre + (root.show-genre ? root.w-genre + root.g : 0px);
     property <length> x-key: root.x-bpm + 46px + root.g;
-    property <length> x-rate: root.dj ? root.x-key + 40px + root.g : root.x-bpm;
+    property <length> x-q: root.dj ? root.x-key + 40px + root.g : root.x-bpm;
+    property <length> x-rate: root.x-q + (root.show-q ? root.w-q + root.g : 0px);
     property <length> x-dl: root.x-rate + 74px + root.g;
     property <length> x-time: root.x-dl + 22px + root.g;
 
@@ -102,6 +106,17 @@ export component TrackTable inherits Rectangle {
         if root.show-genre: HeadCell { x: root.x-genre; width: root.w-genre; list: root.list; column: "genre"; label: "GENRE"; sorted: root.sorted; tip: "Sort by genre (relatives sit together)"; }
         if root.dj: HeadCell { x: root.x-bpm; width: 46px; list: root.list; column: "bpm"; label: "BPM"; sorted: root.sorted; tip: "Sort by BPM"; }
         if root.dj: HeadCell { x: root.x-key; width: 40px; list: root.list; column: "key"; label: "KEY"; sorted: root.sorted; tip: "Sort by key: what mixes with the playing track first"; }
+        if root.show-q: Text {
+            x: root.x-q;
+            width: root.w-q;
+            height: parent.height;
+            text: "QUALITY";
+            font-size: Theme.fs-tiny;
+            letter-spacing: 0.6px;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+            overflow: elide;
+        }
         HeadCell { x: root.x-rate; width: 74px; list: root.list; column: "rating"; label: "RATING"; sorted: root.sorted; tip: "Sort by rating"; }
         HeadCell { x: root.x-time; width: 54px; list: root.list; column: "time"; label: "TIME"; sorted: root.sorted; align-right: true; tip: "Sort by length"; }
         Rectangle {
@@ -270,6 +285,14 @@ export component TrackTable inherits Rectangle {
                 text: "–";
                 color: Theme.text-faint;
                 vertical-alignment: center;
+            }
+            if root.show-q: Text {
+                x: root.x-q;
+                width: root.w-q;
+                text: row.r.quality;
+                color: Theme.text-dim;
+                vertical-alignment: center;
+                overflow: elide;
             }
             if row.r.can-rate: Stars {
                 x: root.x-rate;
