@@ -73,6 +73,7 @@ pub const ACTIONS: &[(&str, &str, bool)] = &[
     ("loop_in", "Loop in", true),
     ("loop_out", "Loop out", true),
     ("loop_exit", "Loop exit / reloop", true),
+    ("reset", "Reset effects and loops", true),
     ("mix_to", "Mix into this deck", true),
     ("crossfader", "Crossfader", false),
     ("master", "Master volume", false),
@@ -221,12 +222,12 @@ pub fn spawn(core: Arc<Core>, state: Shared) {
 }
 
 fn scan(core: &Arc<Core>, state: &Shared, conns: &mut HashMap<String, midir::MidiInputConnection<()>>) {
-    let Ok(probe) = midir::MidiInput::new("Skylark probe") else { return };
+    let Ok(probe) = midir::MidiInput::new("Blackbird probe") else { return };
     let names: Vec<(String, midir::MidiInputPort)> = probe
         .ports()
         .into_iter()
         .filter_map(|p| probe.port_name(&p).ok().map(|n| (n, p)))
-        .filter(|(n, _)| !n.to_lowercase().contains("through") && !n.starts_with("Skylark"))
+        .filter(|(n, _)| !n.to_lowercase().contains("through") && !n.starts_with("Blackbird"))
         .collect();
     // Drop unplugged devices.
     conns.retain(|n, _| names.iter().any(|(m, _)| m == n));
@@ -234,11 +235,11 @@ fn scan(core: &Arc<Core>, state: &Shared, conns: &mut HashMap<String, midir::Mid
         if conns.contains_key(&name) {
             continue;
         }
-        let Ok(input) = midir::MidiInput::new("Skylark") else { continue };
+        let Ok(input) = midir::MidiInput::new("Blackbird") else { continue };
         let preset = preset_for(&name);
         let preset_map = preset.as_ref().map(|p| p.1.clone()).unwrap_or_default();
         let (c, st) = (core.clone(), state.clone());
-        match input.connect(&port, "skylark-in", move |_t, msg, _| handle(&c, &st, &preset_map, msg), ()) {
+        match input.connect(&port, "blackbird-in", move |_t, msg, _| handle(&c, &st, &preset_map, msg), ()) {
             Ok(conn) => {
                 let label = preset.as_ref().map(|p| p.0.to_string()).unwrap_or_else(|| name.clone());
                 eprintln!("MIDI connected: {name} -> {label}");
@@ -399,6 +400,7 @@ fn dispatch(core: &Arc<Core>, state: &Shared, b: &Binding, value: u8) {
         "loop_halve" => core.engine.lock().loop_scale(d, 0.5),
         "loop_double" => core.engine.lock().loop_scale(d, 2.0),
         "loop_in" | "loop_out" => core.engine.lock().loop_mark(d),
+        "reset" => core.engine.lock().reset_fx(d),
         "loop_exit" => {
             let mut e = core.engine.lock();
             if e.decks[d].loop_.is_some() {

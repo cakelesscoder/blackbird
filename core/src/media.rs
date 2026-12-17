@@ -24,7 +24,7 @@ pub fn spawn(core: Arc<Core>, hwnd: Option<usize>) -> Sender<Msg> {
         .spawn(move || {
             let config = PlatformConfig {
                 dbus_name: crate::config::app_id(),
-                display_name: "Skylark",
+                display_name: "Blackbird",
                 hwnd: hwnd.map(|h| h as *mut std::ffi::c_void),
             };
             let mut controls = match MediaControls::new(config) {

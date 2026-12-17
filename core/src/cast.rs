@@ -25,7 +25,7 @@ pub(crate) const NS_CONN: &str = "urn:x-cast:com.google.cast.tp.connection";
 pub(crate) const NS_HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
 pub(crate) const NS_RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
 const NS_MEDIA: &str = "urn:x-cast:com.google.cast.media";
-const SENDER: &str = "sender-skylark";
+const SENDER: &str = "sender-blackbird";
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Device {
@@ -266,10 +266,10 @@ pub fn set_mute_local(core: &Core, on: bool) {
 
 // ---------------- the session ----------------
 
-/// The LOAD request's media: the live stream, called "Skylark" (the speaker only takes the
+/// The LOAD request's media: the live stream, called "Blackbird" (the speaker only takes the
 /// details once, when a stream starts, so a song name would soon be wrong).
 fn media(url: &str, mime: &str, base: &crate::share::Running) -> Value {
-    let meta = json!({ "metadataType": 3, "title": "Skylark", "artist": format!("Live from {}", hostname()), "images": [{ "url": format!("{}/icon.png", base.origin) }] });
+    let meta = json!({ "metadataType": 3, "title": "Blackbird", "artist": format!("Live from {}", hostname()), "images": [{ "url": format!("{}/icon.png", base.origin) }] });
     json!({ "contentId": url, "contentType": mime, "streamType": "BUFFERED", "metadata": meta })
 }
 
@@ -615,7 +615,7 @@ pub(crate) fn hostname() -> String {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .or_else(|| std::env::var("COMPUTERNAME").ok())
-        .unwrap_or_else(|| "Skylark".into())
+        .unwrap_or_else(|| "Blackbird".into())
 }
 
 // ---------------- wire protocol ----------------

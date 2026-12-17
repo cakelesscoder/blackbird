@@ -344,8 +344,8 @@ component Editor inherits VerticalLayout {
             Btn { small: true; text: "Flat"; clicked => { Dac.flat(); } }
             if Dac.can-copy-app: Btn {
                 small: true;
-                text: "Copy Skylark's EQ";
-                tip: "Copy Skylark's 10-band EQ to the DAC (then switch the software EQ off so it isn't applied twice)";
+                text: "Copy Blackbird's EQ";
+                tip: "Copy Blackbird's 10-band EQ to the DAC (then switch the software EQ off so it isn't applied twice)";
                 clicked => { Dac.copy-app-eq(); }
             }
             Btn { small: true; text: "Import AutoEQ…"; clicked => { Dac.importing = true; } }
@@ -480,11 +480,11 @@ export component DacView inherits Rectangle {
                 title: "No USB DAC with a hardware EQ is plugged in";
                 icon: "headphones";
                 SetNote {
-                    text: "Skylark can tune the built-in parametric EQ of dongles with a WalkPlay DSP, such as the EPZ TP35 Pro. Plug one in and it shows up here (no driver needed). The EQ runs inside the DAC, so it applies to every app and stays on the dongle when you take it to another computer or your phone.";
+                    text: "Blackbird can tune the built-in parametric EQ of dongles with a WalkPlay DSP, such as the EPZ TP35 Pro. Plug one in and it shows up here (no driver needed). The EQ runs inside the DAC, so it applies to every app and stays on the dongle when you take it to another computer or your phone.";
                 }
             }
             if Dac.loaded && Dac.has-device && !Dac.access: SetCard {
-                title: "Allow Skylark to talk to the " + Dac.name;
+                title: "Allow Blackbird to talk to the " + Dac.name;
                 icon: "lock";
                 SetNote {
                     text: "On Linux, only the system may talk to a DAC's control interface until a small rule lets the signed-in user do it too. It's a one-time step: the rule covers this DAC (and other WalkPlay dongles) in any USB port. Nothing else changes.";

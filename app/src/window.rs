@@ -50,7 +50,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
 fn set_visible(g: &Win, v: bool) {
     if g.get_visible() != v {
         g.set_visible(v);
-        skylark_core::player::UI_VISIBLE.store(v, Ordering::Relaxed);
+        blackbird_core::player::UI_VISIBLE.store(v, Ordering::Relaxed);
     }
 }
 
@@ -68,11 +68,11 @@ pub fn hwnd(ui: &AppWindow) -> Option<usize> {
     None
 }
 
-/// winit with the GPU renderer (SKYLARK_RENDERER=software for the CPU one), and the window's
+/// winit with the GPU renderer (BLACKBIRD_RENDERER=software for the CPU one), and the window's
 /// app id set to the app's id, which window managers match rules on (niri's blur rule matches
-/// "skylark").
+/// "blackbird").
 pub fn select_backend(app_id: &'static str) {
-    let renderer = std::env::var("SKYLARK_RENDERER").unwrap_or_else(|_| "femtovg".into());
+    let renderer = std::env::var("BLACKBIRD_RENDERER").unwrap_or_else(|_| "femtovg".into());
     let r = slint::BackendSelector::new()
         .backend_name("winit".into())
         .renderer_name(renderer)

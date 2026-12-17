@@ -10,7 +10,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use skylark_core::commands as cmd;
+use blackbird_core::commands as cmd;
 
 use super::fuzzy::{self, Field, Query};
 use super::lists::{self, Card, Kind, Opts};
@@ -285,7 +285,7 @@ thread_local! {
 fn load_songs() {
     let ui = win();
     let s = ui.global::<Songs>();
-    let sort = crate::prefs::get("skylark-songs-sort").and_then(|k| SONG_SORTS.iter().position(|x| *x == k)).unwrap_or(0);
+    let sort = crate::prefs::get("blackbird-songs-sort").and_then(|k| SONG_SORTS.iter().position(|x| *x == k)).unwrap_or(0);
     SONGS.with(|x| x.borrow_mut().sort = sort);
     s.set_sort(sort as i32);
     s.set_error("".into());
@@ -431,9 +431,9 @@ thread_local! {
 fn load_artists() {
     let ui = win();
     let a = ui.global::<Artists>();
-    a.set_sort(if crate::prefs::get("skylark-artists-sort").as_deref() == Some("albums") { 1 } else { 0 });
-    a.set_view(if crate::prefs::get("skylark-artists-view").as_deref() == Some("list") { 1 } else { 0 });
-    a.set_size(crate::prefs::get("skylark-artists-size").and_then(|s| s.parse().ok()).unwrap_or(130.0));
+    a.set_sort(if crate::prefs::get("blackbird-artists-sort").as_deref() == Some("albums") { 1 } else { 0 });
+    a.set_view(if crate::prefs::get("blackbird-artists-view").as_deref() == Some("list") { 1 } else { 0 });
+    a.set_size(crate::prefs::get("blackbird-artists-size").and_then(|s| s.parse().ok()).unwrap_or(130.0));
     let have = ART.with(|s| !s.borrow().groups.is_empty());
     a.set_loading(!have);
     a.set_error("".into());
@@ -870,8 +870,8 @@ fn load_artist(id: &str) {
     detail_start("artist", id);
     let ui = win();
     let d = ui.global::<Detail>();
-    d.set_artist_mode(if crate::prefs::get("skylark-artist-view").as_deref() == Some("grid") { 1 } else { 0 });
-    d.set_newest_first(crate::prefs::get("skylark-artist-order").as_deref() == Some("newest"));
+    d.set_artist_mode(if crate::prefs::get("blackbird-artist-view").as_deref() == Some("grid") { 1 } else { 0 });
+    d.set_newest_first(crate::prefs::get("blackbird-artist-order").as_deref() == Some("newest"));
     d.set_disco_loading(true);
     let n = next_gen("detail");
     let idc = id.to_string();
@@ -1079,7 +1079,7 @@ fn detail_action(what: &str) {
             }
             let name = d.get_title().to_string();
             let cover = list.iter().find(|s| !s.cover.is_empty()).map(|s| s.cover.to_string());
-            let target = skylark_core::downloads::Target { kind: kind.clone(), id: Some(id), name, cover_art: cover };
+            let target = blackbird_core::downloads::Target { kind: kind.clone(), id: Some(id), name, cover_art: cover };
             match cmd::download_songs(&core, core.app.clone(), songs(&list), None, Some(target)) {
                 Ok(()) => toast(format!("Downloading {} tracks", list.len())),
                 Err(e) => toast(e),
@@ -1479,8 +1479,8 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     h.on_see_all(|| ui_nav("albums"));
 
     let al = ui.global::<Albums>();
-    al.set_shelf(crate::prefs::get("skylark-albums-shelf").as_deref() != Some("off"));
-    al.set_shelf_h(crate::prefs::get("skylark-albums-shelf-h").and_then(|s| s.parse().ok()).unwrap_or(300.0));
+    al.set_shelf(crate::prefs::get("blackbird-albums-shelf").as_deref() != Some("off"));
+    al.set_shelf_h(crate::prefs::get("blackbird-albums-shelf-h").and_then(|s| s.parse().ok()).unwrap_or(300.0));
     al.on_set_sort(|i| {
         ALB.with(|a| a.borrow_mut().sort = i.max(0) as usize);
         win().global::<Albums>().set_sort(i);
@@ -1489,9 +1489,9 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     al.on_more(|| more_albums(GEN.with(|g| g.borrow().get("albums").copied().unwrap_or(0))));
     al.on_set_shelf(|on| {
         win().global::<Albums>().set_shelf(on);
-        crate::prefs::set("skylark-albums-shelf", if on { "on" } else { "off" });
+        crate::prefs::set("blackbird-albums-shelf", if on { "on" } else { "off" });
     });
-    al.on_set_shelf_h(|h| crate::prefs::set("skylark-albums-shelf-h", (h.round() as i64).to_string()));
+    al.on_set_shelf_h(|h| crate::prefs::set("blackbird-albums-shelf-h", (h.round() as i64).to_string()));
     al.on_cf_centered(cf_centered);
     al.on_cf_play(|i, shuffle| {
         let Some(c) = lists::card_at("albums", i.max(0) as usize) else { return };
@@ -1523,7 +1523,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         let i = i.max(0) as usize;
         SONGS.with(|s| s.borrow_mut().sort = i);
         win().global::<Songs>().set_sort(i as i32);
-        crate::prefs::set("skylark-songs-sort", SONG_SORTS[i]);
+        crate::prefs::set("blackbird-songs-sort", SONG_SORTS[i]);
         apply_songs();
         win().global::<Songs>().set_reset(win().global::<Songs>().get_reset() + 1);
     });
@@ -1542,16 +1542,16 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     });
     a.on_set_sort(|i| {
         win().global::<Artists>().set_sort(i);
-        crate::prefs::set("skylark-artists-sort", if i == 1 { "albums" } else { "az" });
+        crate::prefs::set("blackbird-artists-sort", if i == 1 { "albums" } else { "az" });
         artists_layout();
     });
     a.on_set_view(|i| {
         win().global::<Artists>().set_view(i);
-        crate::prefs::set("skylark-artists-view", if i == 1 { "list" } else { "cards" });
+        crate::prefs::set("blackbird-artists-view", if i == 1 { "list" } else { "cards" });
     });
     a.on_set_size(|v| {
         win().global::<Artists>().set_size(v);
-        crate::prefs::set("skylark-artists-size", (v.round() as i64).to_string());
+        crate::prefs::set("blackbird-artists-size", (v.round() as i64).to_string());
     });
     a.on_set_cols(|cols, cw| {
         let changed = ART.with(|s| {
@@ -1657,11 +1657,11 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     d.on_menu(detail_menu);
     d.on_set_artist_mode(|m| {
         win().global::<Detail>().set_artist_mode(m);
-        crate::prefs::set("skylark-artist-view", if m == 1 { "grid" } else { "discography" });
+        crate::prefs::set("blackbird-artist-view", if m == 1 { "grid" } else { "discography" });
     });
     d.on_set_newest_first(|on| {
         win().global::<Detail>().set_newest_first(on);
-        crate::prefs::set("skylark-artist-order", if on { "newest" } else { "oldest" });
+        crate::prefs::set("blackbird-artist-order", if on { "newest" } else { "oldest" });
         artist_order();
     });
     d.on_open_artist(|| {

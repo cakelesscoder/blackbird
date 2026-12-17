@@ -1,30 +1,30 @@
 #!/bin/bash
-# Memory and CPU of a Skylark build, run as a real window on this desktop, with its own
-# profile (copied from your installed Skylark), its own D-Bus session and a silent audio sink.
+# Memory and CPU of a Blackbird build, run as a real window on this desktop, with its own
+# profile (copied from your installed Blackbird), its own D-Bus session and a silent audio sink.
 #
 #   scripts/bench/bench.sh LABEL /path/to/binary [APP_ID]
 #
-# APP_ID: the data folder name the binary uses (skylark for 0.3.x, skylark-native for the new
+# APP_ID: the data folder name the binary uses (blackbird for 0.3.x, blackbird-native for the new
 # one). Scenarios: idle (listen mode), playing (listen mode), dj (DJ mode, playing).
 # Results: one line per scenario in scripts/bench/results.tsv.
 set -u
-LABEL=$1; BIN=$2; ID=${3:-skylark}
+LABEL=$1; BIN=$2; ID=${3:-blackbird}
 HERE=$(dirname "$(readlink -f "$0")")
 OUT=$HERE/results.tsv
-W=$(mktemp -d /tmp/skylark-bench.XXXX)
+W=$(mktemp -d /tmp/blackbird-bench.XXXX)
 SETTLE=${SETTLE:-40}; SAMPLE=${SAMPLE:-30}
 
-pactl list short sinks | grep -q skylark_bench || pactl load-module module-null-sink sink_name=skylark_bench "sink_properties='device.description=SkylarkBench priority.session=0 priority.driver=0'" >/dev/null
+pactl list short sinks | grep -q blackbird_bench || pactl load-module module-null-sink sink_name=blackbird_bench "sink_properties='device.description=BlackbirdBench priority.session=0 priority.driver=0'" >/dev/null
 
 profile() { # $1 = dj_mode true|false
   rm -rf "$W/home"; mkdir -p "$W/home/config" "$W/home/data/$ID" "$W/home/cache"
-  cp -r ~/.config/skylark "$W/home/config/$ID"
-  for f in trackinfo.json loudness.json local_library.json; do cp ~/.local/share/skylark/$f "$W/home/data/$ID/" 2>/dev/null; done
-  ln -s ~/.local/share/skylark/models "$W/home/data/$ID/models"
+  cp -r ~/.config/blackbird "$W/home/config/$ID"
+  for f in trackinfo.json loudness.json local_library.json; do cp ~/.local/share/blackbird/$f "$W/home/data/$ID/" 2>/dev/null; done
+  ln -s ~/.local/share/blackbird/models "$W/home/data/$ID/models"
   # The UI's own settings (theme, wallpaper, layout) live in the webview's storage; both builds
   # read them from there (the native one imports them on first run), so both look like yours.
   ln -s ~/.cache/wal "$W/home/cache/wal"
-  mkdir -p "$W/home/data/dev.skylark.app"; cp -r ~/.local/share/dev.skylark.app/localstorage "$W/home/data/dev.skylark.app/"
+  mkdir -p "$W/home/data/dev.blackbird.app"; cp -r ~/.local/share/dev.blackbird.app/localstorage "$W/home/data/dev.blackbird.app/"
   python3 - "$W/home/config/$ID/settings.json" "$1" <<'PY'
 import json,sys
 p=sys.argv[1]; v=json.load(open(p))
@@ -54,7 +54,7 @@ run() { # $1 scenario, $2 dj_mode, $3 play?
   cat > "$W/inner.sh" <<IN
 #!/bin/bash
 export XDG_CONFIG_HOME=$W/home/config XDG_DATA_HOME=$W/home/data XDG_CACHE_HOME=$W/home/cache
-export PIPEWIRE_NODE=skylark_bench PULSE_SINK=skylark_bench SKYLARK_NO_SCROBBLE=1 SKYLARK_APP_ID=$ID
+export PIPEWIRE_NODE=blackbird_bench PULSE_SINK=blackbird_bench BLACKBIRD_NO_SCROBBLE=1 BLACKBIRD_APP_ID=$ID
 "$BIN" >"$W/app.log" 2>&1 &
 APP=\$!
 echo \$APP > "$W/pid"

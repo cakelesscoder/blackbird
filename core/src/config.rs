@@ -7,21 +7,21 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 static APP_ID: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
 /// Run under another name (own settings, data, downloads folder and media-player name), so a
-/// test or preview build never touches the installed Skylark's files. Call before anything else.
+/// test or preview build never touches the installed Blackbird's files. Call before anything else.
 pub fn set_app_id(id: &'static str) {
     let _ = APP_ID.set(id);
 }
 
-/// "skylark" normally.
+/// "blackbird" normally.
 pub fn app_id() -> &'static str {
-    APP_ID.get().copied().unwrap_or("skylark")
+    APP_ID.get().copied().unwrap_or("blackbird")
 }
 
-/// How the app names itself to the audio system ("Skylark", or "Skylark (<id>)" under another id).
+/// How the app names itself to the audio system ("Blackbird", or "Blackbird (<id>)" under another id).
 pub fn app_label() -> String {
     match app_id() {
-        "skylark" => "Skylark".into(),
-        id => format!("Skylark ({id})"),
+        "blackbird" => "Blackbird".into(),
+        id => format!("Blackbird ({id})"),
     }
 }
 
@@ -41,14 +41,15 @@ pub fn music_dir() -> PathBuf {
     dirs::audio_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Music")))
         .unwrap_or_else(|| PathBuf::from("."))
-        .join(if app_id() == "skylark" { "Skylark".to_string() } else { format!("Skylark ({})", app_id()) })
+        .join(if app_id() == "blackbird" { "Blackbird".to_string() } else { format!("Blackbird ({})", app_id()) })
 }
 
-/// Skylark was called Deckify: move its folders to the new names the first time Skylark runs
-/// (settings and login, the library caches, the browser storage behind the UI, and downloads,
-/// whose index is updated to their new place). Anything already under the new name stays.
-pub fn migrate_from_deckify() {
-    if app_id() != "skylark" {
+/// Blackbird was called Skylark, and Deckify before that: move the old folders to the new
+/// names the first time Blackbird runs (settings and login, the library caches, the browser
+/// storage the old UI kept, and downloads, whose index is updated to their new place).
+/// Anything already under the new name stays.
+pub fn migrate_old_names() {
+    if app_id() != "blackbird" {
         return;
     }
     let mv = |from: Option<PathBuf>, to: Option<PathBuf>| -> bool {
@@ -68,20 +69,24 @@ pub fn migrate_from_deckify() {
         }
     };
     let join = |d: Option<PathBuf>, n: &str| d.map(|d| d.join(n));
-    mv(join(dirs::config_dir(), "deckify"), join(dirs::config_dir(), "skylark"));
-    mv(join(dirs::data_dir(), "deckify"), join(dirs::data_dir(), "skylark"));
-    for base in [dirs::data_dir(), dirs::cache_dir(), dirs::config_dir(), dirs::data_local_dir()] {
-        mv(join(base.clone(), "dev.deckify.app"), join(base, "dev.skylark.app"));
-    }
     let music = dirs::audio_dir().or_else(|| dirs::home_dir().map(|h| h.join("Music")));
-    mv(join(music.clone(), "Deckify Recordings"), join(music.clone(), "Skylark Recordings"));
-    let (old_music, new_music) = (join(music.clone(), "Deckify"), join(music, "Skylark"));
-    if mv(old_music.clone(), new_music.clone()) {
-        // The download index holds full paths: point them at the new folder.
-        let index = data_dir().join("downloads.json");
-        if let (Ok(text), Some(old), Some(new)) = (std::fs::read_to_string(&index), old_music, new_music) {
-            let esc = |p: PathBuf| serde_json::to_string(&p.display().to_string()).unwrap_or_default().trim_matches('"').to_string();
-            let _ = std::fs::write(&index, text.replace(&esc(old), &esc(new)));
+    // Newest name first: if both are there, Skylark's are the ones in use.
+    for (id, name) in [("skylark", "Skylark"), ("deckify", "Deckify")] {
+        mv(join(dirs::config_dir(), id), join(dirs::config_dir(), "blackbird"));
+        mv(join(dirs::data_dir(), id), join(dirs::data_dir(), "blackbird"));
+        mv(join(dirs::cache_dir(), id), join(dirs::cache_dir(), "blackbird"));
+        for base in [dirs::data_dir(), dirs::cache_dir(), dirs::config_dir(), dirs::data_local_dir()] {
+            mv(join(base.clone(), &format!("dev.{id}.app")), join(base, "dev.blackbird.app"));
+        }
+        mv(join(music.clone(), &format!("{name} Recordings")), join(music.clone(), "Blackbird Recordings"));
+        let (old_music, new_music) = (join(music.clone(), name), join(music.clone(), "Blackbird"));
+        if mv(old_music.clone(), new_music.clone()) {
+            // The download index holds full paths: point them at the new folder.
+            let index = data_dir().join("downloads.json");
+            if let (Ok(text), Some(old), Some(new)) = (std::fs::read_to_string(&index), old_music, new_music) {
+                let esc = |p: PathBuf| serde_json::to_string(&p.display().to_string()).unwrap_or_default().trim_matches('"').to_string();
+                let _ = std::fs::write(&index, text.replace(&esc(old), &esc(new)));
+            }
         }
     }
 }
@@ -162,7 +167,7 @@ pub struct Settings {
     pub eq: EqSettings,
     /// When another app starts playing media: "pause" | "duck" | "ignore".
     pub other_media: String,
-    /// Pause other media players when Skylark starts playing.
+    /// Pause other media players when Blackbird starts playing.
     pub pause_others: bool,
     /// Keep the session from idling (screen blank/lock) while music plays.
     pub inhibit_idle: bool,

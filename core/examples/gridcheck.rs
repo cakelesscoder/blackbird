@@ -4,8 +4,8 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use skylark_core::audio::analysis::{self, WAVE_BINS_PER_SEC};
-use skylark_core::audio::decode;
+use blackbird_core::audio::analysis::{self, WAVE_BINS_PER_SEC};
+use blackbird_core::audio::decode;
 
 fn main() -> anyhow::Result<()> {
     let dir = std::env::args().nth(1).expect("dir");

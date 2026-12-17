@@ -1,4 +1,4 @@
-//! Software 3D for Skylark's album shelf: record sleeves standing on a sweeping arc, drawn with
+//! Software 3D for Blackbird's album shelf: record sleeves standing on a sweeping arc, drawn with
 //! real perspective (texture-mapped quads), visible spines, simple lighting, depth fog and a
 //! mirrored floor reflection. Pure Rust, no GPU: one frame is a few hundred thousand pixels, and
 //! the app only asks for one while the shelf moves or a cover arrives.

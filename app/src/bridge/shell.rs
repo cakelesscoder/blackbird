@@ -10,8 +10,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use skylark_core::commands as cmd;
-use skylark_core::host::async_runtime;
+use blackbird_core::commands as cmd;
+use blackbird_core::host::async_runtime;
 
 use super::library::model::T;
 use crate::ctx::Ctx;
@@ -74,7 +74,7 @@ impl App {
     pub fn ui(&self) -> AppWindow {
         self.ui.upgrade().expect("window")
     }
-    pub fn core(&self) -> &Arc<skylark_core::player::Core> {
+    pub fn core(&self) -> &Arc<blackbird_core::player::Core> {
         &self.ctx.core
     }
     pub fn scale(&self) -> f32 {
@@ -463,7 +463,7 @@ impl Default for Layout {
 impl Layout {
     fn load() -> Layout {
         let mut l = Layout::default();
-        let Some(v) = crate::prefs::get_json("skylark-layout") else { return l };
+        let Some(v) = crate::prefs::get_json("blackbird-layout") else { return l };
         let st = v.get("state").unwrap_or(&v);
         if let Some(ps) = st.get("panels").and_then(Value::as_object) {
             for (id, p) in ps {
@@ -512,7 +512,7 @@ impl Layout {
             })
             .collect();
         crate::prefs::set_json(
-            "skylark-layout",
+            "blackbird-layout",
             &json!({ "state": { "panels": panels, "regions": { "left": self.left, "right": self.right, "top": 0, "bottom": 0 },
                 "z": self.z, "locked": self.locked, "navMode": self.nav_mode }, "version": 1 }),
         );
@@ -610,7 +610,7 @@ pub fn reset_layout() {
         let mut st = a.st.borrow_mut();
         st.layout = Layout::default();
     }
-    crate::prefs::set_json("skylark-nav-order", &json!([]));
+    crate::prefs::set_json("blackbird-nav-order", &json!([]));
     app().st.borrow_mut().nav_order = saved_nav_order();
     push_nav();
     layout_changed();
@@ -734,7 +734,7 @@ pub fn toggle_panel(id: &str) {
 const NAV_DEFAULT: [&str; 11] = ["home", "albums", "songs", "genres", "eras", "artists", "playlists", "favorites", "downloads", "local", "dj"];
 
 fn saved_nav_order() -> Vec<String> {
-    let saved: Vec<String> = crate::prefs::get_json("skylark-nav-order")
+    let saved: Vec<String> = crate::prefs::get_json("blackbird-nav-order")
         .and_then(|v| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()))
         .unwrap_or_default();
     let mut out: Vec<String> = saved.into_iter().filter(|k| NAV_DEFAULT.contains(&k.as_str())).collect();
@@ -1004,7 +1004,7 @@ pub fn refresh_playlists(done: impl FnOnce() + 'static) {
                 .map(|a| {
                     a.iter()
                         .filter_map(|p| Some((p.get("id")?.as_str()?.to_string(), p.get("name")?.as_str()?.to_string())))
-                        .filter(|(_, n)| n != "Skylark · BPM & key data" && n != "Deckify · BPM & key data")
+                        .filter(|(_, n)| n != blackbird_core::infosync::PLAYLIST_NAME && !blackbird_core::infosync::OLD_PLAYLIST_NAMES.contains(&n.as_str()))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -1037,7 +1037,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     APP.with(|a| *a.borrow_mut() = Some(app_rc));
 
     let u = ui.global::<Ui>();
-    let local_only = crate::prefs::get("skylark-local-only").as_deref() == Some("1");
+    let local_only = crate::prefs::get("blackbird-local-only").as_deref() == Some("1");
     u.set_logged_in(server || local_only);
     u.set_server(server);
     ui.global::<crate::Lib>().set_server(server);
@@ -1182,7 +1182,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
             let hidden: Vec<String> = st.nav_order.iter().filter(|x| !next.contains(x)).cloned().collect();
             next.extend(hidden);
             st.nav_order = next;
-            crate::prefs::set_json("skylark-nav-order", &json!(st.nav_order));
+            crate::prefs::set_json("blackbird-nav-order", &json!(st.nav_order));
         }
         push_nav();
     });
@@ -1238,7 +1238,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
             l.set_busy(false);
             match r {
                 Ok(_) => {
-                    crate::prefs::set("skylark-local-only", "0");
+                    crate::prefs::set("blackbird-local-only", "0");
                     set_server(true);
                     ui.global::<Ui>().set_logged_in(true);
                     refresh_playlists(|| {});
@@ -1250,7 +1250,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         });
     });
     l.on_local_only(|| {
-        crate::prefs::set("skylark-local-only", "1");
+        crate::prefs::set("blackbird-local-only", "1");
         let ui = app().ui();
         ui.global::<Ui>().set_logged_in(true);
         ui.global::<Nav>().invoke_navigate("local".into());
@@ -1325,10 +1325,10 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         let had = !u.get_update_version().is_empty();
         u.set_update_version(ver.as_str().into());
         if !had && !ver.is_empty() {
-            toast_action(format!("Skylark {ver} is available"), "See what's new", || app().ui().global::<Nav>().invoke_navigate("settings".into()));
+            toast_action(format!("Blackbird {ver} is available"), "See what's new", || app().ui().global::<Nav>().invoke_navigate("settings".into()));
         }
     });
-    hub.on("update-installed", |v| toast(format!("Installed Skylark {}. Restarting…", v.as_str().unwrap_or(""))));
+    hub.on("update-installed", |v| toast(format!("Installed Blackbird {}. Restarting…", v.as_str().unwrap_or(""))));
     hub.on("peq-devices", |v| {
         let has = v.get("devices").and_then(Value::as_array).is_some_and(|d| !d.is_empty());
         let ui = app().ui();

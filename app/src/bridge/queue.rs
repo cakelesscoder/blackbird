@@ -10,8 +10,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use skylark_core::commands as cmd;
-use skylark_core::player::Song;
+use blackbird_core::commands as cmd;
+use blackbird_core::player::Song;
 
 use super::library::model::{bpm_distance, camelot, fmt_time, key_color, key_fit, Track, T};
 use super::shell::{self, app, bump, cover, toast, DragLoad};

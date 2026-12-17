@@ -33,10 +33,10 @@ for k in ['sq','dt','mm','ess','lib']:
 for m in ('small0','final0'):
     bt=load(f'bt_{m}.tsv')
     if bt: print(acc(f'Beat This! {m}', bt, ids))
-print(acc('Skylark 0.3.26 (old)', old, ids))
-print(acc('Skylark 0.3.27 (now)', new, ids))
-print(acc('Skylark 0.3.27, test set only', new, [i for i in ids if i in test]))
-print(acc('Skylark 0.3.27, tuning set', new, [i for i in ids if i not in test]))
+print(acc('Blackbird 0.3.26 (old)', old, ids))
+print(acc('Blackbird 0.3.27 (now)', new, ids))
+print(acc('Blackbird 0.3.27, test set only', new, [i for i in ids if i in test]))
+print(acc('Blackbird 0.3.27, tuning set', new, [i for i in ids if i not in test]))
 for m in ('small0','final0'):
     bt=load(f'bt_{m}.tsv')
     if bt: print(acc(f'Beat This! {m}, test set only', bt, [i for i in ids if i in test]))

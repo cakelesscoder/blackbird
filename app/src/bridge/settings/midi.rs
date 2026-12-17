@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use slint::ComponentHandle;
 
-use skylark_core::commands as cmd;
+use blackbird_core::commands as cmd;
 
 use super::util::{js, model, s};
 use crate::bridge::shell::{app, toast};

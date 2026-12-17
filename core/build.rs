@@ -15,7 +15,7 @@ fn main() {
 }
 
 /// Linux GPU support: ONNX Runtime's WebGPU provider runs on Dawn, which only comes as a shared
-/// library (`libwebgpu_dawn.so`). A hard link to it would stop Skylark starting wherever the file
+/// library (`libwebgpu_dawn.so`). A hard link to it would stop Blackbird starting wherever the file
 /// is missing, including after an update from a version whose updater only replaces the program.
 /// So the program carries the library (compressed) and loads it at run time, and every Dawn
 /// function ONNX Runtime calls goes through a jump in `main.rs` to the loaded copy. With all of
@@ -61,7 +61,7 @@ mod dawn {
         let mut f = std::fs::File::create(out.join("dawn_tramp.s")).unwrap();
         writeln!(f, ".text").unwrap();
         for (i, s) in syms.iter().enumerate() {
-            writeln!(f, ".globl {s}\n.type {s},@function\n.p2align 4\n{s}:\n    jmp qword ptr [rip + SKYLARK_DAWN_TAB + {}]", i * 8).unwrap();
+            writeln!(f, ".globl {s}\n.type {s},@function\n.p2align 4\n{s}:\n    jmp qword ptr [rip + BLACKBIRD_DAWN_TAB + {}]", i * 8).unwrap();
         }
 
         let gz = out.join("libwebgpu_dawn.so.gz");

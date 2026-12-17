@@ -35,7 +35,7 @@ export global Integ {
 export component IntegrationsCard inherits SetCard {
     title: "Integrations";
     icon: "cast";
-    intro: "Connect Skylark to other apps and services.";
+    intro: "Connect Blackbird to other apps and services.";
     Rectangle {
         height: 62px;
         border-radius: 10px;
@@ -95,7 +95,7 @@ export component IntegrationsCard inherits SetCard {
 
 component MusicAssistant inherits SetCard {
     title: "Music Assistant";
-    intro: "Music Assistant runs your speakers, often alongside Home Assistant. Once Skylark is signed in, its speakers show up under the Cast button and play the whole live mix (transitions, EQ and effects). Expect a few seconds' delay: each kind of speaker buffers in its own way.";
+    intro: "Music Assistant runs your speakers, often alongside Home Assistant. Once Blackbird is signed in, its speakers show up under the Cast button and play the whole live mix (transitions, EQ and effects). Expect a few seconds' delay: each kind of speaker buffers in its own way.";
     if !Integ.ma-loaded: HorizontalLayout {
         spacing: 8px;
         alignment: start;
@@ -215,7 +215,7 @@ component MusicAssistant inherits SetCard {
             }
         }
         if Integ.err != "": Callout { error: true; text: Integ.err; }
-        SetNote { text: "Skylark keeps only a sign-in token (valid for a year), never a password."; }
+        SetNote { text: "Blackbird keeps only a sign-in token (valid for a year), never a password."; }
     }
 }
 

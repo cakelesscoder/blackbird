@@ -477,12 +477,12 @@ pub fn install(ui: &AppWindow) {
     al.on_cf_step(step);
     al.on_cf_go(|i| go(i as f64));
     al.on_cf_hit(hit);
-    if std::env::var_os("SKYLARK_SHELF_BENCH").is_some() {
+    if std::env::var_os("BLACKBIRD_SHELF_BENCH").is_some() {
         bench::start(ui);
     }
 }
 
-/// SKYLARK_SHELF_BENCH=1: open Albums, sweep the shelf back and forth by itself and print the
+/// BLACKBIRD_SHELF_BENCH=1: open Albums, sweep the shelf back and forth by itself and print the
 /// window's frame rate and the shelf's draw times once a second (for tuning; no input needed).
 mod bench {
     use std::sync::atomic::{AtomicU64, Ordering};

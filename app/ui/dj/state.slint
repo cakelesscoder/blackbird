@@ -180,6 +180,8 @@ export global Dj {
     in property <bool> auto;
     in property <int> active;
     in property <bool> stems-auto;
+    // On battery: Auto separation waits until the charger is in.
+    in property <bool> stems-battery;
     // "" when there's no model choice to show, else "Auto" / "Full" / "Fast".
     in property <string> stems-model;
     // Is the live deck allowed to skip, per deck.
@@ -212,6 +214,7 @@ export global Dj {
     callback deck-sync(int);
     callback deck-skip(int);
     callback deck-set(int, string, float);
+    callback deck-reset(int);
     callback deck-nudge(int, float);
     callback deck-keylock(int);
     // Seek to a fraction of the track; quantize = on the next bar.

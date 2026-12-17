@@ -161,7 +161,7 @@ fn open_with(url: &str, cancelled: Arc<AtomicBool>, background: bool) -> anyhow:
             }
             writer.cond.notify_all();
         })?;
-    Ok(NetReader { info: NetInfo { content_type, started }, buf, pos: 0, trace: std::env::var_os("SKYLARK_TRACE").map(|_| std::time::Instant::now()), stop: None })
+    Ok(NetReader { info: NetInfo { content_type, started }, buf, pos: 0, trace: std::env::var_os("BLACKBIRD_TRACE").map(|_| std::time::Instant::now()), stop: None })
 }
 
 impl NetReader {

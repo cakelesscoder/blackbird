@@ -103,7 +103,7 @@ pub fn open(
             })();
             match attempt {
                 Ok(s) => return Ok((s, Backend::Gpu(name))),
-                Err(e) => eprintln!("skylark: {name} unavailable for {}, using the CPU: {e}", model.display()),
+                Err(e) => eprintln!("blackbird: {name} unavailable for {}, using the CPU: {e}", model.display()),
             }
         }
     }
@@ -137,7 +137,7 @@ mod dawn {
         *OK.get_or_init(|| match try_load() {
             Ok(v) => v,
             Err(e) => {
-                eprintln!("skylark: no GPU support: {e}");
+                eprintln!("blackbird: no GPU support: {e}");
                 false
             }
         })
@@ -202,10 +202,10 @@ mod dawn {
 mod test_jumps {
     include!(concat!(env!("OUT_DIR"), "/dawn_syms.rs"));
     #[no_mangle]
-    static mut SKYLARK_DAWN_TAB: [usize; DAWN_SYMS.len()] = [0; DAWN_SYMS.len()];
+    static mut BLACKBIRD_DAWN_TAB: [usize; DAWN_SYMS.len()] = [0; DAWN_SYMS.len()];
     std::arch::global_asm!(include_str!(concat!(env!("OUT_DIR"), "/dawn_tramp.s")));
 
     pub fn table() -> *mut usize {
-        &raw mut SKYLARK_DAWN_TAB as *mut usize
+        &raw mut BLACKBIRD_DAWN_TAB as *mut usize
     }
 }

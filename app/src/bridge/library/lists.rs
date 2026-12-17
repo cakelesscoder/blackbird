@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, SharedString};
 
-use skylark_core::commands as cmd;
+use blackbird_core::commands as cmd;
 
 use super::model::{camelot, fmt_time, initials, is_local, key_color, key_fit, key_name, Track, T};
 use crate::bridge::shell::{self, app, bump, cover, DragLoad};

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use skylark_core::commands as cmd;
+use blackbird_core::commands as cmd;
 
 use super::lists::{self, Opts};
 use super::model::{grouped, plural, tracks_of, T};
@@ -56,11 +56,11 @@ thread_local! {
 
 pub fn open_genres(param: &str) {
     let focus = with_pv(|p| p.genre_focus.clone());
-    let saved_w = crate::prefs::get("skylark-genre-width").and_then(|w| w.parse::<u8>().ok()).filter(|w| *w <= 4).unwrap_or(1);
+    let saved_w = crate::prefs::get("blackbird-genre-width").and_then(|w| w.parse::<u8>().ok()).filter(|w| *w <= 4).unwrap_or(1);
     let seed = if !param.is_empty() {
         Some(param.to_string())
     } else {
-        G.with(|g| g.borrow().seed.clone()).or(focus.as_ref().map(|f| f.seed.clone())).or(crate::prefs::get("skylark-genre-seed"))
+        G.with(|g| g.borrow().seed.clone()).or(focus.as_ref().map(|f| f.seed.clone())).or(crate::prefs::get("blackbird-genre-seed"))
     };
     let width = match &focus {
         Some(f) if param.is_empty() || param == f.seed => f.width,
@@ -253,10 +253,10 @@ fn genres_changed() {
         );
         // Remember the pick.
         match &g.seed {
-            Some(s) => crate::prefs::set("skylark-genre-seed", s.as_str()),
-            None => crate::prefs::set("skylark-genre-seed", ""),
+            Some(s) => crate::prefs::set("blackbird-genre-seed", s.as_str()),
+            None => crate::prefs::set("blackbird-genre-seed", ""),
         }
-        crate::prefs::set("skylark-genre-width", g.width.to_string());
+        crate::prefs::set("blackbird-genre-width", g.width.to_string());
     });
 }
 
@@ -317,7 +317,7 @@ fn m_of(v: i32) -> i32 {
 }
 
 fn south() -> bool {
-    match crate::prefs::get("skylark-hemisphere").as_deref() {
+    match crate::prefs::get("blackbird-hemisphere").as_deref() {
         Some("south") => true,
         Some("north") => false,
         _ => {
@@ -397,7 +397,7 @@ pub fn open_eras() {
     e.set_hemi(if south() { 1 } else { 0 });
     if E.with(|x| x.borrow().albums.is_none()) {
         if E.with(|x| x.borrow().range.is_none()) {
-            let saved: Option<(i32, i32)> = crate::prefs::get_json("skylark-era-range").and_then(|v| Some((v.get("from")?.as_i64()? as i32, v.get("to")?.as_i64()? as i32)));
+            let saved: Option<(i32, i32)> = crate::prefs::get_json("blackbird-era-range").and_then(|v| Some((v.get("from")?.as_i64()? as i32, v.get("to")?.as_i64()? as i32)));
             E.with(|x| {
                 let mut x = x.borrow_mut();
                 x.range = saved;
@@ -631,11 +631,11 @@ fn eras_changed() {
                     });
                 }
                 e.set_covers_more(if list.len() > 24 { format!("+{}", list.len() - 24).into() } else { "".into() });
-                crate::prefs::set_json("skylark-era-range", &json!({ "from": r.0, "to": r.1 }));
+                crate::prefs::set_json("blackbird-era-range", &json!({ "from": r.0, "to": r.1 }));
             }
             None => {
                 e.set_has_range(false);
-                crate::prefs::set("skylark-era-range", "null");
+                crate::prefs::set("blackbird-era-range", "null");
             }
         }
     });
@@ -795,7 +795,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
 
     let e = ui.global::<Eras>();
     e.on_set_hemi(|h| {
-        crate::prefs::set("skylark-hemisphere", if h == 1 { "south" } else { "north" });
+        crate::prefs::set("blackbird-hemisphere", if h == 1 { "south" } else { "north" });
         eras_changed();
     });
     e.on_refresh(|| {

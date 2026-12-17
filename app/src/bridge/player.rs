@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use skylark_core::commands as cmd;
+use blackbird_core::commands as cmd;
 
 use super::library::model::{bpm_distance, camelot, fmt_time, key_color, key_fit, key_name, Track};
 use super::shell::{app, cover_then, toast};
@@ -299,12 +299,12 @@ fn apply(ui: &AppWindow, p: &PlayerEv) {
     super::shell::push_nav();
 }
 
-fn eq_now() -> skylark_core::config::EqSettings {
+fn eq_now() -> blackbird_core::config::EqSettings {
     let e = with_pv(|p| p.eq.clone());
-    skylark_core::config::EqSettings { enabled: e.enabled, gains: if e.gains.len() == 10 { e.gains } else { vec![0.0; 10] }, preamp: e.preamp, auto_headroom: e.auto_headroom, preset: e.preset }
+    blackbird_core::config::EqSettings { enabled: e.enabled, gains: if e.gains.len() == 10 { e.gains } else { vec![0.0; 10] }, preamp: e.preamp, auto_headroom: e.auto_headroom, preset: e.preset }
 }
 
-fn set_eq(f: impl FnOnce(&mut skylark_core::config::EqSettings)) {
+fn set_eq(f: impl FnOnce(&mut blackbird_core::config::EqSettings)) {
     let mut e = eq_now();
     f(&mut e);
     PV.with(|p| {
@@ -329,7 +329,7 @@ fn tick() {
     let (active, dj, plan, auto) = p;
     let pl = ui.global::<Player>();
     // (Screenshot runs play silently: not a problem worth a banner.)
-    let err = if std::env::var_os("SKYLARK_SILENT").is_some() { String::new() } else { snap.output_error.clone().unwrap_or_default() };
+    let err = if std::env::var_os("BLACKBIRD_SILENT").is_some() { String::new() } else { snap.output_error.clone().unwrap_or_default() };
     if pl.get_output_error() != err.as_str() {
         pl.set_output_error(err.into());
     }
@@ -472,7 +472,7 @@ fn tick() {
             let live = if d0.playing && !(d1.playing && snap.crossfader > 0.0) { Some(0) } else if d1.playing { Some(1) } else { None };
             let to = live.map(|l| 1 - l);
             let ready = to.is_some_and(|t| snap.decks[t].loaded);
-            let bars = crate::prefs::get("skylark-mix-bars").and_then(|b| b.parse::<u32>().ok()).unwrap_or(16);
+            let bars = crate::prefs::get("blackbird-mix-bars").and_then(|b| b.parse::<u32>().ok()).unwrap_or(16);
             pl.set_mix_to(if ready { to.unwrap() as i32 } else { -1 });
             pl.set_mix_tip(
                 if ready {
@@ -653,8 +653,8 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
             if to < 0 {
                 return;
             }
-            let bars = crate::prefs::get("skylark-mix-bars").and_then(|b| b.parse::<f64>().ok()).unwrap_or(16.0);
-            let style = crate::prefs::get("skylark-mix-style2").unwrap_or_else(|| "auto".into());
+            let bars = crate::prefs::get("blackbird-mix-bars").and_then(|b| b.parse::<f64>().ok()).unwrap_or(16.0);
+            let style = crate::prefs::get("blackbird-mix-style2").unwrap_or_else(|| "auto".into());
             if let Err(e) = cmd::mix_to(&c, to as usize, bars, style) {
                 toast(e);
             }

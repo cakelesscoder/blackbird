@@ -1,9 +1,9 @@
-2026-12-16	0.3.53 (webview)	idle	pss_mb=177	swap_mb=199	total_mb=376	cpu_pct=8.3	procs=3	skylark
-2026-12-16	0.3.53 (webview)	playing	pss_mb=235	swap_mb=195	total_mb=430	cpu_pct=43.8	procs=3	skylark
-2026-12-16	0.3.53 (webview)	dj	pss_mb=65	swap_mb=382	total_mb=447	cpu_pct=103.4	procs=3	skylark
-2026-12-16	0.3.53 webview (quiet)	idle	pss_mb=366	swap_mb=182	total_mb=548	cpu_pct=4.4	procs=3	skylark
-2026-12-16	0.3.53 webview (quiet)	playing	pss_mb=250	swap_mb=248	total_mb=498	cpu_pct=30.4	procs=3	skylark
-2026-12-16	0.3.53 webview (quiet)	dj	pss_mb=344	swap_mb=330	total_mb=674	cpu_pct=25.3	procs=3	skylark
-2026-12-16	native 0.4.0	idle	pss_mb=166	swap_mb=104	total_mb=270	cpu_pct=1.0	procs=1	skylark-native
-2026-12-16	native 0.4.0	playing	pss_mb=163	swap_mb=98	total_mb=261	cpu_pct=3.4	procs=1	skylark-native
-2026-12-16	native 0.4.0	dj	pss_mb=277	swap_mb=147	total_mb=424	cpu_pct=3.0	procs=1	skylark-native
+2026-12-16	0.3.53 (webview)	idle	pss_mb=177	swap_mb=199	total_mb=376	cpu_pct=8.3	procs=3	blackbird
+2026-12-16	0.3.53 (webview)	playing	pss_mb=235	swap_mb=195	total_mb=430	cpu_pct=43.8	procs=3	blackbird
+2026-12-16	0.3.53 (webview)	dj	pss_mb=65	swap_mb=382	total_mb=447	cpu_pct=103.4	procs=3	blackbird
+2026-12-16	0.3.53 webview (quiet)	idle	pss_mb=366	swap_mb=182	total_mb=548	cpu_pct=4.4	procs=3	blackbird
+2026-12-16	0.3.53 webview (quiet)	playing	pss_mb=250	swap_mb=248	total_mb=498	cpu_pct=30.4	procs=3	blackbird
+2026-12-16	0.3.53 webview (quiet)	dj	pss_mb=344	swap_mb=330	total_mb=674	cpu_pct=25.3	procs=3	blackbird
+2026-12-16	native 0.4.0	idle	pss_mb=166	swap_mb=104	total_mb=270	cpu_pct=1.0	procs=1	blackbird-native
+2026-12-16	native 0.4.0	playing	pss_mb=163	swap_mb=98	total_mb=261	cpu_pct=3.4	procs=1	blackbird-native
+2026-12-16	native 0.4.0	dj	pss_mb=277	swap_mb=147	total_mb=424	cpu_pct=3.0	procs=1	blackbird-native

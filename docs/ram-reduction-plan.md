@@ -9,7 +9,7 @@ About 143 MB of the resident part is WebKit's own JS/DOM heap (`WKFastMalloc`); 
 
 - **Cause:** WebKit only starts freeing memory near its own limit, which defaults to about a third of system RAM, so on this machine it never cleans up. The limit can only be set when the web context is created, and Tauri (wry 0.57) creates it with no hook.
 - **Not the cause:** cover art. Only 19 covers are cached, each 600 px.
-- **Main process:** `skylark` itself had 173 MB resident plus 344 MB in swap (track buffers etc.). That's outside the webview work, but worth a separate look.
+- **Main process:** `blackbird` itself had 173 MB resident plus 344 MB in swap (track buffers etc.). That's outside the webview work, but worth a separate look.
 
 Stem separation changes, written and compiling, not yet tested in the app or committed:
 
@@ -34,7 +34,7 @@ How to measure:
 
 ## Step 2: close the webview while the window is hidden
 
-This is the biggest win: when Skylark is in the background, the web process can be closed and almost all of its memory freed. All player state already lives in the Rust backend; the UI rebuilds itself from `player_state` / `engine_state` on start.
+This is the biggest win: when Blackbird is in the background, the web process can be closed and almost all of its memory freed. All player state already lives in the Rust backend; the UI rebuilds itself from `player_state` / `engine_state` on start.
 
 - **On hide:** after a short delay (say 30 s, so a quick hide/show stays instant), destroy the webview window. Playback, media keys, MPRIS and casting keep running in the backend.
 - **On show:** create the window again; the page reloads and pulls current state. Expect about a second of load.
@@ -55,7 +55,7 @@ Replacing the webview with a native Rust UI is realistic but means rewriting the
 - **Easy to match:** visualiser, waveforms and lava lamp, which could become GPU shaders.
 - **Hard to match:** CSS polish such as blur, `color-mix` theming, transitions, hover states and text layout.
 
-| Toolkit | Fit for Skylark |
+| Toolkit | Fit for Blackbird |
 | --- | --- |
 | Slint | Best first candidate: declarative, very light, made for polished UIs |
 | iced | GPU-drawn with custom shaders; styling is less flexible |

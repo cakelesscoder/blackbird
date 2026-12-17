@@ -1,8 +1,8 @@
 import json,os,urllib.request,urllib.parse
 from concurrent.futures import ThreadPoolExecutor
-s=json.load(open(os.path.expanduser('~/.config/skylark/session.json')))
+s=json.load(open(os.path.expanduser('~/.config/blackbird/session.json')))
 songs={x['id']:x for x in json.load(open('songs.json'))}
-auth={'u':s['user'],'t':s['token'],'s':s['salt'],'v':'1.16.1','c':'skylark-bpm'}
+auth={'u':s['user'],'t':s['token'],'s':s['salt'],'v':'1.16.1','c':'blackbird-bpm'}
 def get(id):
     ext=songs[id].get('suffix') or 'mp3'; p=f'audio/{id}.{ext}'
     if os.path.exists(p) or os.path.exists(f'audio/{id}.mp3'): return

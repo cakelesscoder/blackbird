@@ -14,9 +14,9 @@ use serde_json::Value;
 use crate::player::{Core, TrackInfo, TRACK_INFO_VERSION};
 
 /// The playlist that carries the data. The UI hides it.
-pub const PLAYLIST_NAME: &str = "Skylark · BPM & key data";
-/// What it was called when Skylark was Deckify (other machines may still use that name).
-pub const OLD_PLAYLIST_NAME: &str = "Deckify · BPM & key data";
+pub const PLAYLIST_NAME: &str = "Blackbird · BPM & key data";
+/// What it was called when Blackbird was Skylark or Deckify (other machines may still use those).
+pub const OLD_PLAYLIST_NAMES: [&str; 2] = ["Skylark · BPM & key data", "Deckify · BPM & key data"];
 const HEADER: &str = "deckify-trackinfo";
 
 #[derive(Default)]
@@ -124,7 +124,7 @@ impl Core {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .find(|p| matches!(p["name"].as_str(), Some(PLAYLIST_NAME | OLD_PLAYLIST_NAME)) && p["owner"].as_str().map_or(true, |o| o == api.session.user))
+            .find(|p| p["name"].as_str().is_some_and(|n| n == PLAYLIST_NAME || OLD_PLAYLIST_NAMES.contains(&n)) && p["owner"].as_str().map_or(true, |o| o == api.session.user))
             .and_then(|p| p["id"].as_str().map(str::to_string));
         let remote = match &mine {
             Some(id) => {

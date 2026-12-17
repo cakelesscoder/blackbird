@@ -4,8 +4,8 @@
 //!
 //! - Linux: the tarball's binary replaces the running one (renaming over a running binary is
 //!   fine on Linux), then the app restarts.
-//! - Windows: the MSI runs with a progress window once the app has quit, then starts Skylark.
-//! - macOS: the dmg's Skylark.app replaces the running bundle once the app has quit, then it opens.
+//! - Windows: the MSI runs with a progress window once the app has quit, then starts Blackbird.
+//! - macOS: the dmg's Blackbird.app replaces the running bundle once the app has quit, then it opens.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -86,9 +86,9 @@ pub struct Updater {
 }
 
 pub fn current() -> &'static str {
-    // SKYLARK_UPDATE_AS pretends to be another version (for testing updates).
+    // BLACKBIRD_UPDATE_AS pretends to be another version (for testing updates).
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| std::env::var("SKYLARK_UPDATE_AS").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into()))
+    V.get_or_init(|| std::env::var("BLACKBIRD_UPDATE_AS").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into()))
 }
 
 /// "0.3.10" → [0, 3, 10]; anything after a "-" (pre-release) is ignored.
@@ -115,7 +115,7 @@ fn asset_matches(name: &str) -> bool {
 
 fn http() -> reqwest::Client {
     reqwest::Client::builder()
-        .user_agent(concat!("Skylark/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Blackbird/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .build()
         .expect("http client")
@@ -153,16 +153,16 @@ fn cant_install() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
         let dir = exe.parent()?;
-        let probe = dir.join(".skylark-update-probe");
+        let probe = dir.join(".blackbird-update-probe");
         if std::fs::write(&probe, b"").is_err() {
-            return Some(format!("Skylark is installed in {}, which this user can't write to. Install the update with your package manager or the release's install.sh.", dir.display()));
+            return Some(format!("Blackbird is installed in {}, which this user can't write to. Install the update with your package manager or the release's install.sh.", dir.display()));
         }
         let _ = std::fs::remove_file(probe);
     }
     #[cfg(target_os = "macos")]
     {
         if app_bundle().is_none() {
-            return Some("Skylark isn't running from an app bundle.".into());
+            return Some("Blackbird isn't running from an app bundle.".into());
         }
     }
     None
@@ -238,7 +238,7 @@ async fn download(app: &AppHandle, asset: &Asset, to: &Path) -> anyhow::Result<(
     match &asset.sha256 {
         Some(want) if *want != digest => bail!("the download is damaged (checksum mismatch), so it wasn't installed"),
         Some(_) => Ok(()),
-        None => bail!("GitHub didn't publish a checksum for this file, so Skylark won't install it automatically; download it from the release page"),
+        None => bail!("GitHub didn't publish a checksum for this file, so Blackbird won't install it automatically; download it from the release page"),
     }
 }
 
@@ -249,24 +249,24 @@ fn install(file: &Path, _work: &Path) -> anyhow::Result<()> {
     let dir = exe.parent().ok_or_else(|| anyhow!("no install folder"))?;
     let gz = flate2::read::GzDecoder::new(std::fs::File::open(file)?);
     let mut ar = tar::Archive::new(gz);
-    let staged = dir.join(".skylark-update");
+    let staged = dir.join(".blackbird-update");
     let mut found = false;
     for entry in ar.entries()? {
         let mut e = entry?;
         let p = e.path()?.into_owned();
-        if p.file_name().is_some_and(|n| n == "skylark" || n == "deckify") && e.header().entry_type().is_file() {
+        if p.file_name().is_some_and(|n| n == "blackbird" || n == "skylark" || n == "deckify") && e.header().entry_type().is_file() {
             let mut bytes = Vec::new();
             e.read_to_end(&mut bytes)?;
             if bytes.len() < 1_000_000 || &bytes[..4] != b"\x7fELF" {
-                bail!("the update doesn't contain a Skylark program");
+                bail!("the update doesn't contain a Blackbird program");
             }
             std::fs::write(&staged, bytes)?;
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
             found = true;
-        } else if p.file_name().is_some_and(|n| n == "skylark.png") {
+        } else if p.file_name().is_some_and(|n| n == "blackbird.png") {
             // Keep the menu icon current, if it's where install.sh put it.
-            if let Some(icon) = dirs::data_dir().map(|d| d.join("icons/hicolor/512x512/apps/skylark.png")).filter(|i| i.exists()) {
+            if let Some(icon) = dirs::data_dir().map(|d| d.join("icons/hicolor/512x512/apps/blackbird.png")).filter(|i| i.exists()) {
                 let mut bytes = Vec::new();
                 e.read_to_end(&mut bytes)?;
                 let _ = std::fs::write(icon, bytes);
@@ -274,7 +274,7 @@ fn install(file: &Path, _work: &Path) -> anyhow::Result<()> {
         }
     }
     if !found {
-        bail!("the update doesn't contain a Skylark program");
+        bail!("the update doesn't contain a Blackbird program");
     }
     // Atomic swap: the running process keeps its (now unlinked) old file.
     std::fs::rename(&staged, &exe).context("couldn't replace the program")?;
@@ -285,7 +285,7 @@ fn install(file: &Path, _work: &Path) -> anyhow::Result<()> {
 fn install(file: &Path, work: &Path) -> anyhow::Result<()> {
     use std::os::windows::process::CommandExt;
     let exe = std::env::current_exe()?;
-    // Runs once Skylark has quit: install with a progress window, then start the new version.
+    // Runs once Blackbird has quit: install with a progress window, then start the new version.
     let script = work.join("install.cmd");
     std::fs::write(
         &script,
@@ -304,7 +304,7 @@ fn install(file: &Path, work: &Path) -> anyhow::Result<()> {
 
 #[cfg(target_os = "macos")]
 fn install(file: &Path, work: &Path) -> anyhow::Result<()> {
-    let bundle = app_bundle().ok_or_else(|| anyhow!("Skylark isn't running from an app bundle"))?;
+    let bundle = app_bundle().ok_or_else(|| anyhow!("Blackbird isn't running from an app bundle"))?;
     let mount = work.join("mnt");
     std::fs::create_dir_all(&mount)?;
     let ok = std::process::Command::new("hdiutil").args(["attach", "-nobrowse", "-readonly", "-mountpoint"]).arg(&mount).arg(file).status()?.success();
@@ -316,14 +316,14 @@ fn install(file: &Path, work: &Path) -> anyhow::Result<()> {
         let _ = std::process::Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mount).status();
         bail!("the disk image has no app in it");
     };
-    let staged = work.join("Skylark.app");
+    let staged = work.join("Blackbird.app");
     let _ = std::fs::remove_dir_all(&staged);
     let ok = std::process::Command::new("ditto").arg(&app).arg(&staged).status()?.success();
     let _ = std::process::Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mount).status();
     if !ok {
         bail!("couldn't copy the new app");
     }
-    // Once Skylark has quit: swap the bundles and open the new one.
+    // Once Blackbird has quit: swap the bundles and open the new one.
     let script = work.join("install.sh");
     let q = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "'\\''"));
     std::fs::write(
@@ -351,10 +351,10 @@ async fn update(core: &Arc<Core>) -> anyhow::Result<()> {
     let st = core.updater.check().await;
     let r = st.latest.ok_or_else(|| anyhow!(st.error.unwrap_or_else(|| "couldn't check for updates".into())))?;
     if !newer(&r.version, current()) {
-        bail!("Skylark {} is already the latest", current());
+        bail!("Blackbird {} is already the latest", current());
     }
     let asset = r.asset.ok_or_else(|| anyhow!("Release {} has no download for this system", r.version))?;
-    let work = std::env::temp_dir().join(format!("skylark-update-{}", r.version));
+    let work = std::env::temp_dir().join(format!("blackbird-update-{}", r.version));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work)?;
     let file = work.join(&asset.name);

@@ -1,6 +1,6 @@
 //! Small interface preferences (sort orders, panel layout, visualiser style…), the native
 //! replacement for the old interface's localStorage. Keys keep their old names
-//! ("skylark-songs-sort", "skylark-layout", …) and values are the same strings, so the first
+//! ("blackbird-songs-sort", "blackbird-layout", …) and values are the same strings, so the first
 //! run imports them from the old webview's storage.
 //!
 //! Saved to the config dir (ui-prefs.json) a moment after the last change.
@@ -20,7 +20,7 @@ struct Store {
 fn store() -> &'static Mutex<Store> {
     static S: OnceLock<Mutex<Store>> = OnceLock::new();
     S.get_or_init(|| {
-        let map = skylark_core::config::load::<BTreeMap<String, String>>(&path()).unwrap_or_else(import_webview);
+        let map = blackbird_core::config::load::<BTreeMap<String, String>>(&path()).unwrap_or_else(import_webview);
         let s = Mutex::new(Store { map, dirty: false });
         std::thread::Builder::new()
             .name("prefs".into())
@@ -34,7 +34,7 @@ fn store() -> &'static Mutex<Store> {
 }
 
 fn path() -> PathBuf {
-    skylark_core::config::config_dir().join("ui-prefs.json")
+    blackbird_core::config::config_dir().join("ui-prefs.json")
 }
 
 pub fn get(key: &str) -> Option<String> {
@@ -45,7 +45,7 @@ pub fn get_or(key: &str, default: &str) -> String {
     get(key).unwrap_or_else(|| default.to_string())
 }
 
-/// JSON value stored under `key` (e.g. "skylark-layout" holds {"state": …}).
+/// JSON value stored under `key` (e.g. "blackbird-layout" holds {"state": …}).
 pub fn get_json(key: &str) -> Option<serde_json::Value> {
     get(key).and_then(|s| serde_json::from_str(&s).ok())
 }
@@ -68,7 +68,7 @@ pub fn save_now() {
     let mut s = store().lock();
     if s.dirty {
         s.dirty = false;
-        let _ = skylark_core::config::save(&path(), &s.map);
+        let _ = blackbird_core::config::save(&path(), &s.map);
     }
 }
 
@@ -79,7 +79,7 @@ fn import_webview() -> BTreeMap<String, String> {
     #[cfg(target_os = "linux")]
     {
         let Some(data) = dirs_data() else { return out };
-        let file = data.join("dev.skylark.app/localstorage/tauri_localhost_0.localstorage");
+        let file = data.join("dev.blackbird.app/localstorage/tauri_localhost_0.localstorage");
         if let Ok(bytes) = std::fs::read(&file) {
             out = read_localstorage(&bytes);
         }
@@ -89,7 +89,7 @@ fn import_webview() -> BTreeMap<String, String> {
 
 #[cfg(target_os = "linux")]
 fn dirs_data() -> Option<PathBuf> {
-    skylark_core::config::data_dir().parent().map(|p| p.to_path_buf())
+    blackbird_core::config::data_dir().parent().map(|p| p.to_path_buf())
 }
 
 /// Minimal reader for WebKit's localStorage SQLite file (table ItemTable(key TEXT, value BLOB
@@ -171,7 +171,7 @@ fn read_localstorage(db: &[u8]) -> BTreeMap<String, String> {
             } else {
                 String::from_utf8_lossy(v).to_string()
             };
-            if key.starts_with("skylark-") {
+            if key.starts_with("blackbird-") {
                 out.insert(key, value);
             }
         }
@@ -185,11 +185,11 @@ mod tests {
     #[test]
     fn reads_webkit_localstorage() {
         let Some(home) = std::env::var_os("HOME") else { return };
-        let f = std::path::Path::new(&home).join(".local/share/dev.skylark.app/localstorage/tauri_localhost_0.localstorage");
+        let f = std::path::Path::new(&home).join(".local/share/dev.blackbird.app/localstorage/tauri_localhost_0.localstorage");
         let Ok(bytes) = std::fs::read(&f) else { return };
         let m = super::read_localstorage(&bytes);
-        assert!(m.contains_key("skylark-theme"), "keys: {:?}", m.keys().collect::<Vec<_>>());
-        let v: serde_json::Value = serde_json::from_str(&m["skylark-theme"]).unwrap();
+        assert!(m.contains_key("blackbird-theme"), "keys: {:?}", m.keys().collect::<Vec<_>>());
+        let v: serde_json::Value = serde_json::from_str(&m["blackbird-theme"]).unwrap();
         assert!(v["state"]["source"].is_string());
         eprintln!("{} keys: {:?}", m.len(), m.keys().collect::<Vec<_>>());
     }

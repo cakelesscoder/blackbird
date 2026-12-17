@@ -62,7 +62,7 @@ pub struct SourceInfo {
 const OFFLINE_SKIP: &str = "not downloaded (offline)";
 
 /// Marks a song radio added to the queue (kept in the song's extra fields).
-const RADIO_MARK: &str = "skylarkRadio";
+const RADIO_MARK: &str = "blackbirdRadio";
 
 fn is_radio_pick(s: &Song) -> bool {
     s.extra.get(RADIO_MARK).and_then(Value::as_bool) == Some(true)
@@ -195,6 +195,9 @@ pub struct Player {
     /// Radio: a lookup is running / the song it was last run for.
     radio_busy: bool,
     radio_seed: Option<String>,
+    /// What an album or artist station is built around: all of its songs set the station's
+    /// sound (genres, era, tempo, artists), not just the one that happened to play first.
+    radio_anchor: Vec<Song>,
     /// The queue was just cleared: radio waits (so you can pick what's next) until the playing
     /// song is nearly over or something is added.
     radio_hold: bool,
@@ -210,7 +213,7 @@ pub struct Player {
     mix_override: Option<MixOverride>,
     /// Restored decks: position and mixer settings to apply once enough has loaded.
     restore: [Option<DeckResume>; 2],
-    /// Separations that hadn't finished when Skylark last closed: (song id, asked for by you).
+    /// Separations that hadn't finished when Blackbird last closed: (song id, asked for by you).
     /// They pick up again when those songs are back on a deck.
     resume_stems: Vec<(String, bool)>,
 }
@@ -264,6 +267,8 @@ pub struct PlayerView {
     pub cast_video: bool,
     pub cast_smooth: bool,
     pub stems_auto: bool,
+    /// On battery power, where Auto separation waits for the charger.
+    pub on_battery: bool,
     pub stems_parallel: u32,
     /// "auto" | "full" | "fast".
     pub stems_model: String,
@@ -465,6 +470,7 @@ impl Player {
             settings,
             radio_busy: false,
             radio_seed: None,
+            radio_anchor: Vec::new(),
             radio_hold: false,
             radio_target: RADIO_START,
             skip_at: None,
@@ -506,6 +512,7 @@ impl Player {
             cast_video: self.settings.cast_video,
             cast_smooth: self.settings.cast_smooth,
             stems_auto: self.settings.stems_auto,
+            on_battery: ON_BATTERY.load(Ordering::Relaxed),
             stems_parallel: self.settings.stems_parallel,
             stems_model: self.settings.stems_model.clone(),
             mix_play: self.settings.mix_play.clone(),
@@ -826,6 +833,9 @@ fn stem_worker_limit(running: usize, loaded: usize, urgent_waiting: bool, manual
     let room = avail.saturating_sub(reserve + pending) / worker_mb.max(1);
     cpu.min(running + room as usize).max(1)
 }
+
+/// Running on battery power (kept current by the prefetch thread).
+static ON_BATTERY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What Auto would run at once with nothing running yet: (background work, work you asked for).
 pub fn stem_auto_workers() -> (usize, usize) {
@@ -1226,12 +1236,29 @@ impl Core {
         Some((e.reader.share(cancel.clone()), e.kbps))
     }
 
-    /// Fetch ahead every second (see `prefetch_step`).
+    /// Fetch ahead every second (see `prefetch_step`), and watch for the charger.
     pub fn spawn_prefetcher(self: &Arc<Self>) {
         let me = self.clone();
-        let _ = std::thread::Builder::new().name("prefetch".into()).spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(1));
-            me.prefetch_step();
+        let _ = std::thread::Builder::new().name("prefetch".into()).spawn(move || {
+            let mut battery = crate::audio::stems::on_battery();
+            ON_BATTERY.store(battery, Ordering::Relaxed);
+            for n in 0u64.. {
+                std::thread::sleep(Duration::from_secs(1));
+                me.prefetch_step();
+                // Auto stem separation waits while on battery: notice the charger going in
+                // or out (a cheap sysfs read every 10 s), start on the decks once plugged in.
+                if n % 10 == 9 {
+                    let now = crate::audio::stems::on_battery();
+                    if now != battery {
+                        battery = now;
+                        ON_BATTERY.store(now, Ordering::Relaxed);
+                        me.emit_player();
+                        if !now {
+                            me.requeue_deck_stems();
+                        }
+                    }
+                }
+            }
         });
     }
 
@@ -1598,7 +1625,7 @@ impl Core {
                 p.deck_song[deck] = Some(song_for_ready);
                 p.deck_source[deck] = Some(src.clone());
                 // With Auto on, every track on a deck (the ones put back at startup too); and a
-                // separation that was still going when Skylark last closed carries on, as yours if
+                // separation that was still going when Blackbird last closed carries on, as yours if
                 // you'd asked for it.
                 let id = p.deck_song[deck].as_ref().unwrap().id.clone();
                 let resumed = p.resume_stems.iter().position(|x| x.0 == id).map(|i| p.resume_stems.remove(i).1);
@@ -1691,6 +1718,7 @@ impl Core {
         // A new queue ends any genre / era focus (genre_mix and era_mix set it again after this).
         p.genre_focus = None;
         p.era_focus = None;
+        p.radio_anchor.clear();
         p.radio_target = RADIO_START;
         p.queue = songs;
         if p.queue.is_empty() {
@@ -1739,6 +1767,26 @@ impl Core {
     }
 
     pub fn next(self: &Arc<Self>) {
+        // DJ mode with Auto DJ off and a track waiting on the other deck: Next (media keys,
+        // Ctrl+→, the deck's Skip button) mixes into it, beat-matched over 8 bars, as Mix does.
+        {
+            let p = self.player.lock();
+            if p.settings.dj_mode && !p.auto {
+                let (from, to) = (p.active, 1 - p.active);
+                drop(p);
+                let ready = {
+                    let e = self.engine.lock();
+                    e.decks[from].playing && e.decks[to].track.is_some() && !e.decks[to].playing && e.transition.is_none()
+                };
+                if ready {
+                    let style = crate::commands::mix_style(self, to, 8.0, "auto");
+                    if self.mix_to(to, 8.0, style).is_ok() {
+                        self.emit_player();
+                        return;
+                    }
+                }
+            }
+        }
         let mut p = self.player.lock();
         if let Some(i) = p.next_index(false) {
             // Auto DJ on and something playing: mix into the next track on the next bar
@@ -1900,7 +1948,7 @@ impl Core {
     /// Re-apply normalisation to whatever is loaded (after a settings change).
     /// The queue now holds a station's seed: radio builds it out to a full station right away
     /// (and keeps it that long) instead of waiting until it's nearly played out.
-    pub fn radio_station(self: &Arc<Self>) {
+    pub fn radio_station(self: &Arc<Self>, anchor: Vec<Song>) {
         // A station never runs out, and radio only adds to a queue that plays through once:
         // with repeat or shuffle left on it would never fill, and the seed would play on a loop.
         self.set_shuffle(false);
@@ -1912,6 +1960,7 @@ impl Core {
         p.ordered = false;
         // The seed may have seeded radio before; it must be free to seed this station.
         p.radio_seed = None;
+        p.radio_anchor = anchor;
         p.settings.radio = true;
         self.revalidate_next(&mut p);
         drop(p);
@@ -2099,10 +2148,19 @@ impl Core {
             let queued: HashSet<String> = p.queue.iter().map(|s| s.id.clone()).collect();
             // The station: the last few tracks up to the one the radio follows.
             let at = p.queue.iter().rposition(|s| s.id == seed.id);
-            let recent: Vec<Song> = match at {
+            let mut recent: Vec<Song> = match at {
                 Some(i) => p.queue[i.saturating_sub(3)..=i].to_vec(),
                 None => vec![seed.clone()],
             };
+            // An album or artist station: up to 8 of its songs, spread through it, go first, so
+            // the whole record shapes the station (the song playing now still counts most).
+            if !p.radio_anchor.is_empty() {
+                let a = &p.radio_anchor;
+                let n = a.len().min(8);
+                let mut head: Vec<Song> = (0..n).map(|k| a[k * a.len() / n].clone()).filter(|s| !recent.iter().any(|r| r.id == s.id)).collect();
+                head.extend(recent);
+                recent = head;
+            }
             drop(p);
             let info = self.track_info.lock();
             let over = self.bpm_overrides.lock();
@@ -2136,6 +2194,13 @@ impl Core {
             }
             let have: HashSet<&str> = p.queue.iter().map(|s| s.id.as_str()).collect();
             picks.retain(|s| !have.contains(s.id.as_str()));
+            // Album / artist radio comes back to the record now and then: two of its songs not
+            // played yet in each batch (the running order below fits them in).
+            if !p.radio_anchor.is_empty() {
+                use rand::seq::SliceRandom;
+                let fresh: Vec<Song> = p.radio_anchor.iter().filter(|s| !have.contains(s.id.as_str()) && !picks.iter().any(|x| x.id == s.id)).cloned().collect();
+                picks.extend(fresh.choose_multiple(&mut rand::thread_rng(), 2).cloned());
+            }
             if !p.settings.mix_live {
                 picks.retain(|s| !is_live(s));
             }
@@ -3039,8 +3104,8 @@ impl Core {
         let tx = self.media.lock().clone();
         if changed {
             let title = match &song {
-                Some(s) => format!("{} — {} · Skylark", s.title, s.artist.clone().unwrap_or_default()),
-                None => "Skylark".into(),
+                Some(s) => format!("{} — {} · Blackbird", s.title, s.artist.clone().unwrap_or_default()),
+                None => "Blackbird".into(),
             };
             let _ = self.app.emit("window-title", &title);
             if let (Some(tx), Some(s)) = (&tx, &song) {
@@ -3511,9 +3576,9 @@ impl Core {
         d.playing.then(|| out_at - d.pos_secs())
     }
 
-    /// Test runs (SKYLARK_DEBUG_DIR): what the player and engine think, once a second.
+    /// Test runs (BLACKBIRD_DEBUG_DIR): what the player and engine think, once a second.
     fn debug_dump(&self) {
-        let Some(dir) = std::env::var_os("SKYLARK_DEBUG_DIR") else { return };
+        let Some(dir) = std::env::var_os("BLACKBIRD_DEBUG_DIR") else { return };
         let (view, extra) = {
             let p = self.player.lock();
             let plan = p.plan.as_ref().map(|(id, m)| format!("{id}: {m:?}"));
@@ -4293,8 +4358,8 @@ impl Core {
             let me = self.clone();
             crate::host::async_runtime::spawn(async move { me.radio_fill(seed).await });
         }
-        // (SKYLARK_NO_SCROBBLE: test runs don't touch the server's play history.)
-        if !scrobbles.is_empty() && std::env::var_os("SKYLARK_NO_SCROBBLE").is_none() {
+        // (BLACKBIRD_NO_SCROBBLE: test runs don't touch the server's play history.)
+        if !scrobbles.is_empty() && std::env::var_os("BLACKBIRD_NO_SCROBBLE").is_none() {
             if let Some(api) = self.api.read().clone() {
                 crate::host::async_runtime::spawn(async move {
                     for (id, submission) in scrobbles {

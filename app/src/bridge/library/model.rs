@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use serde_json::{json, Map, Value};
-use skylark_core::player::Song;
+use blackbird_core::player::Song;
 
 pub type S = Rc<str>;
 

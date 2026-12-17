@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use skylark_core::metafix as mf;
+use blackbird_core::metafix as mf;
 
 use super::util::{b, js, model, s, strs, u};
 use crate::bridge::shell::{app, confirm, cover_then, spawn, toast};
@@ -546,7 +546,7 @@ pub fn install(ui: &AppWindow, _ctx: &Arc<Ctx>) {
     m.on_d_open_release(|| {
         let id = ST.with(|s| s.borrow().proposal.pointer("/release/id").and_then(Value::as_str).map(String::from));
         if let Some(id) = id {
-            if let Err(e) = skylark_core::commands::open_url(format!("https://musicbrainz.org/release/{id}")) {
+            if let Err(e) = blackbird_core::commands::open_url(format!("https://musicbrainz.org/release/{id}")) {
                 toast(e);
             }
         }

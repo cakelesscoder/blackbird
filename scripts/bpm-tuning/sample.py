@@ -1,11 +1,11 @@
 """List the server library (songs.json) and pick a tuning set (meta.tsv) and a held-out test set
-(meta_test.tsv): id, artist, genre, title, cached BPM. Credentials come from Skylark's own
+(meta_test.tsv): id, artist, genre, title, cached BPM. Credentials come from Blackbird's own
 session file. Re-running keeps existing meta files, so earlier results stay comparable.
 Usage (in the corpus folder): uvenv/bin/python sample.py"""
 import json, os, random, collections, urllib.request, urllib.parse
 
-s = json.load(open(os.path.expanduser('~/.config/skylark/session.json')))
-auth = {'u': s['user'], 't': s['token'], 's': s['salt'], 'v': '1.16.1', 'c': 'skylark-bpm', 'f': 'json'}
+s = json.load(open(os.path.expanduser('~/.config/blackbird/session.json')))
+auth = {'u': s['user'], 't': s['token'], 's': s['salt'], 'v': '1.16.1', 'c': 'blackbird-bpm', 'f': 'json'}
 if not os.path.exists('songs.json'):
     songs, off = [], 0
     while True:
@@ -16,7 +16,7 @@ if not os.path.exists('songs.json'):
         if len(page) < 500: break
     json.dump(songs, open('songs.json', 'w'))
 songs = json.load(open('songs.json'))
-ti = json.load(open(os.path.expanduser('~/.local/share/skylark/trackinfo.json')))
+ti = json.load(open(os.path.expanduser('~/.local/share/blackbird/trackinfo.json')))
 ok = lambda x: x['id'] in ti and ti[x['id']].get('bpm') and (x.get('duration') or 0) > 60
 row = lambda x: '\t'.join([x['id'], x.get('artist') or '', x.get('genre') or '', x['title'], str(round(ti[x['id']]['bpm'], 2))]) + '\n'
 

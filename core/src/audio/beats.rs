@@ -95,7 +95,7 @@ pub fn track(track: &TrackBuffer) -> anyhow::Result<Beats> {
     let spect = log_mel(&audio);
     let t2 = std::time::Instant::now();
     let (beat, downbeat) = predict(&spect)?;
-    if std::env::var_os("SKYLARK_BEATS_TIMING").is_some() {
+    if std::env::var_os("BLACKBIRD_BEATS_TIMING").is_some() {
         eprintln!("beats: resample {:.2}s, mel {:.2}s, network {:.2}s", (t1 - t0).as_secs_f64(), (t2 - t1).as_secs_f64(), t2.elapsed().as_secs_f64());
     }
     let beats = peaks(&beat);

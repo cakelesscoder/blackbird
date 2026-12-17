@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use skylark_core::commands as cmd;
+use blackbird_core::commands as cmd;
 
 use super::util::{b, f, fmt_bytes, fmt_date, fmt_when, hex, js, model, s, u};
 use crate::bridge::shell::{self, app, blocking, confirm, later, spawn, toast};
@@ -245,7 +245,7 @@ fn machine_show(m: &Value) {
     if let Some(x) = m.get("beats_on").and_then(Value::as_str) {
         note.push(format!("Beat detection runs on: {x}."));
         if !ST.with(|s| s.borrow().pv.use_gpu) && x.starts_with("GPU") {
-            note.push("Beat detection moves to the CPU when Skylark next starts.".into());
+            note.push("Beat detection moves to the CPU when Blackbird next starts.".into());
         }
     }
     g.set_gpu_note(note.join(" ").into());
@@ -321,7 +321,7 @@ fn update_check() {
     let ui = win();
     ui.global::<Settings>().set_upd_checking(true);
     let core = app().core().clone();
-    spawn(async move { skylark_core::updater::update_check(&core).await }, |r| {
+    spawn(async move { blackbird_core::updater::update_check(&core).await }, |r| {
         let ui = win();
         let g = ui.global::<Settings>();
         g.set_upd_checking(false);
@@ -338,13 +338,13 @@ fn update_install() {
     let ver = st.pointer("/latest/version").and_then(Value::as_str).unwrap_or("").to_string();
     let mb = u(&asset, "size") as f64 / 1048576.0;
     let how = if cfg!(windows) {
-        "Skylark will close, the installer runs, and the new version opens."
+        "Blackbird will close, the installer runs, and the new version opens."
     } else if cfg!(target_os = "macos") {
-        "Skylark will close, replace itself, and open again."
+        "Blackbird will close, replace itself, and open again."
     } else {
-        "Skylark will replace itself and restart."
+        "Blackbird will replace itself and restart."
     };
-    let title = format!("Install Skylark {ver}? Downloads {} ({mb:.0} MB), checks it against GitHub's checksum, then installs it. {how} Your queue and decks are restored.", s(&asset, "name"));
+    let title = format!("Install Blackbird {ver}? Downloads {} ({mb:.0} MB), checks it against GitHub's checksum, then installs it. {how} Your queue and decks are restored.", s(&asset, "name"));
     confirm(&title, "Install", || {
         let ui = win();
         let g = ui.global::<Settings>();
@@ -352,7 +352,7 @@ fn update_install() {
         g.set_upd_error("".into());
         g.set_upd_progress(-1.0);
         let core = app().core().clone();
-        spawn(async move { skylark_core::updater::update_install(&core).await }, |r| {
+        spawn(async move { blackbird_core::updater::update_install(&core).await }, |r| {
             if let Err(e) = r {
                 let ui = win();
                 let g = ui.global::<Settings>();
@@ -365,7 +365,7 @@ fn update_install() {
 }
 
 fn update_settings(auto: Option<bool>, skip: Option<String>, clear: bool) {
-    match skylark_core::updater::update_settings(auto, skip.clone(), if clear { Some(true) } else { None }) {
+    match blackbird_core::updater::update_settings(auto, skip.clone(), if clear { Some(true) } else { None }) {
         Ok(set) => {
             let mut st = ST.with(|s| s.borrow().update.clone());
             if let Some(o) = st.as_object_mut() {
@@ -384,7 +384,7 @@ fn update_settings(auto: Option<bool>, skip: Option<String>, clear: bool) {
 // ---------------------------------------------------------------- fix metadata settings
 
 fn meta_refresh() {
-    blocking(|| (js(&skylark_core::metafix::metafix_settings()), js(&skylark_core::metafix::metafix_history())), |(set, hist)| {
+    blocking(|| (js(&blackbird_core::metafix::metafix_settings()), js(&blackbird_core::metafix::metafix_history())), |(set, hist)| {
         let ui = win();
         let g = ui.global::<Settings>();
         let folder = s(&set, "folder");
@@ -410,11 +410,11 @@ fn meta_refresh() {
 
 fn meta_set_folder(folder: String) {
     let folder = folder.trim().to_string();
-    let saved = skylark_core::metafix::metafix_settings().folder.unwrap_or_default();
+    let saved = blackbird_core::metafix::metafix_settings().folder.unwrap_or_default();
     if folder == saved {
         return;
     }
-    match skylark_core::metafix::metafix_set_folder(if folder.is_empty() { None } else { Some(folder.clone()) }) {
+    match blackbird_core::metafix::metafix_set_folder(if folder.is_empty() { None } else { Some(folder.clone()) }) {
         Ok(()) => toast(if folder.is_empty() { "Music folder cleared" } else { "Music folder set" }),
         Err(e) => toast(e),
     }
@@ -464,7 +464,7 @@ fn wal_colors() {
 }
 
 fn niri_show() {
-    let st = skylark_core::appearance::niri_blur_state();
+    let st = blackbird_core::appearance::niri_blur_state();
     let ui = win();
     let g = ui.global::<Settings>();
     g.set_niri_available(b(&st, "available"));
@@ -483,7 +483,7 @@ fn shown() {
     let core = a.core().clone();
     blocking(move || cmd::analysis_outdated(&core), |n| win().global::<Settings>().set_outdated(n as i32));
     // Updates: what's known, or a check now if there's never been one.
-    let st = js(&skylark_core::updater::update_status(a.core()));
+    let st = js(&blackbird_core::updater::update_status(a.core()));
     if st.get("checked_at").is_some_and(|c| !c.is_null()) {
         update_show(&st);
     } else {
@@ -517,7 +517,7 @@ fn set_bool(key: &str, v: bool) {
         }
         "update-auto" => update_settings(Some(v), None, false),
         "ambient" => {
-            crate::prefs::set("skylark-ambient", if v { "on" } else { "off" });
+            crate::prefs::set("blackbird-ambient", if v { "on" } else { "off" });
             a.ui().global::<Settings>().set_ambient(v);
             super::fullscreen::set_ambient(v);
         }
@@ -546,7 +546,7 @@ fn set_str(key: &str, v: &str) {
         "meta-folder" => meta_set_folder(v.to_string()),
         "niri-mode" => {
             let strength = a.ui().global::<ThemeConfig>().get_blur_strength();
-            let r = skylark_core::appearance::set_niri_blur(v.into(), if strength > 0 { Some(strength as u8) } else { None });
+            let r = blackbird_core::appearance::set_niri_blur(v.into(), if strength > 0 { Some(strength as u8) } else { None });
             let ui = a.ui();
             ui.global::<ThemeConfig>().set_niri_note(r.unwrap_or_else(|e| e).into());
             niri_show();
@@ -573,10 +573,10 @@ fn set_num(key: &str, v: f32) {
             cfg.set_blur_strength(n);
             cfg.invoke_apply();
             // The theme re-applies "windows behind"; keep "wallpaper only" if that's chosen.
-            let mode = s(&skylark_core::appearance::niri_blur_state(), "mode");
+            let mode = s(&blackbird_core::appearance::niri_blur_state(), "mode");
             let want = ui.global::<Settings>().get_niri_mode().to_string();
             if want == "wallpaper" && mode != "wallpaper" {
-                let r = skylark_core::appearance::set_niri_blur("wallpaper".into(), Some(n as u8));
+                let r = blackbird_core::appearance::set_niri_blur("wallpaper".into(), Some(n as u8));
                 cfg.set_niri_note(r.unwrap_or_else(|e| e).into());
             }
             niri_show();
@@ -649,7 +649,7 @@ fn act(key: &str, arg: &str) {
         }),
         "meta-undo" => {
             let id = arg.to_string();
-            spawn(async move { skylark_core::metafix::metafix_undo(&core, id).await }, |r| {
+            spawn(async move { blackbird_core::metafix::metafix_undo(&core, id).await }, |r| {
                 match r {
                     Ok(n) => toast(format!("Put back the old tags on {n} file{}", if n == 1 { "" } else { "s" })),
                     Err(e) => toast(e),
@@ -671,7 +671,7 @@ fn act(key: &str, arg: &str) {
             session_show();
         }),
         "connect" => {
-            crate::prefs::set("skylark-local-only", "0");
+            crate::prefs::set("blackbird-local-only", "0");
             a.ui().global::<Ui>().set_logged_in(false);
         }
         _ => {}
@@ -690,7 +690,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     let g = ui.global::<Settings>();
     g.set_is_windows(cfg!(windows));
     g.set_is_mac(cfg!(target_os = "macos"));
-    g.set_ambient(crate::prefs::get_or("skylark-ambient", "on") != "off");
+    g.set_ambient(crate::prefs::get_or("blackbird-ambient", "on") != "off");
     let presets = [
         ("Midnight", ["#0a0b0f", "#14161d", "#e4e5ee", "#7c5cff", "#00d1b2"]),
         ("Graphite", ["#0e0e0e", "#1a1a1a", "#ececec", "#ff7a45", "#4cc9f0"]),

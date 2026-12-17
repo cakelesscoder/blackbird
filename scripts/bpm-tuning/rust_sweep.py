@@ -12,4 +12,4 @@ for c in range(150,182,2):
     res.append((c,score(e,tune)[0],score(e,tst)[0]))
 for r in res: print('cut %d: tuning %.1f%%  test %.1f%%'%r)
 print('as built (168 + fine-tune): tuning %.1f%% test %.1f%% (n=%d)'%(score(fin,tune)[0],score(fin,tst)[0],score(fin,tst)[1]))
-print('Skylark 0.3.27 same songs: tuning %.1f%% test %.1f%%'%(score(dk,tune)[0],score(dk,tst)[0]))
+print('Blackbird 0.3.27 same songs: tuning %.1f%% test %.1f%%'%(score(dk,tune)[0],score(dk,tst)[0]))

@@ -63,7 +63,7 @@ pub mod async_runtime {
         RT.get_or_init(|| {
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
-                .thread_name("skylark-rt")
+                .thread_name("blackbird-rt")
                 .enable_all()
                 .build()
                 .expect("tokio runtime")

@@ -31,23 +31,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build
-        run: cargo build --release -p skylark
+        run: cargo build --release -p blackbird
 
-      - name: Bundle Skylark.app and the .dmg
+      - name: Bundle Blackbird.app and the .dmg
         run: |
           ver="${TAG#v}"
-          app=dist/Skylark.app
+          app=dist/Blackbird.app
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          cp target/release/skylark-native "$app/Contents/MacOS/Skylark"
+          cp target/release/blackbird-native "$app/Contents/MacOS/Blackbird"
           cp core/icons/icon.icns "$app/Contents/Resources/icon.icns"
           cat > "$app/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
-            <key>CFBundleName</key><string>Skylark</string>
-            <key>CFBundleDisplayName</key><string>Skylark</string>
-            <key>CFBundleIdentifier</key><string>dev.skylark.app</string>
-            <key>CFBundleExecutable</key><string>Skylark</string>
+            <key>CFBundleName</key><string>Blackbird</string>
+            <key>CFBundleDisplayName</key><string>Blackbird</string>
+            <key>CFBundleIdentifier</key><string>dev.blackbird.app</string>
+            <key>CFBundleExecutable</key><string>Blackbird</string>
             <key>CFBundleIconFile</key><string>icon</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${ver}</string>
@@ -58,6 +58,6 @@ jobs:
           EOF
           codesign --force --deep --sign - "$app"
           ln -s /Applications dist/Applications
-          out="Skylark_${ver}_aarch64.dmg"
-          hdiutil create -volname Skylark -srcfolder dist -ov -format UDZO "$out"
+          out="Blackbird_${ver}_aarch64.dmg"
+          hdiutil create -volname Blackbird -srcfolder dist -ov -format UDZO "$out"
           gh release upload "$TAG" "$out" --clobber

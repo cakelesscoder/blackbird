@@ -19,16 +19,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 
-use skylark_core::audio::engine::VIZ_N;
-use skylark_core::audio::spectrum::{scope, Spectrum};
-use skylark_core::commands as cmd;
+use blackbird_core::audio::engine::VIZ_N;
+use blackbird_core::audio::spectrum::{scope, Spectrum};
+use blackbird_core::commands as cmd;
 
 use super::util::{hex, model, s};
 use crate::bridge::shell::{app, cover_then, spawn};
 use crate::ctx::Ctx;
 use crate::{AppWindow, LampItem, LyLine, Theme, Ui, Viz, VizStyleItem, Win};
 
-/// The visualiser settings, saved as "skylark-viz-cfg" (the old interface's key and shape).
+/// The visualiser settings, saved as "blackbird-viz-cfg" (the old interface's key and shape).
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 struct Cfg {
@@ -126,18 +126,18 @@ fn with<R>(f: impl FnOnce(&mut St) -> R) -> R {
 
 fn save_cfg() {
     let c = with(|s| s.cfg.clone());
-    crate::prefs::set_json("skylark-viz-cfg", &serde_json::to_value(&c).unwrap_or(Value::Null));
+    crate::prefs::set_json("blackbird-viz-cfg", &serde_json::to_value(&c).unwrap_or(Value::Null));
 }
 
 fn load_cfg() -> Cfg {
-    if let Some(v) = crate::prefs::get_json("skylark-viz-cfg") {
+    if let Some(v) = crate::prefs::get_json("blackbird-viz-cfg") {
         if let Ok(c) = serde_json::from_value::<Cfg>(v) {
             return c;
         }
     }
     // Older builds stored just the style.
     let mut c = Cfg::default();
-    if let Some(st) = crate::prefs::get("skylark-viz") {
+    if let Some(st) = crate::prefs::get("blackbird-viz") {
         if viz::STYLES.iter().chain(viz::CLASSIC.iter()).any(|(s, _)| *s == st) {
             c.style = st;
         }
@@ -220,7 +220,7 @@ fn apply_accent() {
 /// Full screen visualiser: the window goes full screen too (and back to how it was after).
 fn window_fullscreen() {
     // Headless test runs have no real window to make full screen.
-    if std::env::var_os("SKYLARK_SILENT").is_some() {
+    if std::env::var_os("BLACKBIRD_SILENT").is_some() {
         return;
     }
     let ui = app().ui();
@@ -266,7 +266,7 @@ fn ensure_timer() {
     let ui = app().ui();
     if !np && !amb {
         TIMER.with(|t| t.stop());
-        skylark_core::player::UI_VIZ.store(false, std::sync::atomic::Ordering::Relaxed);
+        blackbird_core::player::UI_VIZ.store(false, std::sync::atomic::Ordering::Relaxed);
         return;
     }
     let focused = ui.global::<Win>().get_focused();
@@ -652,7 +652,7 @@ fn backdrop(px: &SharedPixelBuffer<Rgba8Pixel>) -> SharedPixelBuffer<Rgba8Pixel>
 // ---------------------------------------------------------------- lyrics
 
 fn offsets() -> BTreeMap<String, f64> {
-    crate::prefs::get_json("skylark-lyric-offsets").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    crate::prefs::get_json("blackbird-lyric-offsets").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
 fn lyrics_load(refresh: bool) {
@@ -673,7 +673,7 @@ fn lyrics_load(refresh: bool) {
     if !refresh && with(|s| s.ly_for == id && (s.ly.is_some() || s.ly_loading)) {
         return;
     }
-    let online = crate::prefs::get_or("skylark-lyrics-online", "on") != "off";
+    let online = crate::prefs::get_or("blackbird-lyrics-online", "on") != "off";
     let off = offsets().get(&id).copied().unwrap_or(0.0);
     with(|s| {
         s.ly_for = id.clone();
@@ -686,7 +686,7 @@ fn lyrics_load(refresh: bool) {
     v.set_ly_lines(model(vec![]));
     v.set_ly_cur(-1);
     show_offset();
-    let Ok(song) = serde_json::from_value::<skylark_core::player::Song>(song) else { return };
+    let Ok(song) = serde_json::from_value::<blackbird_core::player::Song>(song) else { return };
     let core = app().core().clone();
     spawn(async move { cmd::lyrics(&core, song, online, Some(refresh)).await.map(|l| serde_json::to_value(l).unwrap_or(Value::Null)) }, move |r| {
         if with(|s| s.ly_for != id) {
@@ -797,8 +797,8 @@ pub fn set_ambient(on: bool) {
 
 pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     // The UI computes its own spectrum (only while a visualiser shows); the engine needn't.
-    skylark_core::player::UI_VIZ.store(false, std::sync::atomic::Ordering::Relaxed);
-    let ambient = crate::prefs::get_or("skylark-ambient", "on") != "off";
+    blackbird_core::player::UI_VIZ.store(false, std::sync::atomic::Ordering::Relaxed);
+    let ambient = crate::prefs::get_or("blackbird-ambient", "on") != "off";
     ST.with(|s| {
         *s.borrow_mut() = Some(St {
             cfg: load_cfg(),
@@ -836,7 +836,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     v.set_lamps(model(
         viz::LAMPS.iter().map(|(n, w, l)| LampItem { name: (*n).into(), wax: super::util::color(w).unwrap_or_default(), liquid: super::util::color(l).unwrap_or_default() }).collect(),
     ));
-    v.set_side(crate::prefs::get("skylark-np-side").unwrap_or_else(|| "lyrics".into()).into());
+    v.set_side(crate::prefs::get("blackbird-np-side").unwrap_or_else(|| "lyrics".into()).into());
     show_cfg();
 
     let first = serde_json::to_value(ctx.core.player_view()).unwrap_or(Value::Null);
@@ -909,7 +909,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     });
     v.on_reset(|| {
         with(|s| s.cfg = Cfg::default());
-        crate::prefs::set("skylark-viz-cfg", "null");
+        crate::prefs::set("blackbird-viz-cfg", "null");
         show_cfg();
     });
     v.on_surface(|id, w, h, cx, cy, cw| {
@@ -941,7 +941,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         ensure_timer();
     });
     v.on_set_side(|side| {
-        crate::prefs::set("skylark-np-side", side.as_str());
+        crate::prefs::set("blackbird-np-side", side.as_str());
         let ui = app().ui();
         ui.global::<Viz>().set_side(side.clone());
         if side == "lyrics" {
@@ -984,7 +984,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         } else {
             all.remove(&id);
         }
-        crate::prefs::set_json("skylark-lyric-offsets", &serde_json::to_value(all).unwrap_or(Value::Null));
+        crate::prefs::set_json("blackbird-lyric-offsets", &serde_json::to_value(all).unwrap_or(Value::Null));
         show_offset();
     });
     v.on_ly_reset_offset(|| {
@@ -994,7 +994,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         }
     });
     v.on_ly_set_online(|on| {
-        crate::prefs::set("skylark-lyrics-online", if on { "on" } else { "off" });
+        crate::prefs::set("blackbird-lyrics-online", if on { "on" } else { "off" });
         app().ui().global::<Viz>().set_ly_online(on);
         lyrics_load(true);
     });
