@@ -626,9 +626,7 @@ impl LavaLamp {
         }
         let slope = r as f32 * 0.9;
         // The light: the bulb under the lamp, shining up through the wax (thick wax glows, thin
-        // edges let it through and catch it at the rim), and a soft highlight from the room.
-        let kn = (0.45f32 * 0.45 + 0.7 * 0.7 + 1.0).sqrt();
-        let (kx, ky, kz) = (-0.45 / kn, -0.7 / kn, 1.0 / kn);
+        // edges let it through and catch it at the rim). No highlight: wax in a lamp has no sheen.
         let bn = (0.9f32 * 0.9 + 0.44 * 0.44).sqrt();
         let (by, bz) = (0.9 / bn, 0.44 / bn);
         // Deep, saturated wax at the edges; the hot core is the lighter, warmer colour.
@@ -688,10 +686,9 @@ impl LavaLamp {
                     continue;
                 }
                 let h = sample(hgt, fx, fy);
-                let mut nx = sample(ghx, fx, fy) * 2.0 * slope;
+                let nx = sample(ghx, fx, fy) * 2.0 * slope;
                 let mut ny = sample(ghy, fx, fy) * 2.0 * slope;
                 let inv = 1.0 / (nx * nx + ny * ny + 1.0).sqrt();
-                nx *= inv;
                 ny *= inv;
                 let nz = inv;
                 // How thick the wax is here (0 at the edge).
@@ -701,14 +698,12 @@ impl LavaLamp {
                 let under = (ny * by + nz * bz).max(0.0);
                 // Rim: the bulb's light scattering out through the thin edge.
                 let rim = (1.0 - nz).powf(1.6);
-                let key = (nx * kx + ny * ky + nz * kz).max(0.0);
-                let spec = key.powi(18) * 0.28;
                 let heat = (thick * 0.75 + under * bulb * 0.5).min(1.0);
                 let lit = 0.5 + 0.55 * bulb + 0.25 * under;
                 for c in 0..3 {
                     let base = deep[c] + (wax[c] - deep[c]) * (0.35 + 0.65 * thick);
                     let hot = base + (core[c] - base) * heat * 0.8;
-                    let v = hot * lit + core[c] * rim * bulb * 0.55 + 255.0 * spec;
+                    let v = hot * lit + core[c] * rim * bulb * 0.55;
                     // Premultiplied.
                     row[p + c] = (v.min(255.0) * alpha) as u8;
                 }

@@ -147,7 +147,7 @@ interface is React in a Tauri webview.
 
 ## Install
 
-Downloads are on the [releases page](https://github.com/cakelesscoder/deckify/releases).
+Downloads are on the [releases page](https://github.com/cakelesscoder/blackbird/releases).
 None of the builds are signed.
 
 **Linux (x86_64):** `blackbird-X.Y.Z-linux-x86_64.tar.gz`
@@ -265,7 +265,7 @@ app's data and config folders on your computer.
 
 Blackbird is free. If it's become part of how you listen or mix, you can
 [buy me a coffee](https://buymeacoffee.com/cakelesscoder). Bug reports and feature ideas in
-[Issues](https://github.com/cakelesscoder/deckify/issues) help just as much.
+[Issues](https://github.com/cakelesscoder/blackbird/issues) help just as much.
 
 ## License
 

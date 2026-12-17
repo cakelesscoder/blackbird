@@ -239,6 +239,13 @@ component VizPop inherits Rectangle {
             Tick { text: "Spin record"; acc: root.acc; checked: Viz.spin; toggled(v) => { Viz.set-bool("spin", v); } }
             Rectangle { }
         }
+        Tick { text: "Lava lamp (experimental)"; acc: root.acc; checked: Viz.lava-on; toggled(v) => { Viz.set-bool("lava", v); } }
+        if Viz.lava-on: Text {
+            text: "Not very good yet: it can look jittery and flat. Adds Lava lamp to the classic styles.";
+            color: Theme.text-faint;
+            font-size: Theme.fs-tiny;
+            wrap: word-wrap;
+        }
         HorizontalLayout {
             alignment: start;
             Btn { small: true; text: "Reset"; clicked => { Viz.reset(); } }

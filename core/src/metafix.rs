@@ -314,7 +314,7 @@ fn http() -> &'static reqwest::Client {
     static C: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()
-            .user_agent(concat!("Blackbird/", env!("CARGO_PKG_VERSION"), " ( https://github.com/cakelesscoder/deckify )"))
+            .user_agent(concat!("Blackbird/", env!("CARGO_PKG_VERSION"), " ( https://github.com/cakelesscoder/blackbird )"))
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .build()
