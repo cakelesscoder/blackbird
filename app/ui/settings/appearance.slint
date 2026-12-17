@@ -119,7 +119,7 @@ export component AppearanceCard inherits SetCard {
         spacing: 12px;
         if ThemeConfig.wal-error != "": Callout { error: true; text: ThemeConfig.wal-error; }
         if ThemeConfig.wal-error == "": SetNote {
-            text: "Following ~/.cache/wal/colors.json. Re-run wal and Skylark follows within a few seconds.";
+            text: "Following ~/.cache/wal/colors.json. Re-run wal and Blackbird follows within a few seconds.";
         }
         if ThemeConfig.wal-error == "": SetRow {
             label: "Accent";
@@ -247,7 +247,7 @@ export component AppearanceCard inherits SetCard {
 
     if !Settings.is-mac: SetCheck {
         text: "See-through window";
-        hint: "Show the real desktop behind Skylark (your compositor can blur it).";
+        hint: "Show the real desktop behind Blackbird (your compositor can blur it).";
         checked: ThemeConfig.see-through;
         enabled: ThemeConfig.see-through-supported;
         toggled(v) => {
@@ -302,10 +302,10 @@ export component AppearanceCard inherits SetCard {
             released(v) => { Settings.set-num("niri-strength", v); }
         }
         if Settings.niri-available: SetNote {
-            text: "Blur is done by niri, in ~/.config/niri/skylark.kdl. niri has one blur strength for every window, so the strength also changes other apps' blur.";
+            text: "Blur is done by niri, in ~/.config/niri/blackbird.kdl. niri has one blur strength for every window, so the strength also changes other apps' blur.";
         }
         if !Settings.niri-available: SetNote {
-            text: "To blur what's behind the window, use your desktop's blur setting for the app \"skylark\".";
+            text: "To blur what's behind the window, use your desktop's blur setting for the app \"blackbird\".";
         }
         if ThemeConfig.niri-note != "": SetNote { text: ThemeConfig.niri-note; }
     }

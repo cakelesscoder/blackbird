@@ -21,9 +21,9 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
-use skylark_core::audio::engine::{DeckSnapshot, EngineSnapshot};
-use skylark_core::commands as cmd;
-use skylark_core::player::{MixOverride, Song};
+use blackbird_core::audio::engine::{DeckSnapshot, EngineSnapshot};
+use blackbird_core::commands as cmd;
+use blackbird_core::player::{MixOverride, Song};
 
 use crate::ctx::Ctx;
 use crate::{AppWindow, DeckCtl, DeckInfo, Dj, DjRow, MixMark, Nav, PadUi, StemUi, WheelCell, Win};
@@ -180,20 +180,20 @@ fn ask(_st: &Shared, title: &str, message: &str, ok: &str, then: impl FnOnce(boo
 }
 
 /// Run `f` off the UI thread; `done` gets its result back on the UI thread.
-fn bg<T: Send + 'static>(ctx: &Arc<Ctx>, f: impl FnOnce(&Arc<skylark_core::player::Core>) -> T + Send + 'static, done: impl FnOnce(T) + Send + 'static) {
+fn bg<T: Send + 'static>(ctx: &Arc<Ctx>, f: impl FnOnce(&Arc<blackbird_core::player::Core>) -> T + Send + 'static, done: impl FnOnce(T) + Send + 'static) {
     let core = ctx.core.clone();
-    skylark_core::host::async_runtime::spawn_blocking(move || {
+    blackbird_core::host::async_runtime::spawn_blocking(move || {
         let r = f(&core);
         let _ = slint::invoke_from_event_loop(move || done(r));
     });
 }
 
 /// Like `bg`, but `done` may hold UI-thread things (it stays on this thread until called).
-fn bg_ui<T: Send + 'static>(ctx: &Arc<Ctx>, f: impl FnOnce(&Arc<skylark_core::player::Core>) -> T + Send + 'static, done: impl FnOnce(T) + 'static) {
+fn bg_ui<T: Send + 'static>(ctx: &Arc<Ctx>, f: impl FnOnce(&Arc<blackbird_core::player::Core>) -> T + Send + 'static, done: impl FnOnce(T) + 'static) {
     let cell: Rc<RefCell<Option<Box<dyn FnOnce(T)>>>> = Rc::new(RefCell::new(Some(Box::new(done))));
     let cb = SendCell(cell);
     let core = ctx.core.clone();
-    skylark_core::host::async_runtime::spawn_blocking(move || {
+    blackbird_core::host::async_runtime::spawn_blocking(move || {
         let r = f(&core);
         let _ = slint::invoke_from_event_loop(move || {
             let cb = cb;
@@ -327,26 +327,26 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
 fn load_prefs(ui: &AppWindow, st: &Shared) {
     use crate::prefs;
     let g = ui.global::<Dj>();
-    g.set_layout(if prefs::get_or("skylark-dj-layout", "full") == "simple" { "simple" } else { "full" }.into());
-    g.set_coach(prefs::get_or("skylark-coach", "on") != "off");
-    g.set_scrub_link(prefs::get_or("skylark-scrub-link", "0") == "1");
-    let more = prefs::get("skylark-mx-more");
+    g.set_layout(if prefs::get_or("blackbird-dj-layout", "full") == "simple" { "simple" } else { "full" }.into());
+    g.set_coach(prefs::get_or("blackbird-coach", "on") != "off");
+    g.set_scrub_link(prefs::get_or("blackbird-scrub-link", "0") == "1");
+    let more = prefs::get("blackbird-mx-more");
     g.set_mx_more_set(more.is_some());
     g.set_mx_more(more.as_deref() == Some("1"));
-    let pm = |d: usize| match prefs::get_or(&format!("skylark-padmode-{d}"), "cues").as_str() {
+    let pm = |d: usize| match prefs::get_or(&format!("blackbird-padmode-{d}"), "cues").as_str() {
         "loop" => 1,
         "sampler" => 2,
         _ => 0,
     };
     g.set_pad_mode(ModelRc::from(Rc::new(VecModel::from(vec![pm(0), pm(1)]))));
-    let bars = prefs::get_or("skylark-mix-bars", "16").parse::<i32>().ok().filter(|b| [4, 8, 16, 32].contains(b)).unwrap_or(16);
+    let bars = prefs::get_or("blackbird-mix-bars", "16").parse::<i32>().ok().filter(|b| [4, 8, 16, 32].contains(b)).unwrap_or(16);
     g.set_mix_bars(bars);
-    let style = prefs::get_or("skylark-mix-style2", "auto");
+    let style = prefs::get_or("blackbird-mix-style2", "auto");
     g.set_mix_style(if ["auto", "bass", "fade", "filter", "stems"].contains(&style.as_str()) { style } else { "auto".into() }.into());
     // The sampler bank on screen and quantise (the engine starts with them at 0).
     let s = st.borrow();
-    let bank = prefs::get_or("skylark-pad-bank", "0").parse::<usize>().unwrap_or(0).min(3);
-    let quant = prefs::get_or("skylark-pad-quant", "0").parse::<u32>().unwrap_or(0);
+    let bank = prefs::get_or("blackbird-pad-bank", "0").parse::<usize>().unwrap_or(0).min(3);
+    let quant = prefs::get_or("blackbird-pad-quant", "0").parse::<u32>().unwrap_or(0);
     cmd::pad_bank(&s.ctx.core, bank);
     cmd::pad_quant(&s.ctx.core, quant);
     g.set_bank(bank as i32);
@@ -445,6 +445,7 @@ fn on_player(st: &Shared, v: Value) {
     g.set_auto(b("auto"));
     g.set_active(s.active() as i32);
     g.set_stems_auto(b("stems_auto"));
+    g.set_stems_battery(b("on_battery"));
     g.set_restore_tempo(s.pv.get("restore_tempo").and_then(|x| x.as_bool()).unwrap_or(true));
     g.set_mix_cue(s.pv.get("mix_cue").and_then(|x| x.as_i64()).unwrap_or(0) as i32);
     let model = s.pv.get("stems_model").and_then(|x| x.as_str()).map(|m| match m {
@@ -1639,7 +1640,7 @@ fn ensure_stem_model(st: &Shared, then: impl FnOnce() + 'static) {
             let app = core.app.clone();
             let cell = SendCell(Some(Box::new(then) as Box<dyn FnOnce()>));
             let st_cell = SendCell(st3);
-            skylark_core::host::async_runtime::spawn(async move {
+            blackbird_core::host::async_runtime::spawn(async move {
                 let r = cmd::stems_download_model(&core, app, String::new()).await;
                 let _ = slint::invoke_from_event_loop(move || {
                     let (mut cell, st_cell) = (cell, st_cell);
@@ -1705,7 +1706,7 @@ fn search(st: &Shared, q: String) {
                 p.insert("songCount".to_string(), json!(100));
                 p.insert("artistCount".to_string(), json!(0));
                 p.insert("albumCount".to_string(), json!(0));
-                let r = skylark_core::host::async_runtime::block_on(cmd::api(core, "search3".into(), Some(p)));
+                let r = blackbird_core::host::async_runtime::block_on(cmd::api(core, "search3".into(), Some(p)));
                 let songs = |v: &Value| -> Option<Vec<Value>> {
                     let sr = v.get("searchResult3").or_else(|| v.get("subsonic-response").and_then(|x| x.get("searchResult3")))?;
                     Some(sr.get("song").and_then(|x| x.as_array()).cloned().unwrap_or_default())
@@ -1782,33 +1783,33 @@ fn callbacks(ui: &AppWindow, st: &Shared) {
     }
     // ---- view ----
     on!(on_set_layout, |st, core, l: SharedString| {
-        crate::prefs::set("skylark-dj-layout", l.as_str());
+        crate::prefs::set("blackbird-dj-layout", l.as_str());
         if let Some(ui) = st.borrow().ui() {
             ui.global::<Dj>().set_layout(l);
         }
         st.borrow_mut().waves.iter_mut().for_each(|w| w.lane_key.clear());
     });
     on!(on_set_coach, |st, core, on: bool| {
-        crate::prefs::set("skylark-coach", if on { "on" } else { "off" });
+        crate::prefs::set("blackbird-coach", if on { "on" } else { "off" });
         if let Some(ui) = st.borrow().ui() {
             ui.global::<Dj>().set_coach(on);
         }
     });
     on!(on_set_scrub_link, |st, core, on: bool| {
-        crate::prefs::set("skylark-scrub-link", if on { "1" } else { "0" });
+        crate::prefs::set("blackbird-scrub-link", if on { "1" } else { "0" });
         if let Some(ui) = st.borrow().ui() {
             ui.global::<Dj>().set_scrub_link(on);
         }
     });
     on!(on_set_mx_more, |st, core, on: bool| {
-        crate::prefs::set("skylark-mx-more", if on { "1" } else { "0" });
+        crate::prefs::set("blackbird-mx-more", if on { "1" } else { "0" });
         if let Some(ui) = st.borrow().ui() {
             ui.global::<Dj>().set_mx_more(on);
             ui.global::<Dj>().set_mx_more_set(true);
         }
     });
     on!(on_set_pad_mode, |st, core, d: i32, m: i32| {
-        crate::prefs::set(&format!("skylark-padmode-{d}"), ["cues", "loop", "sampler"][m.clamp(0, 2) as usize]);
+        crate::prefs::set(&format!("blackbird-padmode-{d}"), ["cues", "loop", "sampler"][m.clamp(0, 2) as usize]);
         if let Some(ui) = st.borrow().ui() {
             ui.global::<Dj>().get_pad_mode().set_row_data(d as usize, m);
         }
@@ -1852,6 +1853,7 @@ fn callbacks(ui: &AppWindow, st: &Shared) {
         let _ = cmd::deck_seek(core, d as usize, f as f64 * dur, Some(q));
     });
     on!(on_hotcue, |st, core, d: i32, n: i32, a: SharedString| { let _ = cmd::deck_hotcue(core, d as usize, n as usize, Some(a.to_string())); });
+    on!(on_deck_reset, |st, core, d: i32| { let _ = cmd::deck_reset(core, d as usize); });
     on!(on_deck_loop, |st, core, d: i32, a: SharedString, b: f32| { let _ = cmd::deck_loop(core, d as usize, a.to_string(), Some(b as f64)); });
     on!(on_grid, |st, core, d: i32, a: SharedString, v: f32| {
         if let Err(e) = cmd::deck_grid(core, d as usize, a.to_string(), Some(v as f64)) {
@@ -1997,13 +1999,13 @@ fn callbacks(ui: &AppWindow, st: &Shared) {
     });
     on!(on_mix_cancel, |st, core| { cmd::mix_cancel(core); });
     on!(on_set_mix_bars, |st, core, b: i32| {
-        crate::prefs::set("skylark-mix-bars", b.to_string());
+        crate::prefs::set("blackbird-mix-bars", b.to_string());
         if let Some(ui) = st.borrow().ui() {
             ui.global::<Dj>().set_mix_bars(b);
         }
     });
     on!(on_set_mix_style, |st, core, m: SharedString| {
-        crate::prefs::set("skylark-mix-style2", m.as_str());
+        crate::prefs::set("blackbird-mix-style2", m.as_str());
         if let Some(ui) = st.borrow().ui() {
             ui.global::<Dj>().set_mix_style(m);
         }
@@ -2026,9 +2028,9 @@ fn callbacks(ui: &AppWindow, st: &Shared) {
     });
     on!(on_set_cue_mode, |st, core, split: bool, v: f32| { cmd::set_cue_mode(core, split, v); });
     on!(on_set_mix_cue, |st, core, n: i32| {
-        let n = if n < 0 { crate::prefs::get_or("skylark-cue-mix", "2").parse::<i32>().unwrap_or(2).clamp(1, 8) } else { n };
+        let n = if n < 0 { crate::prefs::get_or("blackbird-cue-mix", "2").parse::<i32>().unwrap_or(2).clamp(1, 8) } else { n };
         if n > 0 {
-            crate::prefs::set("skylark-cue-mix", n.to_string());
+            crate::prefs::set("blackbird-cue-mix", n.to_string());
         }
         cmd::set_mix_cue(core, n as u8);
     });
@@ -2099,14 +2101,14 @@ fn callbacks(ui: &AppWindow, st: &Shared) {
     on!(on_pad_press, |st, core, p: i32| { cmd::pad_trigger(core, p as usize); });
     on!(on_pad_release, |st, core, p: i32| { cmd::pad_release(core, p as usize); });
     on!(on_set_bank, |st, core, b: i32| {
-        crate::prefs::set("skylark-pad-bank", b.to_string());
+        crate::prefs::set("blackbird-pad-bank", b.to_string());
         cmd::pad_bank(core, b as usize);
         if let Some(ui) = st.borrow().ui() {
             ui.global::<Dj>().set_bank(b);
         }
     });
     on!(on_set_quant, |st, core, q: i32| {
-        crate::prefs::set("skylark-pad-quant", q.to_string());
+        crate::prefs::set("blackbird-pad-quant", q.to_string());
         cmd::pad_quant(core, q as u32);
     });
     on!(on_pads_stop, |st, core| { cmd::pads_stop(core); });

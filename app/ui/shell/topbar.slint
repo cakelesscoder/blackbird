@@ -107,7 +107,7 @@ export component TopBar inherits Rectangle {
                 icon: Ui.offline-forced ? "plane" : "wifi-off";
                 text: Ui.offline-forced ? "Offline mode" : "Offline";
                 strong: Ui.offline-forced;
-                tip: Ui.offline-forced ? "Offline mode: only downloads play. Turn it off on the Downloads page" : "Can't reach your server: playing downloads only. Skylark reconnects by itself";
+                tip: Ui.offline-forced ? "Offline mode: only downloads play. Turn it off on the Downloads page" : "Can't reach your server: playing downloads only. Blackbird reconnects by itself";
                 clicked => { Nav.navigate("downloads"); }
             }
         }
@@ -125,7 +125,7 @@ export component TopBar inherits Rectangle {
             Pill {
                 text: "Update to " + Ui.update-version;
                 strong: true;
-                tip: "A new version of Skylark is ready to install";
+                tip: "A new version of Blackbird is ready to install";
                 clicked => { Ui.open-update(); }
             }
         }

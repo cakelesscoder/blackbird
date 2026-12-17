@@ -147,13 +147,27 @@ component BpmReadout inherits Rectangle {
     in property <length> big: Theme.fs * 1.55;
     property <DeckInfo> info: Dj.info[deck];
     property <DeckCtl> ctl: Dj.ctl[deck];
-    preferred-width: max(bt.preferred-width, 40px);
+    // Fixed width sized for the widest reading ("000.0", bold italic),
+    // so the deck header doesn't shift as the tempo changes, and the
+    // italic overhang of the last digit isn't clipped.
+    property <length> w: max(sizer.preferred-width + 6px, 40px);
+    min-width: self.w;
+    max-width: self.w;
+    preferred-width: self.w;
     preferred-height: bt.preferred-height + bs.preferred-height;
+    sizer := Text {
+        visible: false;
+        text: "000.0";
+        font-size: root.big;
+        font-weight: 700;
+        font-italic: true;
+    }
     VerticalLayout {
         alignment: start;
         spacing: -2px;
+        padding-right: 3px;
         bt := Text {
-            text: info.bpm > 0 ? Math.round(info.bpm * ctl.rate * 10) / 10 : info.loaded ? "…" : "-";
+            text: info.bpm > 0 ? (info.bpm * ctl.rate).to-fixed(1) : info.loaded ? "…" : "-";
             font-size: root.big;
             font-weight: 700;
             horizontal-alignment: right;
@@ -900,11 +914,11 @@ export component StemStrip inherits Rectangle {
             height: 24px;
             radius: 6px;
             pad-x: 9px;
-            text: "Auto";
+            text: Dj.stems-auto && Dj.stems-battery ? "Auto · on battery" : "Auto";
             font-size: Theme.fs-tiny;
             weight: 750;
-            on: Dj.stems-auto;
-            tip: Dj.stems-auto ? "Auto: every track loaded onto a deck is separated in the background. Click to turn off." : "Separate every track loaded onto a deck automatically, in the background";
+            on: Dj.stems-auto && !Dj.stems-battery;
+            tip: Dj.stems-auto && Dj.stems-battery ? "Auto is waiting: it doesn't separate on battery power, as that flattens the battery and slows everything down. It starts as soon as the charger is in. Click Separate stems to do this track now, or click here to turn Auto off." : Dj.stems-auto ? "Auto: every track loaded onto a deck is separated in the background. Click to turn off." : "Separate every track loaded onto a deck automatically, in the background";
             clicked => { Dj.stems-auto-toggle(); }
         }
     }
@@ -980,56 +994,101 @@ component JogWheel inherits Rectangle {
     property <DeckInfo> info: Dj.info[deck];
     property <float> pos: deck == 0 ? Dj.pos-a : Dj.pos-b;
     property <bool> touch: ta.pressed || Dj.ctl[deck].scratching || (Dj.scrubbing-both && info.loaded);
+    property <bool> playing: Dj.ctl[deck].playing;
     property <color> dcol: Theme.deck-color(deck);
+    // 33⅓ rpm: one turn every 1.8 s of track time.
+    property <angle> spin: Math.mod(root.pos / 1.8 * 360, 360) * 1deg;
     property <angle> last;
     border-radius: self.width / 2;
-    background: Theme.panel-3.darker(0.3);
-    border-width: 2px;
-    border-color: touch ? dcol : Theme.border;
-    drop-shadow-blur: touch ? 18px : 18px;
-    drop-shadow-color: touch ? dcol.with-alpha(0.25) : #00000059;
-    drop-shadow-offset-y: touch ? 0 : 6px;
-    opacity: info.loaded ? 1 : 0.5;
+    // The platter's rim: brushed metal, lit from the top left.
+    background: @conic-gradient(#3a3d44 0deg, #6b6f78 45deg, #2b2d33 120deg, #50535b 200deg, #25272c 280deg, #3a3d44 360deg);
+    drop-shadow-blur: touch ? 22px : 16px;
+    drop-shadow-color: touch ? dcol.with-alpha(0.35) : #00000070;
+    drop-shadow-offset-y: touch ? 0 : 5px;
+    animate drop-shadow-blur, drop-shadow-color { duration: 140ms; }
+    opacity: info.loaded ? 1 : 0.55;
+    transform-scale: ta.pressed ? 0.985 : 1;
+    animate transform-scale { duration: 90ms; }
+    // Strobe dots round the rim, turning with the record: they read as still at the track's
+    // own speed and drift when it's pitched, like a turntable's.
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        transform-rotation: root.spin;
+        for k in 32: Rectangle {
+            property <angle> a: k * 360deg / 32;
+            property <length> r: root.width / 2 - max(3px, root.width * 0.028);
+            width: max(2.5px, root.width * 0.018);
+            height: self.width;
+            border-radius: self.width / 2;
+            x: root.width / 2 + self.r * Math.cos(self.a) - self.width / 2;
+            y: root.height / 2 + self.r * Math.sin(self.a) - self.height / 2;
+            background: Math.mod(k, 8) == 0 ? root.dcol : #ffffff40;
+        }
+    }
+    // The record.
     Rectangle {
         width: parent.width * 0.88;
         height: self.width;
         border-radius: self.width / 2;
-        background: Theme.panel-solid.darker(0.3);
-        // Grooves.
-        for k in 6: Rectangle {
-            width: parent.width * (0.95 - k * 0.09);
+        background: @radial-gradient(circle, #1b1c20 0%, #0c0c0e 55%, #141417 92%, #050506 100%);
+        border-width: touch ? 2px : 1px;
+        border-color: touch ? root.dcol : #00000099;
+        animate border-color { duration: 140ms; }
+        // Grooves: bands of slightly different shine, with the run-out near the label.
+        for k in 9: Rectangle {
+            width: parent.width * (0.96 - k * 0.058);
             height: self.width;
             border-radius: self.width / 2;
             border-width: 1px;
-            border-color: #ffffff09;
+            border-color: Math.mod(k, 3) == 0 ? #ffffff14 : #ffffff08;
         }
-        // The spinning part: label and mark.
+        // Light catching the vinyl. It stays put while the record turns under it.
         Rectangle {
             width: parent.width;
             height: parent.height;
-            transform-rotation: Math.mod(root.pos / 1.8 * 360, 360) * 1deg;
+            border-radius: self.width / 2;
+            background: @conic-gradient(#ffffff00 0deg, #ffffff16 30deg, #ffffff00 70deg, #ffffff00 180deg, #ffffff10 210deg, #ffffff00 250deg, #ffffff00 360deg);
+        }
+        // The turning part: label and cue mark.
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            transform-rotation: root.spin;
             Rectangle {
-                width: parent.width * 0.42;
+                width: parent.width * 0.44;
                 height: self.width;
                 border-radius: self.width / 2;
-                background: Theme.panel-3;
+                background: root.dcol.mix(#1a1a1d, 0.35);
                 clip: true;
                 border-width: 2px;
-                border-color: #00000066;
+                border-color: #000000aa;
                 if root.info.has-cover: Image {
                     width: parent.width;
                     height: parent.height;
                     source: root.info.cover;
                     image-fit: cover;
                 }
+                // Spindle.
+                Rectangle {
+                    width: max(5px, parent.width * 0.09);
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: @radial-gradient(circle, #e6e6ea 0%, #8a8c93 70%, #3a3b40 100%);
+                    drop-shadow-blur: 3px;
+                    drop-shadow-color: #00000099;
+                }
             }
+            // Cue mark from the label to the edge.
             Rectangle {
-                x: (parent.width - 3px) / 2;
-                y: parent.height * 0.03;
-                width: 3px;
-                height: parent.height * 0.22;
-                border-radius: 1.5px;
+                x: (parent.width - self.width) / 2;
+                y: parent.height * 0.025;
+                width: max(3px, parent.width * 0.022);
+                height: parent.height * 0.25;
+                border-radius: self.width / 2;
                 background: root.dcol;
+                drop-shadow-blur: 6px;
+                drop-shadow-color: root.dcol.with-alpha(root.playing ? 0.7 : 0.3);
             }
         }
     }
@@ -1396,10 +1455,27 @@ export component DeckPanel inherits Rectangle {
                         }
                     }
                 }
+                Row {
+                    DeckBtn {
+                        colspan: 2;
+                        height: 22px * root.mx;
+                        text: "RESET";
+                        font-size: Theme.fs-tiny * 0.9;
+                        // Lights up while anything is on: a loop, EQ, filter, echo, reverb, a stem out.
+                        property <bool> busy: root.ctl.loop-on || root.ctl.loop-in-on
+                            || abs(root.ctl.hi - 0.5) > 0.01 || abs(root.ctl.mid - 0.5) > 0.01 || abs(root.ctl.low - 0.5) > 0.01
+                            || abs(root.ctl.filter - 0.5) > 0.01 || root.ctl.echo > 0.01 || root.ctl.reverb > 0.01
+                            || root.ctl.stem-gain[0] < 0.99 || root.ctl.stem-gain[1] < 0.99 || root.ctl.stem-gain[2] < 0.99 || root.ctl.stem-gain[3] < 0.99;
+                        fg: self.busy ? root.dcol : Theme.text-faint;
+                        enabled: root.info.loaded && self.busy;
+                        tip: "Reset: drop every effect, loop and EQ cut on this deck, and bring all stems back in. Tempo, sync and levels stay as they are.";
+                        clicked => { Dj.deck-reset(root.deck); }
+                    }
+                }
             }
             if !root.compact: JogWheel {
                 deck: root.deck;
-                width: clamp(root.avail - 124px * root.mx - 60px, 84px * root.mx, 150px * root.mx);
+                width: clamp(root.avail - 124px * root.mx - 60px, 92px * root.mx, 180px * root.mx);
                 height: self.width;
             }
             TempoControl {

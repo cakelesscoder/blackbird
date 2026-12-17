@@ -12,7 +12,7 @@ use std::sync::Arc;
 use parking_lot::{Condvar, Mutex};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-use skylark_core::player::Core;
+use blackbird_core::player::Core;
 
 /// Memory cache budget for decoded covers.
 const CACHE_BYTES: usize = 40 << 20;
@@ -144,7 +144,7 @@ fn worker(core: Arc<Core>, jobs: Arc<(Mutex<VecDeque<Key>>, Condvar)>) {
 
 fn disk_path(id: &str, size: u32) -> PathBuf {
     let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-    skylark_core::config::cache_dir().join("thumbs").join(format!("{safe}_{size}.jpg"))
+    blackbird_core::config::cache_dir().join("thumbs").join(format!("{safe}_{size}.jpg"))
 }
 
 fn fetch(core: &Core, client: &reqwest::blocking::Client, id: &str, size: u32) -> Option<(SharedPixelBuffer<Rgba8Pixel>, usize)> {
@@ -153,10 +153,10 @@ fn fetch(core: &Core, client: &reqwest::blocking::Client, id: &str, size: u32) -
         image::load_from_memory(&bytes).ok()?
     } else {
         let raw = if id.starts_with("la-") {
-            skylark_core::cover_bytes(core, id).map(|(b, _)| b)
+            blackbird_core::cover_bytes(core, id).map(|(b, _)| b)
         } else {
-            skylark_core::cover_bytes(core, &format!("dl/{id}")).or_else(|| -> Option<(Vec<u8>, String)> {
-                if skylark_core::netstate::is_offline() {
+            blackbird_core::cover_bytes(core, &format!("dl/{id}")).or_else(|| -> Option<(Vec<u8>, String)> {
+                if blackbird_core::netstate::is_offline() {
                     return None;
                 }
                 let url = core.api.read().as_ref()?.cover_url(id, size);

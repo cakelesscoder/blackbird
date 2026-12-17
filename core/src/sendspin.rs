@@ -77,7 +77,7 @@ pub(crate) fn session(core: &Arc<Core>, dev: &Device, base: &crate::share::Runni
     let host = base.origin.trim_start_matches("http://").rsplit_once(':').map(|(h, _)| h.to_string()).context("no address")?;
     // The receiver connects from whichever address it likes (a TV found over IPv6 still dials
     // our IPv4 URL), so it proves who it is with a one-off player id sent over the Cast channel.
-    let player_id = format!("skylark-{}", secret());
+    let player_id = format!("blackbird-{}", secret());
     let srv = serve(core, &host, lead(core), Some(player_id.clone()))?;
     let mut ch = Channel::connect(dev)?;
     ch.send(NS_CONN, "receiver-0", json!({"type": "CONNECT"}))?;
@@ -235,7 +235,7 @@ pub(crate) fn debug(core: &Arc<Core>, on: bool, lead_secs: Option<f32>) -> anyho
     }
     let base = crate::share::ensure_server(core)?;
     let host = base.origin.trim_start_matches("http://").rsplit_once(':').map(|(h, _)| h.to_string()).context("no address")?;
-    let srv = serve(core, &host, lead_secs.unwrap_or(LEAD), Some("skylark-test".into()))?;
+    let srv = serve(core, &host, lead_secs.unwrap_or(LEAD), Some("blackbird-test".into()))?;
     let url = srv.url.clone();
     *s = Some(srv);
     Ok(Some(url))
@@ -369,8 +369,8 @@ fn stream(core: &Arc<Core>, sh: &Shared, ws: &mut Ws, me: u64, hello: String) ->
                     match v["type"].as_str().unwrap_or("") {
                         "client/hello" => {
                             ws.text(&json!({"type": "server/hello", "payload": {
-                                "server_id": "skylark",
-                                "name": format!("Skylark ({})", crate::cast::hostname()),
+                                "server_id": "blackbird",
+                                "name": format!("Blackbird ({})", crate::cast::hostname()),
                                 "version": 1,
                                 "active_roles": ["player@v1", "metadata@v1"],
                                 "connection_reason": "playback",

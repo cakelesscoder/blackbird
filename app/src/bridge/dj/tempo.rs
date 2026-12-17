@@ -15,8 +15,8 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use parking_lot::Mutex;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
-use skylark_core::commands as cmd;
-use skylark_core::player::{Song, TempoCheckSong};
+use blackbird_core::commands as cmd;
+use blackbird_core::player::{Song, TempoCheckSong};
 
 use crate::ctx::Ctx;
 use crate::{AppWindow, Dj, TempoOpt};
@@ -131,7 +131,7 @@ pub fn open(from: Option<Vec<Song>>) {
     let for_list = from.is_some();
     let core = ctx.core.clone();
     let gen = st.borrow().gen;
-    skylark_core::host::async_runtime::spawn(async move {
+    blackbird_core::host::async_runtime::spawn(async move {
         let r = cmd::tempo_check_songs(&core, 40, from).await;
         let _ = slint::invoke_from_event_loop(move || {
             let Some(st) = state() else { return };
@@ -161,7 +161,7 @@ pub fn open(from: Option<Vec<Song>>) {
 }
 
 fn candidates(bpm: f64) -> Vec<(f64, &'static str)> {
-    [(bpm / 2.0, "half"), (bpm * 2.0 / 3.0, "×⅔"), (bpm, "Skylark's reading"), (bpm * 1.5, "×1½"), (bpm * 2.0, "double")].into_iter().filter(|c| c.0 >= 60.0 && c.0 <= 200.0).collect()
+    [(bpm / 2.0, "half"), (bpm * 2.0 / 3.0, "×⅔"), (bpm, "Blackbird's reading"), (bpm * 1.5, "×1½"), (bpm * 2.0, "double")].into_iter().filter(|c| c.0 >= 60.0 && c.0 <= 200.0).collect()
 }
 
 /// Show the current song (fetching its clip, and the next one's).
@@ -234,7 +234,7 @@ fn fetch(st: &Rc<RefCell<State>>, s: &TempoCheckSong, show_it: bool) {
     let core = st.borrow().ctx.core.clone();
     let song = s.song.clone();
     let at = (song.duration.unwrap_or(120.0) * 0.35).max(0.0);
-    skylark_core::host::async_runtime::spawn(async move {
+    blackbird_core::host::async_runtime::spawn(async move {
         let r = cmd::tempo_clip(&core, song, at, CLIP_SECS).await.and_then(|b| decode(&b).ok_or_else(|| "couldn't read the clip".to_string()));
         let _ = slint::invoke_from_event_loop(move || {
             let Some(st) = state() else { return };
@@ -310,7 +310,7 @@ fn start_clip(st: &Rc<RefCell<State>>, c: Clip) {
 }
 
 fn ensure_audio(st: &Rc<RefCell<State>>) {
-    if st.borrow().stream.is_some() || std::env::var_os("SKYLARK_SILENT").is_some() {
+    if st.borrow().stream.is_some() || std::env::var_os("BLACKBIRD_SILENT").is_some() {
         return;
     }
     let play = st.borrow().play.clone();

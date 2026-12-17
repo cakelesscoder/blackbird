@@ -8,11 +8,11 @@ use std::sync::Arc;
 use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
 
-use skylark_core::player::Core;
+use blackbird_core::player::Core;
 
 pub struct Ctx {
     pub core: Arc<Core>,
-    pub peq: Arc<skylark_core::peq::Peq>,
+    pub peq: Arc<blackbird_core::peq::Peq>,
     pub hub: Hub,
     pub covers: crate::covers::Covers,
 }

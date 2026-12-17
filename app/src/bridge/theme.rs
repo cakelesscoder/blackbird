@@ -186,7 +186,7 @@ struct Wal {
 }
 
 fn read_wal() -> Result<Wal, String> {
-    let v = skylark_core::commands::read_pywal()?;
+    let v = blackbird_core::commands::read_pywal()?;
     let get = |p: &str| v.pointer(p).and_then(|x| x.as_str()).and_then(parse);
     let colors: Vec<Rgb> = (0..16).map(|i| get(&format!("/colors/color{i}")).unwrap_or([128.0; 3])).collect();
     Ok(Wal {
@@ -252,7 +252,7 @@ thread_local! {
 }
 
 fn path() -> std::path::PathBuf {
-    skylark_core::config::config_dir().join("theme.json")
+    blackbird_core::config::config_dir().join("theme.json")
 }
 
 fn apply(ui: &AppWindow) {
@@ -322,7 +322,7 @@ fn apply(ui: &AppWindow) {
                 let size = ui.window().size();
                 let weak = ui.as_weak();
                 std::thread::spawn(move || {
-                    let Ok(bytes) = skylark_core::commands::pywal_wallpaper() else { return };
+                    let Ok(bytes) = blackbird_core::commands::pywal_wallpaper() else { return };
                     let Ok(img) = image::load_from_memory(&bytes) else { return };
                     // Blur a small copy (the blur hides the lost detail) and let it scale up.
                     let target = (size.width.max(640) / 4).max(320);
@@ -416,9 +416,9 @@ pub fn accents(ui: &AppWindow) -> (String, String) {
 }
 
 pub fn install(ui: &AppWindow, _ctx: &Arc<Ctx>) {
-    // First run: the old interface's theme ("skylark-theme" in its storage, {"state": {...}}).
-    let settings: ThemeSettings = skylark_core::config::load(&path())
-        .or_else(|| crate::prefs::get_json("skylark-theme").and_then(|v| serde_json::from_value(v["state"].clone()).ok()))
+    // First run: the old interface's theme ("blackbird-theme" in its storage, {"state": {...}}).
+    let settings: ThemeSettings = blackbird_core::config::load(&path())
+        .or_else(|| crate::prefs::get_json("blackbird-theme").and_then(|v| serde_json::from_value(v["state"].clone()).ok()))
         .unwrap_or_default();
     to_ui(ui, &settings);
     let last_see = settings.see_through;
@@ -438,12 +438,12 @@ pub fn install(ui: &AppWindow, _ctx: &Arc<Ctx>) {
                 st.settings = new.clone();
                 old
             });
-            let _ = skylark_core::config::save(&path(), &new);
+            let _ = blackbird_core::config::save(&path(), &new);
             apply(&ui);
             // niri: blur behind the see-through window.
             if old_see != new.see_through || old_blur != new.blur_strength {
                 let mode = if new.see_through { "windows" } else { "off" };
-                let note = skylark_core::appearance::set_niri_blur(mode.into(), new.blur_strength).unwrap_or_else(|e| e);
+                let note = blackbird_core::appearance::set_niri_blur(mode.into(), new.blur_strength).unwrap_or_else(|e| e);
                 ui.global::<ThemeConfig>().set_niri_note(note.into());
             }
         });
@@ -467,7 +467,7 @@ pub fn install(ui: &AppWindow, _ctx: &Arc<Ctx>) {
             if st.settings.source != "pywal" {
                 return false;
             }
-            let now = skylark_core::commands::read_pywal().ok().and_then(|v| v.get("mtime").and_then(|m| m.as_u64()));
+            let now = blackbird_core::commands::read_pywal().ok().and_then(|v| v.get("mtime").and_then(|m| m.as_u64()));
             now.is_some() && now != st.wal.as_ref().map(|w| w.mtime)
         });
         if changed {

@@ -35,7 +35,7 @@ export component StreamingCard inherits SetCard {
     SetNote { text: Settings.download-note; }
     SetCheck {
         text: "Offline mode";
-        hint: "Only downloads play and the library shows what's downloaded; nothing streams. Skylark also switches to this by itself when it can't reach your server.";
+        hint: "Only downloads play and the library shows what's downloaded; nothing streams. Blackbird also switches to this by itself when it can't reach your server.";
         checked: Settings.offline-forced;
         toggled(v) => { Settings.set-bool("offline", v); }
     }
@@ -62,7 +62,7 @@ export component UpdatesCard inherits SetCard {
             alignment: center;
             spacing: 2px;
             Text {
-                text: "Skylark " + (Settings.upd-version == "" ? "…" : Settings.upd-version) + (Settings.upd-up-to-date ? " · up to date" : "");
+                text: "Blackbird " + (Settings.upd-version == "" ? "…" : Settings.upd-version) + (Settings.upd-up-to-date ? " · up to date" : "");
                 color: Theme.text;
             }
             if Settings.upd-checked != "": Text {
@@ -106,7 +106,7 @@ export component UpdatesCard inherits SetCard {
             HorizontalLayout {
                 spacing: 8px;
                 Text {
-                    text: "Skylark " + Settings.upd-latest;
+                    text: "Blackbird " + Settings.upd-latest;
                     font-weight: 700;
                     color: Theme.text;
                     vertical-alignment: center;
@@ -177,7 +177,7 @@ export component UpdatesCard inherits SetCard {
 export component MetaFixCard inherits SetCard {
     title: "Fix metadata";
     icon: "album";
-    intro: "Skylark can look your albums up on MusicBrainz and fix genres, release dates, cover art, names and track numbers in the files on your server, then have Navidrome rescan. It needs to reach the files: choose the folder Navidrome scans, as this computer sees it (the same machine, or a mounted share).";
+    intro: "Blackbird can look your albums up on MusicBrainz and fix genres, release dates, cover art, names and track numbers in the files on your server, then have Navidrome rescan. It needs to reach the files: choose the folder Navidrome scans, as this computer sees it (the same machine, or a mounted share).";
     SetRow {
         label: "Music folder";
         fi := Input {
@@ -263,18 +263,18 @@ export component MetaFixCard inherits SetCard {
 export component DesktopCard inherits SetCard {
     title: "Other apps & your desktop";
     icon: "keyboard";
-    intro: "Skylark announces what it's playing to your desktop (media keys, now-playing widgets) and plays nicely with other media apps.";
+    intro: "Blackbird announces what it's playing to your desktop (media keys, now-playing widgets) and plays nicely with other media apps.";
     SetRow {
         label: "When another app plays";
         Seg {
-            options: [{ label: "Pause Skylark" }, { label: "Lower volume" }, { label: "Keep playing" }];
+            options: [{ label: "Pause Blackbird" }, { label: "Lower volume" }, { label: "Keep playing" }];
             current: Settings.other-media == "duck" ? 1 : Settings.other-media == "ignore" ? 2 : 0;
             picked(i) => { Settings.set-str("other-media", ["pause", "duck", "ignore"][i]); }
         }
         Rectangle { }
     }
     SetCheck {
-        text: "Pause other players when Skylark starts";
+        text: "Pause other players when Blackbird starts";
         checked: Settings.pause-others;
         toggled(v) => { Settings.set-bool("pause-others", v); }
     }

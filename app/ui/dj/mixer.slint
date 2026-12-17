@@ -608,7 +608,7 @@ export component Mixer inherits Rectangle {
                         }
                     }
                     recta := TouchArea {
-                        changed has-hover => { Dj.hint(self.has-hover, Dj.recording ? "Stop recording" : "Record your mix (master output) to a WAV file in Music/Skylark Recordings", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+                        changed has-hover => { Dj.hint(self.has-hover, Dj.recording ? "Stop recording" : "Record your mix (master output) to a WAV file in Music/Blackbird Recordings", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
                         mouse-cursor: pointer;
                         clicked => { Dj.record(); }
                     }

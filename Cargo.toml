@@ -15,7 +15,7 @@ opt-level = 1
 [profile.dev.package.shelf3d]
 opt-level = 3
 
-[profile.dev.package.skylark]
+[profile.dev.package.blackbird]
 opt-level = 0
 debug = "line-tables-only"
 
@@ -25,6 +25,6 @@ lto = "thin"
 codegen-units = 1
 
 # The UI crate: optimise for size (it's bindings and layout, not hot loops) and let it split.
-[profile.release.package.skylark]
+[profile.release.package.blackbird]
 opt-level = "s"
 codegen-units = 16

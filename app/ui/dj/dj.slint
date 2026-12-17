@@ -170,8 +170,10 @@ export component DjView inherits Rectangle {
                 avail: (root.width - 24px - 16px * root.mx - (root.compact ? 236px : max(272px * root.mx, 264px))) / 2;
                 mx: root.mx;
                 compact: root.compact;
+                // Both decks always get half: a long title must not claim more width.
                 horizontal-stretch: 1;
                 min-width: 200px;
+                preferred-width: 200px;
                 DropSpot { key: "deck-0"; label: "Load to deck A"; tint: Theme.accent; }
             }
             Mixer {
@@ -186,6 +188,7 @@ export component DjView inherits Rectangle {
                 compact: root.compact;
                 horizontal-stretch: 1;
                 min-width: 200px;
+                preferred-width: 200px;
                 DropSpot { key: "deck-1"; label: "Load to deck B"; tint: Theme.accent2; }
             }
         }

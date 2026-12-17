@@ -57,6 +57,8 @@ fn year(song: &Song) -> Option<i64> {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Rel {
     SameArtist,
+    /// The server's track-level "similar songs" (Last.fm / ListenBrainz behind Navidrome).
+    SimilarSong,
     Similar,
     TwoHops,
     Genre,
@@ -65,8 +67,11 @@ enum Rel {
 impl Rel {
     fn weight(self) -> f64 {
         match self {
-            Rel::SameArtist => 1.0,
-            Rel::Similar => 0.9,
+            // The artist's own songs are an easy pick, so they only just lead: a station that
+            // leans on them sounds like a shuffled discography.
+            Rel::SameArtist => 0.8,
+            Rel::SimilarSong => 0.95,
+            Rel::Similar => 0.85,
             Rel::TwoHops => 0.55,
             Rel::Genre => 0.3,
         }
@@ -94,6 +99,14 @@ async fn top_songs(api: &crate::subsonic::Subsonic, name: &str, n: usize) -> Vec
     }
 }
 
+/// The server's songs similar to this one (empty if it has no similarity data).
+async fn similar_songs(api: &crate::subsonic::Subsonic, id: &str, n: usize) -> Vec<Song> {
+    match api.get("getSimilarSongs", &q(&[("id", id.to_string()), ("count", n.to_string())])).await {
+        Ok(r) => songs(r.pointer("/similarSongs/song")),
+        Err(_) => Vec::new(),
+    }
+}
+
 async fn similar_artists(api: &crate::subsonic::Subsonic, artist_id: &str, n: usize) -> Vec<(String, String)> {
     match api.get("getArtistInfo2", &q(&[("id", artist_id.to_string()), ("count", n.to_string())])).await {
         Ok(r) => r
@@ -111,6 +124,7 @@ async fn candidates(core: &Core, seed: &Song, profile: &HashSet<String>) -> Vec<
     let api = core.api.read().clone();
     match api.filter(|_| !local) {
         Some(api) => {
+            out.extend(similar_songs(&api, &seed.id, 25).await.into_iter().map(|x| (x, Rel::SimilarSong)));
             if let Some(artist) = &seed.artist {
                 out.extend(top_songs(&api, artist, 10).await.into_iter().map(|x| (x, Rel::SameArtist)));
             }
@@ -130,12 +144,15 @@ async fn candidates(core: &Core, seed: &Song, profile: &HashSet<String>) -> Vec<
                     }
                 }
             }
-            // Genre neighbours, only if the graph came up short (filtered by genre overlap later).
-            if out.len() < 40 {
+            // Genre neighbours: songs from the station's genres, by anyone, so it can reach past
+            // what the similarity data knows (a lot more of them if the graph came up short).
+            {
+                use rand::seq::SliceRandom;
                 let mut gs: Vec<&String> = profile.iter().collect();
-                gs.sort();
-                for g in gs.into_iter().take(3) {
-                    if let Ok(r) = api.get("getRandomSongs", &q(&[("genre", g.clone()), ("size", "25".into())])).await {
+                gs.shuffle(&mut rand::thread_rng());
+                let (n, size) = if out.len() < 40 { (3, "25") } else { (2, "12") };
+                for g in gs.into_iter().take(n) {
+                    if let Ok(r) = api.get("getRandomSongs", &q(&[("genre", g.clone()), ("size", size.into())])).await {
                         out.extend(songs(r.pointer("/randomSongs/song")).into_iter().map(|x| (x, Rel::Genre)));
                     }
                 }
@@ -160,7 +177,33 @@ async fn candidates(core: &Core, seed: &Song, profile: &HashSet<String>) -> Vec<
 /// (oldest first; the last one is playing now).
 pub async fn pick(core: &Core, recent: &[Song], queued: &HashSet<String>, bpms: &HashMap<String, f64>) -> Vec<Song> {
     let Some(seed) = recent.last() else { return Vec::new() };
-    let mut cands = candidates(core, seed, &station_genres(recent).keys().cloned().collect()).await;
+    let profile: HashSet<String> = station_genres(recent).keys().cloned().collect();
+    let mut cands = candidates(core, seed, &profile).await;
+    // A station built around several artists (a compilation, a collaboration album): look out
+    // from one of the others too, so it isn't all one artist's neighbourhood.
+    let others: Vec<&Song> = {
+        let me = seed.artist.as_deref().map(str::to_lowercase);
+        let mut seen = HashSet::new();
+        recent.iter().filter(|s| s.artist.as_deref().map(str::to_lowercase) != me && s.artist.as_ref().is_some_and(|a| seen.insert(a.to_lowercase()))).collect()
+    };
+    if !others.is_empty() {
+        let other = others[rand::thread_rng().gen_range(0..others.len())];
+        cands.extend(candidates(core, other, &profile).await);
+    }
+    // Each song of the station has its own neighbourhood (an album's ballad and its single
+    // lead different places): similar songs for up to four more of them, spread through it.
+    let rest: Vec<&Song> = recent.iter().filter(|r| r.id != seed.id).collect();
+    let local = |x: &Song| x.id.starts_with("lt-") || x.extra.get("local").and_then(Value::as_bool) == Some(true);
+    let api = core.api.read().clone();
+    if let Some(api) = api {
+        let n = rest.len().min(4);
+        for k in 0..n {
+            let x = rest[k * rest.len() / n];
+            if !local(x) {
+                cands.extend(similar_songs(&api, &x.id, 12).await.into_iter().map(|s| (s, Rel::SimilarSong)));
+            }
+        }
+    }
     // A genre mix is playing (and what's on is still part of it): stay inside its genres.
     let focus = core.player.lock().genre_focus.clone();
     if let Some(f) = focus {
@@ -237,7 +280,7 @@ fn rank(cands: Vec<(Song, Rel)>, recent: &[Song], queued: &HashSet<String>, bpms
         let shared: f64 = g.iter().filter_map(|x| gweight.get(x)).sum();
         let overlap = (shared / total).min(1.0);
         // Off-genre songs only via the closest relationships (and only when both are tagged).
-        if !gweight.is_empty() && !g.is_empty() && shared == 0.0 && !matches!(rel, Rel::SameArtist | Rel::Similar) {
+        if !gweight.is_empty() && !g.is_empty() && shared == 0.0 && !matches!(rel, Rel::SameArtist | Rel::Similar | Rel::SimilarSong) {
             continue;
         }
         let tempo = match (seed_bpm, bpms.get(&song.id)) {
@@ -253,7 +296,7 @@ fn rank(cands: Vec<(Song, Rel)>, recent: &[Song], queued: &HashSet<String>, bpms
             _ => 0.5,
         };
         let repeat = song.artist.as_ref().is_some_and(|a| recent_artists.contains(&a.to_lowercase()));
-        let score = rel.weight() + 0.7 * overlap + 0.2 * tempo + 0.15 * era - if repeat { 0.15 } else { 0.0 } + rng.gen_range(0.0..0.35);
+        let score = rel.weight() + 0.7 * overlap + 0.2 * tempo + 0.15 * era - if repeat { 0.25 } else { 0.0 } + rng.gen_range(0.0..0.35);
         let e = best.entry(song.id.clone()).or_insert((song, f64::MIN));
         e.1 = e.1.max(score);
     }
@@ -267,7 +310,8 @@ fn rank(cands: Vec<(Song, Rel)>, recent: &[Song], queued: &HashSet<String>, bpms
             break;
         }
         let n = per_artist.entry(song.artist.clone().unwrap_or_default().to_lowercase()).or_default();
-        if *n >= 3 {
+        // Two per artist a batch: a station, not a few artists on rotation.
+        if *n >= 2 {
             continue;
         }
         *n += 1;

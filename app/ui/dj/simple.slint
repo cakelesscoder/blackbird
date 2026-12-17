@@ -77,7 +77,9 @@ component TrackCard inherits Rectangle {
                     spacing: 8px;
                     alignment: start;
                     if root.info.bpm > 0: Text {
-                        text: Math.round(root.info.bpm * root.ctl.rate * 10) / 10 + " BPM";
+                        text: (root.info.bpm * root.ctl.rate).to-fixed(1) + " BPM";
+                        // Room for the widest reading, so the chips after it don't shift.
+                        min-width: self.font-size * 5.6;
                         font-weight: 750;
                         color: Theme.text;
                         vertical-alignment: center;
@@ -257,14 +259,15 @@ export component SimpleMix inherits VerticalLayout {
     spacing: 12px;
     HorizontalLayout {
         spacing: 12px;
-        TrackCard { deck: root.a; label: "Now playing"; horizontal-stretch: 1; }
+        // Equal halves whatever the titles' lengths.
+        TrackCard { deck: root.a; label: "Now playing"; horizontal-stretch: 1; min-width: 160px; preferred-width: 160px; }
         Text {
             text: "→";
             font-size: Theme.fs * 1.6;
             color: Theme.text-faint;
             vertical-alignment: center;
         }
-        TrackCard { deck: root.b; label: Dj.auto ? "Up next" : "Other deck"; horizontal-stretch: 1; }
+        TrackCard { deck: root.b; label: Dj.auto ? "Up next" : "Other deck"; horizontal-stretch: 1; min-width: 160px; preferred-width: 160px; }
     }
     Rectangle {
         background: Theme.glass-2;

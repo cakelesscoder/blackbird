@@ -5,8 +5,8 @@ use std::rc::Rc;
 use serde_json::json;
 use slint::ComponentHandle;
 
-use skylark_core::commands as cmd;
-use skylark_core::downloads::Target as DlTarget;
+use blackbird_core::commands as cmd;
+use blackbird_core::downloads::Target as DlTarget;
 
 use super::model::{is_local, songs as to_songs, T};
 use crate::bridge::shell::{self, api, app, item, kind, more, open_menu, sep, toast, MenuHandlers};

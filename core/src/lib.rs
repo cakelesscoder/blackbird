@@ -12,7 +12,7 @@ mod castvideo;
 mod livestream;
 mod ma;
 mod genres;
-mod infosync;
+pub mod infosync;
 mod flow;
 mod lyrics;
 pub mod metafix;
@@ -43,11 +43,11 @@ use player::Core;
 mod dawn_tramp {
     include!(concat!(env!("OUT_DIR"), "/dawn_syms.rs"));
     #[no_mangle]
-    static mut SKYLARK_DAWN_TAB: [usize; DAWN_SYMS.len()] = [0; DAWN_SYMS.len()];
+    static mut BLACKBIRD_DAWN_TAB: [usize; DAWN_SYMS.len()] = [0; DAWN_SYMS.len()];
     std::arch::global_asm!(include_str!(concat!(env!("OUT_DIR"), "/dawn_tramp.s")));
 
     pub fn table() -> *mut usize {
-        &raw mut SKYLARK_DAWN_TAB as *mut usize
+        &raw mut BLACKBIRD_DAWN_TAB as *mut usize
     }
 }
 
@@ -87,7 +87,7 @@ pub struct Started {
 /// Start everything behind the interface. `app` receives the backend's events; `hwnd` is the
 /// main window's handle on Windows (media keys need it).
 pub fn start(app: host::AppHandle, hwnd: Option<usize>) -> Started {
-    config::migrate_from_deckify();
+    config::migrate_old_names();
     #[cfg(all(target_os = "linux", target_arch = "x86_64", dawn_embedded, not(test)))]
     gpu::set_dawn_table(dawn_tramp::table());
     // Name our audio stream properly in PipeWire/Pulse (volume mixers, "now playing" UIs).
@@ -96,15 +96,15 @@ pub fn start(app: host::AppHandle, hwnd: Option<usize>) -> Started {
         if std::env::var_os("PIPEWIRE_PROPS").is_none() {
             std::env::set_var(
                 "PIPEWIRE_PROPS",
-                format!(r#"{{ application.name = "Skylark" application.icon-name = "skylark" media.role = "Music" media.name = "Skylark" node.name = "{}" }}"#, config::app_label()),
+                format!(r#"{{ application.name = "Blackbird" application.icon-name = "blackbird" media.role = "Music" media.name = "Blackbird" node.name = "{}" }}"#, config::app_label()),
             );
         }
         if std::env::var_os("PULSE_PROP").is_none() {
-            std::env::set_var("PULSE_PROP", "application.name=Skylark application.icon_name=skylark media.role=music");
+            std::env::set_var("PULSE_PROP", "application.name=Blackbird application.icon_name=blackbird media.role=music");
         }
     }
-    // SKYLARK_SILENT (headless screenshot runs): no audio device, media keys, MIDI or sharing.
-    let silent = std::env::var_os("SKYLARK_SILENT").is_some();
+    // BLACKBIRD_SILENT (headless screenshot runs): no audio device, media keys, MIDI or sharing.
+    let silent = std::env::var_os("BLACKBIRD_SILENT").is_some();
     let engine = Arc::new(Mutex::new(Engine::new(48000)));
     if silent {
         engine.lock().output_error = Some("silent run".into());
@@ -164,7 +164,7 @@ pub fn start(app: host::AppHandle, hwnd: Option<usize>) -> Started {
     core.spawn_conductor();
     core.spawn_prefetcher();
     // A preview build (another app id) never replaces itself with a release.
-    if !silent && config::app_id() == "skylark" {
+    if !silent && config::app_id() == "blackbird" {
         updater::spawn(core.clone());
     }
     // OS media keys / now-playing widgets.

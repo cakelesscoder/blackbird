@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use slint::ComponentHandle;
 
-use skylark_core::commands as cmd;
+use blackbird_core::commands as cmd;
 
 use serde_json::Value;
 

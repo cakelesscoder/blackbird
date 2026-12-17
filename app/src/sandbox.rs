@@ -1,15 +1,15 @@
-//! A preview build's first run: copy the installed Skylark's login and settings (never write to
+//! A preview build's first run: copy the installed Blackbird's login and settings (never write to
 //! them), so the preview starts signed in with the same library. Only under another app id.
 
 use std::path::Path;
 
 pub fn seed() {
-    use skylark_core::config;
-    if config::app_id() == "skylark" {
+    use blackbird_core::config;
+    if config::app_id() == "blackbird" {
         return;
     }
     let (Some(cfg), Some(data)) = (dirs_config(), dirs_data()) else { return };
-    let (src_cfg, src_data) = (cfg.join("skylark"), data.join("skylark"));
+    let (src_cfg, src_data) = (cfg.join("blackbird"), data.join("blackbird"));
     let (dst_cfg, dst_data) = (config::config_dir(), config::data_dir());
     if dst_cfg.exists() || !src_cfg.exists() {
         return;
@@ -53,9 +53,9 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 fn dirs_config() -> Option<std::path::PathBuf> {
-    skylark_core::config::config_dir().parent().map(Path::to_path_buf)
+    blackbird_core::config::config_dir().parent().map(Path::to_path_buf)
 }
 
 fn dirs_data() -> Option<std::path::PathBuf> {
-    skylark_core::config::data_dir().parent().map(Path::to_path_buf)
+    blackbird_core::config::data_dir().parent().map(Path::to_path_buf)
 }

@@ -2,12 +2,12 @@
 //! `id<TAB>tracker tempo<TAB>final bpm<TAB>offset<TAB>beats<TAB>downbeats<TAB>seconds<TAB>backend`,
 //! and write `<out>/<id>.beats` (one beat time per line, downbeats marked with a `*`).
 //! cargo run --release --example beats -- <audio dir> <out dir> [meta.tsv with genre in column 3] [max files]
-//! SKYLARK_GPU=0 forces the CPU.
+//! BLACKBIRD_GPU=0 forces the CPU.
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
-use skylark_core::audio::{analysis, beats, decode, tempo};
+use blackbird_core::audio::{analysis, beats, decode, tempo};
 
 fn main() -> anyhow::Result<()> {
     let dir = std::env::args().nth(1).expect("audio dir");
@@ -18,7 +18,7 @@ fn main() -> anyhow::Result<()> {
         .map(|t| t.lines().filter_map(|l| { let c: Vec<&str> = l.split('\t').collect(); (c.len() > 2).then(|| (c[0].to_string(), c[2].to_string())) }).collect())
         .unwrap_or_default();
     let max: usize = std::env::args().nth(4).and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
-    skylark_core::gpu::set_enabled(std::env::var("SKYLARK_GPU").as_deref() != Ok("0"));
+    blackbird_core::gpu::set_enabled(std::env::var("BLACKBIRD_GPU").as_deref() != Ok("0"));
     std::fs::create_dir_all(&out)?;
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| !p.to_string_lossy().ends_with(".tmp")).collect();
     entries.sort();

@@ -86,7 +86,7 @@ pub struct Extras {
 #[derive(Serialize, Clone, Debug)]
 pub struct Status {
     pub devices: Vec<Device>,
-    /// Linux only: whether Skylark can install the udev rule itself (pkexec present).
+    /// Linux only: whether Blackbird can install the udev rule itself (pkexec present).
     pub can_grant: bool,
     pub rule_path: String,
     pub rule: String,
@@ -95,8 +95,8 @@ pub struct Status {
 /// Known models: (pid, bands, name override). Everything else from the vendor is probed.
 const KNOWN: &[(u16, usize, &str)] = &[(0x43E6, 10, "EPZ TP35 Pro")];
 
-pub const UDEV_RULE_PATH: &str = "/etc/udev/rules.d/70-skylark-usb-dac.rules";
-pub const UDEV_RULE: &str = "# Skylark: let the signed-in user tune the EQ of WalkPlay USB DACs (EPZ TP35 Pro, ...)\nSUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"3302\", TAG+=\"uaccess\"\n";
+pub const UDEV_RULE_PATH: &str = "/etc/udev/rules.d/70-blackbird-usb-dac.rules";
+pub const UDEV_RULE: &str = "# Blackbird: let the signed-in user tune the EQ of WalkPlay USB DACs (EPZ TP35 Pro, ...)\nSUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"3302\", TAG+=\"uaccess\"\n";
 
 // ---------------------------------------------------------------- transport
 

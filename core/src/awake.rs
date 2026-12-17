@@ -23,7 +23,7 @@ pub fn keep_awake(why: &str) -> KeepAwake {
         use dbus::blocking::Connection;
         let fd = Connection::new_system().ok().and_then(|c| {
             let p = c.with_proxy("org.freedesktop.login1", "/org/freedesktop/login1", std::time::Duration::from_secs(3));
-            p.method_call::<(dbus::arg::OwnedFd,), _, _, _>("org.freedesktop.login1.Manager", "Inhibit", ("sleep:idle", "Skylark", why, "block"))
+            p.method_call::<(dbus::arg::OwnedFd,), _, _, _>("org.freedesktop.login1.Manager", "Inhibit", ("sleep:idle", "Blackbird", why, "block"))
                 .map(|(fd,)| fd)
                 .map_err(|e| eprintln!("sleep inhibit failed: {e}"))
                 .ok()

@@ -1,13 +1,13 @@
 //! Dev tool: time a stem separation with each model (or one), on the GPU where the full model
-//! can use one (the CPU with SKYLARK_GPU=0), and report speed against real time and memory.
+//! can use one (the CPU with BLACKBIRD_GPU=0), and report speed against real time and memory.
 //! cargo run --release --example stems -- <audio file> [threads] [full|fast|both] [--download]
-//! Writes to Skylark's stem cache and model folder: point XDG_DATA_HOME somewhere else to keep
+//! Writes to Blackbird's stem cache and model folder: point XDG_DATA_HOME somewhere else to keep
 //! it out of the app's. `--download` fetches a model that isn't there yet.
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
-use skylark_core::audio::{decode, stems};
+use blackbird_core::audio::{decode, stems};
 
 /// (current, peak) resident memory of this process in MB.
 fn rss_mb() -> (f64, f64) {
@@ -39,7 +39,7 @@ fn main() -> anyhow::Result<()> {
         Some("fast") => vec![stems::Model::Fast],
         _ => vec![stems::Model::Fast, stems::Model::Full],
     };
-    skylark_core::gpu::set_enabled(std::env::var("SKYLARK_GPU").as_deref() != Ok("0"));
+    blackbird_core::gpu::set_enabled(std::env::var("BLACKBIRD_GPU").as_deref() != Ok("0"));
     let ext = p.extension().and_then(|e| e.to_str()).map(str::to_string);
     let buf = decode::decode_progressive(Box::new(std::fs::File::open(&p)?), ext.as_deref(), None, Arc::new(AtomicBool::new(false)), |_| {})?;
     let secs = buf.decoded_frames() as f64 / buf.sample_rate as f64;

@@ -238,7 +238,7 @@ fn handle(core: &Arc<Core>, key: &str, mut req: Request) {
     let path = url.split('?').next().unwrap_or("/").to_string();
     let q = query(&url);
     let authed = q.get("k").map(String::as_str) == Some(key)
-        || req.headers().iter().any(|h| h.field.equiv("X-Skylark-Key") && h.value.as_str() == key);
+        || req.headers().iter().any(|h| h.field.equiv("X-Blackbird-Key") && h.value.as_str() == key);
     let guests = core.share.guests.load(Ordering::Acquire);
 
     match (req.method(), path.as_str()) {
@@ -347,7 +347,7 @@ fn host_name() -> String {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .or_else(|| std::env::var("COMPUTERNAME").ok())
-        .unwrap_or_else(|| "Skylark".into())
+        .unwrap_or_else(|| "Blackbird".into())
 }
 
 /// A friendly label for a connected guest ("iPhone", "Android phone"...).

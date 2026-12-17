@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use slint::{ComponentHandle, Rgba8Pixel, SharedPixelBuffer};
 
-use skylark_core::commands as cmd;
+use blackbird_core::commands as cmd;
 use serde_json::{json, Value};
 
 use super::util::{b, f, js, model, s as sv, strs};
@@ -134,7 +134,7 @@ fn cast_show(st: &Value) {
         if state == "playing" || state == "connecting" {
             s.set_volume(f(st, "volume") as f32);
         }
-        s.set_mute_local(crate::prefs::get_or("skylark-cast-mute", "on") != "off");
+        s.set_mute_local(crate::prefs::get_or("blackbird-cast-mute", "on") != "off");
         s.set_smooth(smooth);
         s.set_video(want_video);
         s.set_note(if note.is_empty() { String::new() } else if video { note } else { format!("Sound only: {note}") }.into());
@@ -250,7 +250,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     s.on_search(search);
     s.on_cast_start(|id| {
         let a = app();
-        let mute = crate::prefs::get_or("skylark-cast-mute", "on") != "off";
+        let mute = crate::prefs::get_or("blackbird-cast-mute", "on") != "off";
         if let Err(e) = cmd::cast_start(a.core(), id.to_string(), mute) {
             g(|s| s.set_cast_error(e.into()));
         }
@@ -260,7 +260,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     s.on_resync(|| cmd::cast_resync(app().core()));
     s.on_set_volume(|v| cmd::cast_volume(app().core(), v));
     s.on_set_mute_local(|on| {
-        crate::prefs::set("skylark-cast-mute", if on { "on" } else { "off" });
+        crate::prefs::set("blackbird-cast-mute", if on { "on" } else { "off" });
         cmd::cast_mute_local(app().core(), on);
         g(|s| s.set_mute_local(on));
     });

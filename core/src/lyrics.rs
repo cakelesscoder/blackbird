@@ -179,7 +179,7 @@ async fn lookup(core: &Core, song: &Song, online: bool) -> Option<Lyrics> {
 
 async fn lrclib(song: &Song, artist: &str) -> Option<Lyrics> {
     let http = reqwest::Client::builder()
-        .user_agent(concat!("Skylark/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Blackbird/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(10))
         .build()
         .ok()?;

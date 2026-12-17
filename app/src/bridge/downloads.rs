@@ -10,8 +10,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use skylark_core::commands as cmd;
-use skylark_core::player::Song;
+use blackbird_core::commands as cmd;
+use blackbird_core::player::Song;
 
 use super::library::lists::{self, Opts};
 use super::library::model::{Track, T};
@@ -766,7 +766,7 @@ fn hero_start(q: String) {
     let name = a.ui().global::<Detail>().get_title().to_string();
     let cover = songs.iter().find_map(|s| s.extra.get("coverArt").and_then(Value::as_str).map(String::from));
     let one = (n == 1).then(|| songs[0].title.clone());
-    let target = skylark_core::downloads::Target { kind, id: Some(id), name, cover_art: cover };
+    let target = blackbird_core::downloads::Target { kind, id: Some(id), name, cover_art: cover };
     match cmd::download_songs(&core, core.app.clone(), songs, Some(q.clone()), Some(target)) {
         Ok(()) => {
             let todo = if done { n } else { n - have };

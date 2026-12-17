@@ -3,7 +3,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use skylark_core::audio::{analysis, decode, structure};
+use blackbird_core::audio::{analysis, decode, structure};
 
 fn mmss(t: f64) -> String {
     format!("{}:{:04.1}", (t / 60.0) as u32, t % 60.0)

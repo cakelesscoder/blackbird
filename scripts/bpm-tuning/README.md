@@ -1,30 +1,30 @@
 # Tempo detector tuning
 
-Tools for measuring Skylark's BPM detection against independent detectors on a sample of a real
+Tools for measuring Blackbird's BPM detection against independent detectors on a sample of a real
 library, and for trying changes offline before they go into `src-tauri/src/audio/tempo.rs`.
 
 The data (song lists, results, audio) stays in a corpus folder outside the repo, by default
-`~/.cache/skylark-build/bpmcorpus`, since it names the songs in a personal library. Everything
+`~/.cache/blackbird-build/bpmcorpus`, since it names the songs in a personal library. Everything
 below runs from that folder.
 
 ## Setup
 
 ```sh
 scripts/bpm-tuning/setup.sh            # Python 3.11 env (essentia, madmom, librosa, Beat This!), models; copies the scripts
-cd ~/.cache/skylark-build/bpmcorpus
+cd ~/.cache/blackbird-build/bpmcorpus
 uvenv/bin/python sample.py             # songs.json, meta.tsv (tuning set), meta_test.tsv (held-out test set)
 uvenv/bin/python fetch.py              # original audio for both sets into audio/ (~20 GB for 900 songs)
 ```
 
-`sample.py` reads the server login from Skylark's own `~/.config/skylark/session.json` and the
-cached BPMs from `~/.local/share/skylark/trackinfo.json`. It keeps existing `meta*.tsv` files, so
+`sample.py` reads the server login from Blackbird's own `~/.config/blackbird/session.json` and the
+cached BPMs from `~/.local/share/blackbird/trackinfo.json`. It keeps existing `meta*.tsv` files, so
 results stay comparable between rounds.
 
 ## Steps
 
 | Step | Command | Output | Time (22 threads, idle machine) |
 |---|---|---|---|
-| Skylark's own answer | `~/Programs/skylark-src/src-tauri/target/release/examples/onsets audio dump meta_all.tsv > new.tsv` (build with `cargo build --release --example onsets`) | `new.tsv` (id, BPM); `dump/` onset envelopes and waveforms | ~10 min |
+| Blackbird's own answer | `~/Programs/blackbird-src/src-tauri/target/release/examples/onsets audio dump meta_all.tsv > new.tsv` (build with `cargo build --release --example onsets`) | `new.tsv` (id, BPM); `dump/` onset envelopes and waveforms | ~10 min |
 | Reference detectors | `py311/bin/python refs.py` (resumable) | `refs.tsv`: id, TempoCNN deepsquare, TempoCNN deeptemp, madmom, madmom 2nd, Essentia RhythmExtractor2013, librosa | ~1.5 h |
 | Drum-band onsets | `py311/bin/python bands.py` | `bands/*.npz` (kick, snare, hat, full flux at ~200 fps) | ~15 min |
 | Beat This! | `BT_THREADS=16 py311/bin/python bt.py small0`, then `final0` (resumable) | `bt_<model>.tsv` (id, BPM, seconds), `bt_<model>/*.npz` (beats, downbeats) | ~1 h each |
@@ -49,10 +49,10 @@ tempo against that consensus:
 |---|---|---|
 | TempoCNN deeptemp / deepsquare | 93.3% / 91.3% | |
 | Essentia RhythmExtractor2013 | 90.8% | |
-| Skylark 0.3.27 (onset detector + octave rule) | 83.5% | 82.1% |
+| Blackbird 0.3.27 (onset detector + octave rule) | 83.5% | 82.1% |
 | Beat This! small0, tempo from the median beat interval | 77.4% | 73.7% |
 | Beat This! small0, most common interval + octave rule (halve from 168) | 88.5% | 86.8% |
-| Skylark 0.3.28 (`examples/beats`: tracker + 8-beat spans + fine-tune) | 90.0% | 88.7% (0.3.27 on the same songs: 81.6%) |
+| Blackbird 0.3.28 (`examples/beats`: tracker + 8-beat spans + fine-tune) | 90.0% | 88.7% (0.3.27 on the same songs: 81.6%) |
 
 Beat This! gets the tempo right up to octave more often (95.8% of test songs ignoring double/half,
 against 92.4%), so it makes far fewer 3:2 and "slightly off" mistakes. Reading the tempo as the most common interval (`bt_rescore.py`) rather than the median

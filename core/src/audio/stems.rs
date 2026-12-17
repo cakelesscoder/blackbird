@@ -402,7 +402,7 @@ pub fn clear_cache() {
 /// Download a model (once; files already there are kept), reporting (bytes so far, total).
 pub fn download_model(model: Model, mut progress: impl FnMut(u64, u64)) -> anyhow::Result<()> {
     let total = model.bytes();
-    let client = reqwest::blocking::Client::builder().timeout(None).user_agent(concat!("Skylark/", env!("CARGO_PKG_VERSION"))).build()?;
+    let client = reqwest::blocking::Client::builder().timeout(None).user_agent(concat!("Blackbird/", env!("CARGO_PKG_VERSION"))).build()?;
     let mut done = 0u64;
     for f in model.files() {
         let path = model_file(f);
@@ -893,7 +893,7 @@ pub(crate) fn environment() -> ort::Result<ort::environment::Environment> {
     if let Some(e) = env.as_ref() {
         return Ok(e.clone());
     }
-    let e = ort::init().with_name("skylark-stems").build()?;
+    let e = ort::init().with_name("blackbird-stems").build()?;
     *env = Some(e.clone());
     Ok(e)
 }
@@ -1427,7 +1427,7 @@ mod tests {
 
     #[test]
     fn cache_files_say_which_model_made_them() {
-        let dir = std::env::temp_dir().join(format!("skylark-stems-hdr-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("blackbird-stems-hdr-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for m in Model::ALL {
             let p = dir.join(m.name());
@@ -1541,7 +1541,7 @@ mod tests {
     }
 
     fn tempfile() -> std::fs::File {
-        let p = std::env::temp_dir().join(format!("skylark-stems-test-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let p = std::env::temp_dir().join(format!("blackbird-stems-test-{}-{:?}", std::process::id(), std::thread::current().id()));
         let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&p).unwrap();
         let _ = std::fs::remove_file(&p);
         f

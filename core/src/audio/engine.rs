@@ -1417,6 +1417,21 @@ impl Engine {
         }
     }
 
+    /// Back to the dry track, keeping its tempo, sync and levels: loops off, EQ flat, filter
+    /// open, echo and reverb off, every stem back in, any pitch bend let go.
+    pub fn reset_fx(&mut self, deck: usize) {
+        let d = &mut self.decks[deck];
+        d.loop_ = None;
+        d.loop_in = None;
+        d.eq = [1.0; 3];
+        d.filter = 0.0;
+        d.filt.set(0.0);
+        d.echo.wet = 0.0;
+        d.reverb.wet = 0.0;
+        d.nudge = 0.0;
+        d.stem_target = [1.0; 4];
+    }
+
     pub fn reset_mixer_channel(&mut self, deck: usize) {
         let d = &mut self.decks[deck];
         d.eq = [1.0; 3];

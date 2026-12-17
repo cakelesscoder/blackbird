@@ -132,7 +132,7 @@ impl Drop for Video {
 /// `join` is the share page, shown as a QR code so people can join the mix.
 pub fn start(core: &Arc<Core>, origin: &str, key: &str, join: Option<String>) -> anyhow::Result<Video> {
     let ffmpeg = ffmpeg().ok_or_else(|| anyhow!("ffmpeg isn't installed, so TVs get sound only (install ffmpeg to send video)"))?;
-    let dir = std::env::temp_dir().join(format!("skylark-cast-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("blackbird-cast-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     let log = std::fs::File::create(dir.join("ffmpeg.log"))?;
@@ -350,7 +350,7 @@ impl Scene {
         let white = [255, 255, 255, 255];
         let dim = [255, 255, 255, 170];
         let mut y = cy + 34.0;
-        f.draw(&mut px, &f.bold, "SKYLARK", 20.0, COL_X, y, [accent[0], accent[1], accent[2], 255], short(y));
+        f.draw(&mut px, &f.bold, "BLACKBIRD", 20.0, COL_X, y, [accent[0], accent[1], accent[2], 255], short(y));
         y += 72.0;
         let title = song.map(|s| s.title.as_str()).unwrap_or("Nothing playing");
         let lines = f.wrap(&f.bold, title, 52.0, short(y + 62.0), 2);
@@ -669,7 +669,7 @@ pub fn media(origin: &str, key: &str, host: &str) -> Value {
         "streamType": "LIVE",
         "hlsSegmentFormat": "fmp4",
         "hlsVideoSegmentFormat": "fmp4",
-        "metadata": { "metadataType": 0, "title": "Skylark", "subtitle": format!("Live from {host}"), "images": [{ "url": format!("{origin}/icon.png") }] },
+        "metadata": { "metadataType": 0, "title": "Blackbird", "subtitle": format!("Live from {host}"), "images": [{ "url": format!("{origin}/icon.png") }] },
     })
 }
 
@@ -700,7 +700,7 @@ mod tests {
             let lit = (120..220).flat_map(|y| (COL_X as u32..COL_X as u32 + 400).map(move |x| (x, y))).filter(|&(x, y)| frame.data()[((y * W + x) * 4) as usize] > 200).count();
             assert!(lit > 200, "title not drawn ({lit} bright pixels)");
         }
-        if let Ok(dir) = std::env::var("SKYLARK_FRAME_OUT") {
+        if let Ok(dir) = std::env::var("BLACKBIRD_FRAME_OUT") {
             let img = image::RgbaImage::from_raw(W, H, frame.data().to_vec()).unwrap();
             img.save_with_format(Path::new(&dir).join("castframe.png"), image::ImageFormat::Png).unwrap();
         }

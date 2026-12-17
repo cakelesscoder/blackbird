@@ -583,6 +583,74 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "blackbird"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "blackbird-core",
+ "chrono",
+ "cpal",
+ "image",
+ "parking_lot",
+ "qrcode",
+ "raw-window-handle",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "shelf3d",
+ "slint",
+ "slint-build",
+ "tiny-skia 0.11.4",
+]
+
+[[package]]
+name = "blackbird-core"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "cpal",
+ "dbus",
+ "dirs",
+ "flate2",
+ "fontdb 0.23.0",
+ "fontdue",
+ "futures-util",
+ "hidapi",
+ "hound",
+ "image",
+ "imagesize",
+ "libc",
+ "lofty",
+ "md5",
+ "mdns-sd",
+ "memmap2",
+ "midir",
+ "mp3lame-encoder",
+ "ort",
+ "ort-sys",
+ "parking_lot",
+ "qrcode",
+ "rand 0.8.8",
+ "realfft",
+ "reqwest",
+ "ring",
+ "rtrb",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "signalsmith-stretch",
+ "souvlaki",
+ "symphonia",
+ "tar",
+ "tiny-skia 0.11.4",
+ "tiny_http",
+ "tokio",
+ "walkdir",
+]
+
+[[package]]
 name = "block"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5376,74 +5444,6 @@ dependencies = [
  "read-fonts 0.47.0",
  "smallvec",
  "yoke",
-]
-
-[[package]]
-name = "skylark"
-version = "0.4.2"
-dependencies = [
- "anyhow",
- "chrono",
- "cpal",
- "image",
- "parking_lot",
- "qrcode",
- "raw-window-handle",
- "reqwest",
- "serde",
- "serde_json",
- "shelf3d",
- "skylark-core",
- "slint",
- "slint-build",
- "tiny-skia 0.11.4",
-]
-
-[[package]]
-name = "skylark-core"
-version = "0.4.2"
-dependencies = [
- "anyhow",
- "chrono",
- "cpal",
- "dbus",
- "dirs",
- "flate2",
- "fontdb 0.23.0",
- "fontdue",
- "futures-util",
- "hidapi",
- "hound",
- "image",
- "imagesize",
- "libc",
- "lofty",
- "md5",
- "mdns-sd",
- "memmap2",
- "midir",
- "mp3lame-encoder",
- "ort",
- "ort-sys",
- "parking_lot",
- "qrcode",
- "rand 0.8.8",
- "realfft",
- "reqwest",
- "ring",
- "rtrb",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "signalsmith-stretch",
- "souvlaki",
- "symphonia",
- "tar",
- "tiny-skia 0.11.4",
- "tiny_http",
- "tokio",
- "walkdir",
 ]
 
 [[package]]

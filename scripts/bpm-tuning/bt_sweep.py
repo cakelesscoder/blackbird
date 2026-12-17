@@ -11,7 +11,7 @@ def score(e,ids):
 files=glob.glob('bt_small0/*.npz')
 raw={os.path.basename(f)[:-4]:est(np.load(f)['beats'],'mode') for f in files}
 tune=[i for i in raw if i not in test]; tst=[i for i in raw if i in test]
-for name,src in (('BeatThis small0',raw),('Skylark raw (refold)',dk)):
+for name,src in (('BeatThis small0',raw),('Blackbird raw (refold)',dk)):
     best=max(range(140,181,2),key=lambda c:score({i:rule(v,genre.get(i,''),c) for i,v in src.items()},tune)[0])
     for c in (155,best):
         e={i:rule(v,genre.get(i,''),c) for i,v in src.items()}

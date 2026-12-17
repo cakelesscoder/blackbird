@@ -14,6 +14,38 @@ import { HoverTip } from "../widgets/controls.slint";
 import { AmbientViz } from "../viz/viz.slint";
 
 // The mute button and the volume slider; the wheel anywhere over them sets the volume.
+// A deck's live tempo. Fixed width, sized for the widest reading in
+// bold italic, so the title beside it doesn't shift as the tempo
+// changes and the italic overhang of the last digit isn't clipped.
+component BpmText inherits Rectangle {
+    in property <string> text;
+    in property <bool> provisional;
+    in property <length> font-size: Theme.fs-small;
+    in property <TextHorizontalAlignment> align: left;
+    property <length> w: sizer.preferred-width + 5px;
+    min-width: self.w;
+    max-width: self.w;
+    preferred-height: t.preferred-height;
+    sizer := Text {
+        visible: false;
+        text: "000.0";
+        font-size: root.font-size;
+        font-weight: 700;
+        font-italic: true;
+    }
+    t := Text {
+        width: root.width - 3px;
+        x: root.align == TextHorizontalAlignment.right ? 0 : 1px;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: 700;
+        font-italic: root.provisional;
+        color: Theme.text;
+        horizontal-alignment: root.align;
+        vertical-alignment: center;
+    }
+}
+
 component Volume inherits TouchArea {
     in property <length> slider-w: 90px;
     // Tight bars: just the mute button (the wheel over it still sets the volume).
@@ -547,13 +579,11 @@ component MiniDeckView inherits Rectangle {
                         tip: root.d.key-tip;
                     }
                 }
-                if root.b && root.d.bpm != "": Text {
+                if root.b && root.d.bpm != "": BpmText {
                     text: root.d.bpm;
-                    font-size: Theme.fs-small;
-                    font-weight: 700;
-                    font-italic: root.d.bpm-provisional;
-                    color: Theme.text;
-                    vertical-alignment: center;
+                    provisional: root.d.bpm-provisional;
+                    align: right;
+                    HoverTip { text: root.d.bpm-tip; }
                 }
                 Text {
                     text: root.d.has-song ? root.d.title : (root.b ? "Deck B - drop a track" : "Deck A - drop a track");
@@ -564,13 +594,9 @@ component MiniDeckView inherits Rectangle {
                     horizontal-stretch: root.b ? 0 : 1;
                     min-width: 20px;
                 }
-                if !root.b && root.d.bpm != "": Text {
+                if !root.b && root.d.bpm != "": BpmText {
                     text: root.d.bpm;
-                    font-size: Theme.fs-small;
-                    font-weight: 700;
-                    font-italic: root.d.bpm-provisional;
-                    color: Theme.text;
-                    vertical-alignment: center;
+                    provisional: root.d.bpm-provisional;
                     HoverTip { text: root.d.bpm-tip; }
                 }
                 if !root.b && root.d.key != "": VerticalLayout {

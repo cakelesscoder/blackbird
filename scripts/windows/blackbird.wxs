@@ -1,22 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="*" Name="Skylark" Language="1033" Version="$(var.Version)"
+  <Product Id="*" Name="Blackbird" Language="1033" Version="$(var.Version)"
            Manufacturer="Lachlan" UpgradeCode="26d3b389-6485-4a1b-8801-f43e3039854c">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"
-             Description="Skylark $(var.Version) installer"
+             Description="Blackbird $(var.Version) installer"
              Comments="Navidrome player with a built-in DJ mode" />
-    <Media Id="1" Cabinet="skylark.cab" EmbedCab="yes" />
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Skylark is already installed." />
+    <Media Id="1" Cabinet="blackbird.cab" EmbedCab="yes" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Blackbird is already installed." />
 
-    <Icon Id="SkylarkIcon" SourceFile="$(var.Icon)" />
-    <Property Id="ARPPRODUCTICON" Value="SkylarkIcon" />
+    <Icon Id="BlackbirdIcon" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="BlackbirdIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/cakelesscoder/deckify" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
-        <Directory Id="INSTALLDIR" Name="Skylark">
+        <Directory Id="INSTALLDIR" Name="Blackbird">
           <Component Id="MainExe" Guid="7d0c2f43-1b6e-4c9a-9f5e-3a8e2b6c1d01" Win64="yes">
-            <File Id="SkylarkExe" Name="Skylark.exe" Source="$(var.Exe)" KeyPath="yes" />
+            <File Id="BlackbirdExe" Name="Blackbird.exe" Source="$(var.Exe)" KeyPath="yes" />
           </Component>
           <Component Id="DirectMLDll" Guid="7d0c2f43-1b6e-4c9a-9f5e-3a8e2b6c1d04" Win64="yes">
             <File Id="DirectMLDll" Name="DirectML.dll" Source="$(var.DirectML)" KeyPath="yes" />
@@ -25,21 +25,21 @@
       </Directory>
       <Directory Id="ProgramMenuFolder">
         <Component Id="StartMenuShortcut" Guid="7d0c2f43-1b6e-4c9a-9f5e-3a8e2b6c1d02" Win64="yes">
-          <Shortcut Id="SkylarkStartMenu" Name="Skylark" Description="Navidrome player with a built-in DJ mode"
-                    Target="[INSTALLDIR]Skylark.exe" WorkingDirectory="INSTALLDIR" Icon="SkylarkIcon" />
-          <RegistryValue Root="HKCU" Key="Software\Skylark" Name="startmenu" Type="integer" Value="1" KeyPath="yes" />
+          <Shortcut Id="BlackbirdStartMenu" Name="Blackbird" Description="Navidrome player with a built-in DJ mode"
+                    Target="[INSTALLDIR]Blackbird.exe" WorkingDirectory="INSTALLDIR" Icon="BlackbirdIcon" />
+          <RegistryValue Root="HKCU" Key="Software\Blackbird" Name="startmenu" Type="integer" Value="1" KeyPath="yes" />
         </Component>
       </Directory>
       <Directory Id="DesktopFolder">
         <Component Id="DesktopShortcut" Guid="7d0c2f43-1b6e-4c9a-9f5e-3a8e2b6c1d03" Win64="yes">
-          <Shortcut Id="SkylarkDesktop" Name="Skylark" Target="[INSTALLDIR]Skylark.exe"
-                    WorkingDirectory="INSTALLDIR" Icon="SkylarkIcon" />
-          <RegistryValue Root="HKCU" Key="Software\Skylark" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
+          <Shortcut Id="BlackbirdDesktop" Name="Blackbird" Target="[INSTALLDIR]Blackbird.exe"
+                    WorkingDirectory="INSTALLDIR" Icon="BlackbirdIcon" />
+          <RegistryValue Root="HKCU" Key="Software\Blackbird" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
         </Component>
       </Directory>
     </Directory>
 
-    <Feature Id="Main" Title="Skylark" Level="1">
+    <Feature Id="Main" Title="Blackbird" Level="1">
       <ComponentRef Id="MainExe" />
       <ComponentRef Id="DirectMLDll" />
       <ComponentRef Id="StartMenuShortcut" />

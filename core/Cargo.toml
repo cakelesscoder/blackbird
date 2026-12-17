@@ -1,10 +1,10 @@
 [package]
-name = "skylark-core"
-version = "0.4.2"
+name = "blackbird-core"
+version = "0.5.0"
 edition = "2021"
 
 [lib]
-name = "skylark_core"
+name = "blackbird_core"
 
 [build-dependencies]
 flate2 = "1.1.11"

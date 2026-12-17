@@ -1,10 +1,10 @@
 //! Separate one file end to end through the app's stem code and report on the cache.
-//! XDG_DATA_HOME=<dir with skylark/models/...> [STEMS_MODEL=fast] cargo run --example stemtest -- <file>
+//! XDG_DATA_HOME=<dir with blackbird/models/...> [STEMS_MODEL=fast] cargo run --example stemtest -- <file>
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
-use skylark_core::audio::{decode, stems};
+use blackbird_core::audio::{decode, stems};
 
 fn main() -> anyhow::Result<()> {
     let p = std::path::PathBuf::from(std::env::args().nth(1).expect("file"));

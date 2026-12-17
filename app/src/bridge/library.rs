@@ -17,7 +17,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use slint::ComponentHandle;
 
-use skylark_core::commands as cmd;
+use blackbird_core::commands as cmd;
 
 use self::model::{songs, T};
 use super::shell::{self, api, app, bump, toast};
@@ -78,7 +78,9 @@ pub fn start_radio(seeds: Vec<T>) {
     let core = app().core().clone();
     cmd::play_queue(&core, vec![seed.to_song()], 0, None);
     cmd::set_auto(&core, true);
-    cmd::radio_station(&core);
+    // Several seeds (an album, an artist's top songs): the station is built around all of them.
+    let anchor = if seeds.len() > 1 { seeds.iter().map(|s| s.to_song()).collect() } else { Vec::new() };
+    cmd::radio_station(&core, anchor);
 }
 
 /// Rate a song on the server (1–5; 0 clears). Shown at once; put back if the server says no.
@@ -140,7 +142,7 @@ pub fn playlists_changed(v: &Value) {
         .map(|a| {
             a.iter()
                 .filter_map(lists::Card::playlist)
-                .filter(|c| c.title != "Skylark · BPM & key data" && c.title != "Deckify · BPM & key data")
+                .filter(|c| c.title != blackbird_core::infosync::PLAYLIST_NAME && !blackbird_core::infosync::OLD_PLAYLIST_NAMES.contains(&c.title.as_str()))
                 .collect()
         })
         .unwrap_or_default();

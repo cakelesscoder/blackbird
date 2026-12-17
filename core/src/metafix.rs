@@ -1,5 +1,5 @@
 //! Fixes album metadata on the server. Subsonic can't edit tags, so this works on the music
-//! files themselves: you point Skylark at the folder Navidrome scans, it finds an album's files,
+//! files themselves: you point Blackbird at the folder Navidrome scans, it finds an album's files,
 //! looks the album up on MusicBrainz (and its cover on the Cover Art Archive), proposes changes
 //! you pick from, writes them into the files (keeping an undo record), then asks the server to
 //! rescan.
@@ -63,7 +63,7 @@ fn is_audio(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| AUDIO.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Text fields Skylark edits, with the tag key each is stored under.
+/// Text fields Blackbird edits, with the tag key each is stored under.
 const TEXT_FIELDS: [(&str, ItemKey); 13] = [
     ("title", ItemKey::TrackTitle),
     ("artist", ItemKey::TrackArtist),
@@ -84,7 +84,7 @@ fn key_of(field: &str) -> Option<ItemKey> {
     TEXT_FIELDS.iter().find(|(f, _)| *f == field).map(|(_, k)| k.clone())
 }
 
-/// A file's current values for every field Skylark edits (missing = absent).
+/// A file's current values for every field Blackbird edits (missing = absent).
 fn read_tags(path: &Path) -> anyhow::Result<HashMap<String, String>> {
     let file = lofty::read_from_path(path).with_context(|| format!("couldn't read {}", path.display()))?;
     let mut out = HashMap::new();
@@ -314,7 +314,7 @@ fn http() -> &'static reqwest::Client {
     static C: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()
-            .user_agent(concat!("Skylark/", env!("CARGO_PKG_VERSION"), " ( https://github.com/cakelesscoder/deckify )"))
+            .user_agent(concat!("Blackbird/", env!("CARGO_PKG_VERSION"), " ( https://github.com/cakelesscoder/deckify )"))
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .build()
@@ -654,7 +654,7 @@ async fn propose(core: &Arc<Core>, album_id: &str, release: Option<String>) -> a
     let mut proposal = Proposal { album_id: album_id.into(), album: album.clone(), artist: artist.clone(), folder: None, tracks, release: None, candidates: Vec::new(), changes: Vec::new(), cover: None, note: None, confident: false };
     if files.iter().all(Option::is_none) {
         proposal.note = Some(format!(
-            "Couldn't find this album's files in {}. Is that the folder Navidrome scans? Turning on \"Report real path\" for Skylark in Navidrome's player settings helps it find them.",
+            "Couldn't find this album's files in {}. Is that the folder Navidrome scans? Turning on \"Report real path\" for Blackbird in Navidrome's player settings helps it find them.",
             root.display()
         ));
         return Ok(proposal);
@@ -882,7 +882,7 @@ async fn rescan(core: &Arc<Core>) -> Result<(), String> {
     api.get("startScan", &[]).await.map(|_| ()).map_err(|e| {
         let e = format!("{e:#}");
         if e.to_lowercase().contains("admin") || e.contains("authoriz") || e.contains("permission") {
-            "your Navidrome account isn't an admin, so Skylark can't start a scan. Navidrome picks up changed files on its next scan.".into()
+            "your Navidrome account isn't an admin, so Blackbird can't start a scan. Navidrome picks up changed files on its next scan.".into()
         } else {
             e
         }
@@ -1164,7 +1164,7 @@ mod tests {
 
     #[test]
     fn resolves_server_paths_under_a_local_folder() {
-        let root = std::env::temp_dir().join(format!("skylark-metafix-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("blackbird-metafix-{}", std::process::id()));
         let album = root.join("Artist").join("Album");
         std::fs::create_dir_all(&album).unwrap();
         std::fs::write(album.join("01 Song.flac"), b"x").unwrap();
@@ -1174,16 +1174,16 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// Against the real library and MusicBrainz: SKYLARK_MUSIC=/path cargo test -- --ignored live_album
+    /// Against the real library and MusicBrainz: BLACKBIRD_MUSIC=/path cargo test -- --ignored live_album
     #[test]
     #[ignore]
     fn live_album() {
-        let root = PathBuf::from(std::env::var("SKYLARK_MUSIC").unwrap());
+        let root = PathBuf::from(std::env::var("BLACKBIRD_MUSIC").unwrap());
         let s = crate::config::load::<crate::subsonic::Session>(&crate::config::session_path()).unwrap();
         let api = crate::subsonic::Subsonic::new(s);
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {
-            let name = std::env::var("SKYLARK_ALBUM").unwrap_or("Wasting Light".into());
+            let name = std::env::var("BLACKBIRD_ALBUM").unwrap_or("Wasting Light".into());
             let r = api.get("search3", &[("query".into(), name.clone()), ("albumCount".into(), "1".into()), ("songCount".into(), "0".into()), ("artistCount".into(), "0".into())]).await.unwrap();
             let id = r.pointer("/searchResult3/album/0/id").and_then(Value::as_str).unwrap().to_string();
             let a = api.get("getAlbum", &[("id".into(), id)]).await.unwrap()["album"].clone();
@@ -1206,11 +1206,11 @@ mod tests {
         });
     }
 
-    /// Write and undo on a copy of a real file: SKYLARK_COPY=/tmp/x.flac cargo test -- --ignored copy_roundtrip
+    /// Write and undo on a copy of a real file: BLACKBIRD_COPY=/tmp/x.flac cargo test -- --ignored copy_roundtrip
     #[test]
     #[ignore]
     fn copy_roundtrip() {
-        let p = PathBuf::from(std::env::var("SKYLARK_COPY").unwrap());
+        let p = PathBuf::from(std::env::var("BLACKBIRD_COPY").unwrap());
         let before = read_tags(&p).unwrap();
         let old = write_tags(&p, &[("genre".into(), Some("Test Genre".into())), ("date".into(), Some("1999-01-02".into())), ("original_date".into(), Some("1999".into())), ("track".into(), Some("7".into())), ("mb_release".into(), Some("abc".into()))]).unwrap();
         let mid = read_tags(&p).unwrap();
@@ -1235,7 +1235,7 @@ mod tests {
     #[test]
     fn writes_and_restores_tags() {
         // A minimal FLAC needs real stream info; use an ID3 tag on a dummy MP3-less file instead.
-        let p = std::env::temp_dir().join(format!("skylark-metafix-{}.mp3", std::process::id()));
+        let p = std::env::temp_dir().join(format!("blackbird-metafix-{}.mp3", std::process::id()));
         // One silent MPEG-1 Layer III frame (128 kbps, 44.1 kHz), repeated.
         let mut frame = vec![0xFF, 0xFB, 0x90, 0x64];
         frame.resize(417, 0);

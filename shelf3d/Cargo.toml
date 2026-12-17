@@ -2,7 +2,7 @@
 name = "shelf3d"
 version = "0.1.0"
 edition = "2021"
-description = "Software 3D for Skylark's album shelf: record sleeves on a sweeping arc"
+description = "Software 3D for Blackbird's album shelf: record sleeves on a sweeping arc"
 
 [dependencies]
 

@@ -15,14 +15,14 @@ pub struct Recording {
 }
 
 pub fn recordings_dir() -> PathBuf {
-    crate::config::music_dir().parent().map(|p| p.join("Skylark Recordings")).unwrap_or_else(|| PathBuf::from("Skylark Recordings"))
+    crate::config::music_dir().parent().map(|p| p.join("Blackbird Recordings")).unwrap_or_else(|| PathBuf::from("Blackbird Recordings"))
 }
 
 /// Start recording at `rate` Hz stereo. Returns the producer for the audio thread.
 pub fn start(rate: u32) -> anyhow::Result<(Recording, Producer<f32>)> {
     let dir = recordings_dir();
     std::fs::create_dir_all(&dir)?;
-    let name = chrono::Local::now().format("Skylark mix %Y-%m-%d %H-%M-%S.wav").to_string();
+    let name = chrono::Local::now().format("Blackbird mix %Y-%m-%d %H-%M-%S.wav").to_string();
     let path = dir.join(name);
     // ~4 s of headroom so a slow disk never makes the audio thread drop samples.
     let (prod, cons) = RingBuffer::<f32>::new(rate as usize * 2 * 4);

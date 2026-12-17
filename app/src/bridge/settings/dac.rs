@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::Value;
 use slint::ComponentHandle;
 
-use skylark_core::peq::{self, Band, Profile};
+use blackbird_core::peq::{self, Band, Profile};
 
 use super::util::{js, model, s, strs};
 use crate::bridge::shell::{app, confirm, prompt_text, spawn, toast};
@@ -26,7 +26,7 @@ const MIN_F: f64 = 20.0;
 const MAX_F: f64 = 20000.0;
 const STOCK_F: [f64; 10] = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
 const KINDS: [&str; 3] = ["PK", "LS", "HS"];
-const PRESETS_KEY: &str = "skylark-dac-presets";
+const PRESETS_KEY: &str = "blackbird-dac-presets";
 const RANGE: f64 = 12.0;
 
 #[derive(Default)]
@@ -224,7 +224,7 @@ fn to_text(p: &Profile) -> String {
     lines.join("\n") + "\n"
 }
 
-/// Skylark's own 10-band EQ, as the DAC's bands (same shapes the software EQ uses).
+/// Blackbird's own 10-band EQ, as the DAC's bands (same shapes the software EQ uses).
 fn from_app(gains: &[f32], preamp: f32, auto_headroom: bool, n: usize) -> Profile {
     let f = [32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
     let mut bands: Vec<Band> = f
@@ -614,7 +614,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         let n = band_count();
         let eq = app().core().player.lock().settings.eq.clone();
         edit(|p| *p = from_app(&eq.gains, eq.preamp, eq.auto_headroom, n));
-        toast("Copied Skylark's EQ to the DAC: switch the software EQ off so it isn't applied twice");
+        toast("Copied Blackbird's EQ to the DAC: switch the software EQ off so it isn't applied twice");
     });
     d.on_copy_text(|| toast("Copied as Equalizer APO / AutoEQ text"));
     d.on_load_preset(|i| {

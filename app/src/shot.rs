@@ -1,7 +1,7 @@
 //! Headless screenshots for development: draws the real interface with Slint's software
-//! renderer, no window, no sound (SKYLARK_SILENT), and saves PNGs.
+//! renderer, no window, no sound (BLACKBIRD_SILENT), and saves PNGs.
 //!
-//!   skylark-native --shot "size:1600x1000;route:albums;wait:3;shot:/tmp/a.png;click:120,300;wait:1;shot:/tmp/b.png"
+//!   blackbird-native --shot "size:1600x1000;route:albums;wait:3;shot:/tmp/a.png;click:120,300;wait:1;shot:/tmp/b.png"
 //!
 //! Steps (separated by `;`): `size:WxH`, `scale:F`, `route:NAME` (Nav.navigate; `route:NAME=PARAM`
 //! for Nav.navigate-to), `mode:listen|dj`,
@@ -229,23 +229,23 @@ pub fn run(ui: &AppWindow, ctx: &Arc<Ctx>, s: Script) {
                 let p: Vec<&str> = arg.split(',').collect();
                 let deck = if p[0].eq_ignore_ascii_case("b") { 1 } else { 0 };
                 let n: usize = p.get(1).and_then(|x| x.trim().parse().ok()).unwrap_or(0);
-                let song = skylark_core::commands::player_state(&ctx.core).queue.get(n).cloned();
+                let song = blackbird_core::commands::player_state(&ctx.core).queue.get(n).cloned();
                 match song {
                     Some(song) => {
-                        let _ = skylark_core::commands::deck_load(&ctx.core, deck, song);
+                        let _ = blackbird_core::commands::deck_load(&ctx.core, deck, song);
                     }
                     None => eprintln!("shot: no queue song {n}"),
                 }
             }
             "play" => {
                 let deck = if arg.eq_ignore_ascii_case("b") { 1 } else { 0 };
-                let _ = skylark_core::commands::deck_toggle(&ctx.core, deck);
+                let _ = blackbird_core::commands::deck_toggle(&ctx.core, deck);
             }
             "seek" => {
                 let p: Vec<&str> = arg.split(',').collect();
                 let deck = if p[0].eq_ignore_ascii_case("b") { 1 } else { 0 };
                 let secs: f64 = p.get(1).and_then(|x| x.trim().parse().ok()).unwrap_or(0.0);
-                let _ = skylark_core::commands::deck_seek(&ctx.core, deck, secs, None);
+                let _ = blackbird_core::commands::deck_seek(&ctx.core, deck, secs, None);
             }
             "tempocheck" => ui.global::<crate::Dj>().invoke_tc_start(),
             "open" | "close" => {
