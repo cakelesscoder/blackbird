@@ -68,6 +68,9 @@ export global Viz {
     in property <float> bass;
     in property <image> ambient-frame;
     in property <bool> ambient-has-frame;
+    // The Now Playing panel's small spectrum (surface "npp").
+    in property <image> np-panel-frame;
+    in property <bool> np-panel-has-frame;
     // A surface's size in logical pixels, and (full-screen player) where the cover sits:
     // id, width, height, cover centre x, y, cover width.
     callback surface(string, length, length, length, length, length);

@@ -48,7 +48,6 @@ struct GenresSt {
     seed: Option<String>,
     width: u8,
     filter: String,
-    gen: u64,
 }
 
 thread_local! {
@@ -540,12 +539,13 @@ fn eras_changed() {
                 }
             })
             .collect();
-        e.set_bars(ModelRc::new(VecModel::from(bars)));
+        // In place: the timeline's touch area and hover stay put while a drag changes the pick.
+        sync(e.get_bars(), bars, |m| e.set_bars(m));
         let decades: Vec<EraDecade> = (min..=hi)
             .step_by(10)
             .map(|d| EraDecade { label: format!("{d}s").into(), start: d - min, span: (hi - d + 1).min(10), on: x.range == Some((ym(d, 1), ym(d + 9, 12))) })
             .collect();
-        e.set_decades(ModelRc::new(VecModel::from(decades)));
+        sync(e.get_decades(), decades, |m| e.set_decades(m));
         // The year's months and seasons.
         match x.year.and_then(|y| ys.get(&y).map(|i| (y, i))) {
             Some((y, info)) => {
@@ -570,7 +570,7 @@ fn eras_changed() {
                         tip: format!("{}–{}", MONTHS[(m_of(s.2 .0) - 1) as usize], MONTHS[(m_of(s.2 .1) - 1) as usize]).into(),
                     });
                 }
-                e.set_seasons(ModelRc::new(VecModel::from(chips)));
+                sync(e.get_seasons(), chips, |m| e.set_seasons(m));
                 let mp = info.months.iter().copied().max().unwrap_or(1).max(1) as f32;
                 let months: Vec<EraMonth> = (0..12)
                     .map(|i| EraMonth {
@@ -581,7 +581,7 @@ fn eras_changed() {
                         tip: format!("{} {y}: {} songs (Shift-click to stretch the selection)", MONTHS_LONG[i], info.months[i]).into(),
                     })
                     .collect();
-                e.set_months(ModelRc::new(VecModel::from(months)));
+                sync(e.get_months(), months, |m| e.set_months(m));
             }
             None => e.set_year(0),
         }
@@ -641,6 +641,22 @@ fn eras_changed() {
     });
 }
 
+/// Show `new` in the model `cur`: row by row (only the rows that differ) when it's a VecModel of
+/// the same length, so the elements built for its rows survive; otherwise a new model.
+fn sync<V: Clone + PartialEq + 'static>(cur: ModelRc<V>, new: Vec<V>, set: impl FnOnce(ModelRc<V>)) {
+    if let Some(vm) = cur.as_any().downcast_ref::<VecModel<V>>() {
+        if vm.row_count() == new.len() {
+            for (i, v) in new.into_iter().enumerate() {
+                if vm.row_data(i).as_ref() != Some(&v) {
+                    vm.set_row_data(i, v);
+                }
+            }
+            return;
+        }
+    }
+    set(ModelRc::new(VecModel::from(new)));
+}
+
 fn era_pick(r: (i32, i32), shift: bool) {
     E.with(|x| {
         let mut x = x.borrow_mut();
@@ -650,8 +666,11 @@ fn era_pick(r: (i32, i32), shift: bool) {
         });
     });
     let u = win();
-    u.global::<Eras>().set_browsing(false);
+    let e = u.global::<Eras>();
+    e.set_browsing(false);
     eras_changed();
+    // The view brings the mix box into sight (scrollIntoView, nearest, smooth).
+    e.set_reveal(e.get_reveal() + 1);
 }
 
 /// Songs of `albums`, a few requests at a time, stopping at `enough` (if given).

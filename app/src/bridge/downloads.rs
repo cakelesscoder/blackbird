@@ -17,7 +17,7 @@ use super::library::lists::{self, Opts};
 use super::library::model::{Track, T};
 use super::shell::{self, app, blocking, confirm, cover_then, open_menu, spawn, toast, MenuHandlers};
 use crate::ctx::Ctx;
-use crate::{AppWindow, CardData, Dl, DlCard, DlRow, Nav, Ui};
+use crate::{AppWindow, CardData, Detail, Dl, DlBtn, DlCard, DlRow, Nav, Ui};
 
 #[derive(Default)]
 struct St {
@@ -644,7 +644,283 @@ fn remove(key: String) {
     });
 }
 
+// ---------------------------------------------------------------- the page's Download button
+
+/// The album / playlist page's songs (kind, id, songs); None on other pages.
+fn hero_target() -> Option<(String, String, Vec<Song>)> {
+    let ui = app().ui();
+    let d = ui.global::<Detail>();
+    let kind = d.get_kind().to_string();
+    if kind != "album" && kind != "playlist" {
+        return None;
+    }
+    let songs = super::library::model::songs(&lists::all("detail"));
+    (!songs.is_empty()).then(|| (kind, d.get_id().to_string(), songs))
+}
+
+fn usual_quality() -> String {
+    app().core().player.lock().settings.download_quality.clone()
+}
+
+/// The quality every downloaded song of these has, if they all have the same.
+fn have_quality(songs: &[Song]) -> Option<String> {
+    let ids: std::collections::HashSet<&str> = songs.iter().map(|s| s.id.as_str()).collect();
+    let mut qs: Vec<String> = cmd::list_downloads(app().core()).into_iter().filter(|e| ids.contains(e.song.id.as_str())).map(|e| e.quality).collect();
+    qs.sort();
+    qs.dedup();
+    (qs.len() == 1).then(|| qs.remove(0))
+}
+
+/// Downloaded of these, and the ones still downloading (with how far each is).
+fn hero_counts(songs: &[Song], status: &Value) -> (usize, Vec<f64>) {
+    let have = {
+        let a = app();
+        let st = a.st.borrow();
+        songs.iter().filter(|s| st.downloaded.contains(&s.id)).count()
+    };
+    let ids: std::collections::HashSet<&str> = songs.iter().map(|s| s.id.as_str()).collect();
+    let active: Vec<f64> = status
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|p| p.get("id").and_then(Value::as_str).is_some_and(|id| ids.contains(id)) && !matches!(p.get("state").and_then(Value::as_str), Some("error") | Some("done")))
+        .map(|p| {
+            let (r, t) = (p.get("received").and_then(Value::as_u64).unwrap_or(0), p.get("total").and_then(Value::as_u64).unwrap_or(0));
+            if t > 0 { (r as f64 / t as f64).min(1.0) } else { 0.0 }
+        })
+        .collect();
+    (have, active)
+}
+
+fn hero_status() -> Value {
+    serde_json::to_value(cmd::download_progress(app().core())).unwrap_or(Value::Null)
+}
+
+/// Work the button out again (the page or the downloads changed).
+fn hero_render(status: Option<&Value>) {
+    let ui = app().ui();
+    let b = ui.global::<DlBtn>();
+    let Some((_, _, songs)) = hero_target() else {
+        b.set_mode("".into());
+        return;
+    };
+    let fresh;
+    let status = match status {
+        Some(v) => v,
+        None => {
+            fresh = hero_status();
+            &fresh
+        }
+    };
+    let n = songs.len();
+    let (have, active) = hero_counts(&songs, status);
+    let paused = status.get("paused").and_then(Value::as_bool).unwrap_or(false);
+    b.set_paused(paused);
+    b.set_disabled(false);
+    if !active.is_empty() {
+        let got = n.saturating_sub(active.len());
+        b.set_mode("going".into());
+        b.set_label(format!("{got}/{n}").into());
+        b.set_sub("".into());
+        b.set_frac(((got as f64 + active.iter().sum::<f64>()) / n as f64) as f32);
+        b.set_tip(if paused { "Downloads are paused" } else { "Downloading: click for options" }.into());
+    } else if have == n {
+        let q = have_quality(&songs);
+        b.set_mode("done".into());
+        b.set_label(format!("Downloaded{}", q.filter(|q| q != "original").map(|q| format!(" · {q}")).unwrap_or_default()).into());
+        b.set_sub("".into());
+        b.set_tip("Downloaded: plays offline. Click to change quality or remove".into());
+    } else {
+        let q = usual_quality();
+        b.set_mode("idle".into());
+        b.set_label(if have > 0 { format!("Download rest ({})", n - have) } else { "Download".into() }.into());
+        b.set_sub(if q == "original" { "".into() } else { q.clone().into() });
+        b.set_tip(format!("Save for offline listening as {}", quality_label(&q)).into());
+        b.set_disabled(ui.global::<Ui>().get_offline());
+    }
+}
+
+/// Download (again) at `q`; it becomes the usual quality.
+fn hero_start(q: String) {
+    let Some((kind, id, songs)) = hero_target() else { return };
+    let a = app();
+    let core = a.core().clone();
+    if q != usual_quality() {
+        cmd::set_download_quality(&core, q.clone());
+    }
+    let (have, _) = hero_counts(&songs, &Value::Null);
+    let n = songs.len();
+    let done = have == n;
+    let key = format!("{kind}:{id}");
+    if done && collection_exists(&key) {
+        // Already downloaded: the files are replaced at the new quality as each finishes.
+        let handle = core.app.clone();
+        let q2 = q.clone();
+        spawn(async move { cmd::download_collection_quality(&core, handle, key, q2).await }, move |r| match r {
+            Ok(_) => toast(format!("Downloading {n} tracks · {}", quality_label(&q))),
+            Err(e) => toast(format!("Couldn't start: {e}")),
+        });
+        return;
+    }
+    let name = a.ui().global::<Detail>().get_title().to_string();
+    let cover = songs.iter().find_map(|s| s.extra.get("coverArt").and_then(Value::as_str).map(String::from));
+    let one = (n == 1).then(|| songs[0].title.clone());
+    let target = skylark_core::downloads::Target { kind, id: Some(id), name, cover_art: cover };
+    match cmd::download_songs(&core, core.app.clone(), songs, Some(q.clone()), Some(target)) {
+        Ok(()) => {
+            let todo = if done { n } else { n - have };
+            toast(match one {
+                Some(t) if todo == 1 => format!("Downloading \"{t}\" · {}", quality_label(&q)),
+                _ => format!("Downloading {todo} tracks · {}", quality_label(&q)),
+            });
+            shell::later(300, || hero_render(None));
+        }
+        Err(e) => toast(e),
+    }
+}
+
+fn collection_exists(key: &str) -> bool {
+    cmd::download_collections(app().core()).iter().any(|c| c.c.key == key)
+}
+
+fn hero_remove() {
+    let Some((kind, id, songs)) = hero_target() else { return };
+    let a = app();
+    let core = a.core().clone();
+    let key = format!("{kind}:{id}");
+    if collection_exists(&key) {
+        cmd::remove_download_collection(&core, core.app.clone(), key);
+    } else {
+        for s in &songs {
+            let _ = cmd::delete_download(&core, s.id.clone());
+        }
+    }
+    toast("Removed downloads");
+    shell::later(300, || hero_render(None));
+}
+
+/// The qualities with the size each would take (and whether it fits), `current` ticked.
+fn quality_entries(songs: &[Song], current: &str) -> Vec<crate::MenuEntry> {
+    let free = cmd::downloads_storage(app().core()).free;
+    let opts = [("original", "Original", "as on the server"), ("320", "High", "MP3 320 kbps"), ("192", "Standard", "MP3 192 kbps"), ("128", "Space saver", "MP3 128 kbps")];
+    let mut v: Vec<crate::MenuEntry> = opts
+        .iter()
+        .map(|(q, name, what)| {
+            let bytes = estimate(songs, q);
+            let tight = free.is_some_and(|f| bytes > f);
+            shell::item(if tight { "tight" } else { q }, format!("{name} · {what} · {}{}{}", if *q == "original" { "" } else { "≈ " }, fmt_bytes(bytes), if tight { " (not enough space)" } else { "" }), if *q == current { "check" } else { "" })
+        })
+        .collect();
+    // The foot: how much it is, and the room there is.
+    let secs: f64 = songs.iter().filter_map(|s| s.duration).sum();
+    v.push(shell::sep());
+    let mut e = shell::item(
+        "free",
+        format!("{} {} · {}{}", songs.len(), if songs.len() == 1 { "track" } else { "tracks" }, fmt_duration(secs), free.map(|f| format!(" · {} free", fmt_bytes(f))).unwrap_or_default()),
+        "",
+    );
+    e.kind = "note".into();
+    v.push(e);
+    v
+}
+
+/// The arrow (and a downloaded page's button): pick a quality; remove what's downloaded.
+fn hero_quality_menu(x: f32, y: f32) {
+    let Some((_, _, songs)) = hero_target() else { return };
+    let (have, _) = hero_counts(&songs, &Value::Null);
+    let done = have == songs.len();
+    let have_q = if done { have_quality(&songs) } else { None };
+    let current = if done { have_q.clone().unwrap_or_default() } else { usual_quality() };
+    let mut entries = quality_entries(&songs, &current);
+    if have > 0 {
+        entries.push(shell::sep());
+        entries.push(shell::danger(shell::item("remove", if have > 1 { "Remove downloads" } else { "Remove download" }, "trash")));
+    }
+    open_menu(
+        x,
+        y,
+        if done { "Download again as" } else { "Download as" },
+        "download",
+        entries,
+        -1,
+        MenuHandlers {
+            on: Rc::new(move |q: &str| match q {
+                "tight" => toast("Not enough free space for that"),
+                "free" => {}
+                "remove" => hero_remove(),
+                q if done && have_q.as_deref() == Some(q) => {}
+                q => hero_start(q.to_string()),
+            }),
+            rate: None,
+            sub: None,
+        },
+    );
+}
+
+/// While it downloads: pause / resume, show progress, stop.
+fn hero_going_menu(x: f32, y: f32) {
+    let Some((kind, id, songs)) = hero_target() else { return };
+    let status = hero_status();
+    let (_, active) = hero_counts(&songs, &status);
+    let n = songs.len();
+    let got = n.saturating_sub(active.len());
+    let paused = status.get("paused").and_then(Value::as_bool).unwrap_or(false);
+    let entries = vec![
+        if paused { shell::item("resume", "Resume downloads", "play") } else { shell::item("pause", "Pause all downloads", "pause") },
+        shell::item("show", "Show progress", "download"),
+        shell::sep(),
+        shell::danger(shell::item("stop", if got > 0 { "Stop downloading (keep the finished ones)" } else { "Stop downloading" }, "close")),
+    ];
+    let key = format!("{kind}:{id}");
+    open_menu(
+        x,
+        y,
+        &format!("{} · {got} of {n}", if paused { "Paused" } else { "Downloading" }),
+        "download",
+        entries,
+        -1,
+        MenuHandlers {
+            on: Rc::new(move |what: &str| {
+                let a = app();
+                let core = a.core().clone();
+                match what {
+                    "pause" | "resume" => cmd::downloads_pause(&core, core.app.clone(), what == "pause"),
+                    "show" => a.ui().global::<Nav>().invoke_navigate("downloads".into()),
+                    "stop" => {
+                        if collection_exists(&key) {
+                            cmd::downloads_cancel(&core, core.app.clone(), Some(key.clone()), None);
+                        } else {
+                            let ids: Vec<String> = hero_target().map(|(_, _, s)| s.into_iter().map(|s| s.id).collect()).unwrap_or_default();
+                            for id in ids {
+                                cmd::downloads_cancel(&core, core.app.clone(), None, Some(id));
+                            }
+                        }
+                        toast("Stopped downloading");
+                    }
+                    _ => {}
+                }
+                shell::later(300, || hero_render(None));
+            }),
+            rate: None,
+            sub: None,
+        },
+    );
+}
+
 pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
+    let b = ui.global::<DlBtn>();
+    b.on_refresh(|_| hero_render(None));
+    b.on_main(|x, y| {
+        let mode = app().ui().global::<DlBtn>().get_mode();
+        match mode.as_str() {
+            "idle" => hero_start(usual_quality()),
+            "going" => hero_going_menu(x, y),
+            "done" => hero_quality_menu(x, y),
+            _ => {}
+        }
+    });
+    b.on_caret(|x, y| hero_quality_menu(x, y));
     let d = ui.global::<Dl>();
     d.on_shown(|route, param| {
         let (route, param) = (route.to_string(), param.to_string());
@@ -778,10 +1054,17 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         if showing() {
             render_activity();
         }
+        if !app().ui().global::<DlBtn>().get_mode().is_empty() {
+            hero_render(Some(v));
+        }
     });
     ctx.hub.on("downloads-changed", |_| {
         if showing() {
             refresh();
+        }
+        if !app().ui().global::<DlBtn>().get_mode().is_empty() {
+            // The library's downloaded set catches up first.
+            shell::later(150, || hero_render(None));
         }
     });
     ctx.hub.on("network", |_| {

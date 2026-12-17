@@ -184,6 +184,10 @@ export component ScrollingWave inherits Rectangle {
             }
         }
         scroll-event(e) => {
+            // A sideways swipe isn't a zoom.
+            if e.delta-y == 0 {
+                return reject;
+            }
             Dj.wave-zoom(root.deck, e.delta-y > 0 ? 0.87 : 1.15);
             accept
         }
@@ -199,6 +203,8 @@ export component MixScrub inherits Rectangle {
     property <bool> can: lead == 0 ? l0 : l1;
     property <length> last-x;
     property <length> shift;
+    // Shift held: 4× the distance per pixel.
+    property <bool> fast;
     height: 16px;
     border-radius: 5px;
     clip: true;
@@ -233,6 +239,7 @@ export component MixScrub inherits Rectangle {
         changed has-hover => { Dj.hint(self.has-hover, "Drag to scrub both decks together, in step. Let go while moving to throw them.", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
         mouse-cursor: root.can ? (self.pressed ? grabbing : grab) : default;
         pointer-event(e) => {
+            root.fast = e.modifiers.shift;
             if !root.can || e.button != PointerEventButton.left {
                 return;
             }
@@ -245,7 +252,7 @@ export component MixScrub inherits Rectangle {
         }
         moved => {
             if self.pressed && root.can {
-                Dj.scratch-move(root.lead, -(self.mouse-x - root.last-x) / root.width * Dj.span[root.lead]);
+                Dj.scratch-move(root.lead, -(self.mouse-x - root.last-x) / root.width * Dj.span[root.lead] * (root.fast ? 4 : 1));
                 root.shift += self.mouse-x - root.last-x;
                 root.last-x = self.mouse-x;
             }
@@ -264,8 +271,10 @@ export component Overview inherits Rectangle {
     property <float> pos: deck == 0 ? Dj.pos-a : Dj.pos-b;
     property <float> dur: max(info.duration, 1);
     property <bool> dragging;
+    // Just let go: keep the marker where it was dropped until the new plan arrives.
+    property <bool> holding;
     property <float> drag-t;
-    property <float> mark-t: dragging ? drag-t : mark.at;
+    property <float> mark-t: dragging || holding ? drag-t : mark.at;
     property <bool> near-mark: mark.on && abs(ta.mouse-x - mark.at / dur * self.width) <= 7px;
     pure function xof(t: float) -> length { return t / dur * self.width; }
     background: Theme.glass-3;
@@ -378,6 +387,9 @@ export component Overview inherits Rectangle {
             } else if e.kind == PointerEventKind.up && root.dragging {
                 root.dragging = false;
                 if abs(root.drag-t - root.mark.at) > 0.05 {
+                    root.holding = true;
+                    hold.running = false;
+                    hold.running = true;
                     Dj.move-mark(root.deck, root.drag-t);
                 }
             }
@@ -386,6 +398,14 @@ export component Overview inherits Rectangle {
             if root.dragging {
                 root.drag-t = clamp(self.mouse-x / root.width, 0, 1) * root.info.duration;
             }
+        }
+    }
+    hold := Timer {
+        interval: 400ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.holding = false;
         }
     }
     if Dj.plan-custom && mark.on: Rectangle {

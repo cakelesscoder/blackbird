@@ -25,6 +25,7 @@ import { DjView, Dj, TempoCheckDialog } from "../dj/dj.slint";
 import { SettingsView } from "../settings/settings.slint";
 import { DownloadsView } from "../downloads/downloads.slint";
 import { ShareDialog, CastPopover } from "../share/share.slint";
+import { KeyWheel } from "keywheel.slint";
 
 component PanelContent inherits Rectangle {
     in property <string> id;
@@ -41,6 +42,11 @@ component PanelControls inherits HorizontalLayout {
     in property <string> id;
     in property <string> place;
     in property <bool> show;
+    // Floating: where the panel is (window coordinates), so it can follow the pointer by the spot
+    // the grip was taken at.
+    in property <bool> floating;
+    in property <length> frame-x;
+    in property <length> frame-y;
     spacing: 2px;
     property <bool> busy: gta.pressed || mta.has-hover || gta.has-hover || pop.is-open;
     opacity: root.show || root.busy ? 1 : 0;
@@ -67,6 +73,9 @@ component PanelControls inherits HorizontalLayout {
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                     self.live = false;
+                    if root.floating {
+                        Ui.front-panel(root.id);
+                    }
                 } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
                     if self.live {
                         self.live = false;
@@ -80,6 +89,9 @@ component PanelControls inherits HorizontalLayout {
                 if self.pressed {
                     if !self.live && (abs(self.mouse-x - self.pressed-x) > 5px || abs(self.mouse-y - self.pressed-y) > 5px) {
                         self.live = true;
+                        Ui.pdrag-float = root.floating;
+                        Ui.pdrag-ox = root.floating ? self.absolute-position.x + self.pressed-x - root.frame-x : 40px;
+                        Ui.pdrag-oy = root.floating ? self.absolute-position.y + self.pressed-y - root.frame-y : 14px;
                         Ui.pdrag = root.id;
                     }
                     if self.live {
@@ -101,8 +113,18 @@ component PanelControls inherits HorizontalLayout {
             color: mta.has-hover ? Theme.text : Theme.text-dim;
         }
         mta := TouchArea {
+            changed has-hover => {
+                if self.has-hover {
+                    Tip.show("Panel options", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                } else {
+                    Tip.hide("Panel options");
+                }
+            }
             mouse-cursor: pointer;
-            clicked => { pop.show(); }
+            clicked => {
+                Tip.hide("Panel options");
+                pop.show();
+            }
         }
         pop := PopupWindow {
             x: 20px - 140px;
@@ -238,51 +260,94 @@ component PanelFrame inherits Rectangle {
     }
 }
 
-// A floating panel (FloatingPanel): over everything, dragged by its title, resized by its corner.
+// A floating panel (FloatingPanel): over everything, dragged by its title strip (or its own
+// header: queue, equalizer) or grip, resized by its corner; a press brings it to the front. While
+// dragged it follows the pointer.
 component FloatFrame inherits Rectangle {
     in property <PanelSlot> slot;
     in property <length> win-w;
     in property <length> win-h;
+    // The drag is over a dock spot (the shell previews it there).
+    in property <bool> docking;
     property <bool> player: root.slot.id == "player";
     property <bool> own-header: root.slot.id == "queue" || root.slot.id == "eq";
+    property <length> head-h: root.own-header ? 40px : 26px;
     property <length> rw: max(220px, root.slot.w + self.dw);
     property <length> rh: max(80px, root.slot.h + self.dh);
     property <length> dw;
     property <length> dh;
+    property <bool> dragging: Ui.pdrag == root.slot.id;
+    property <length> want-x: root.dragging ? Ui.pdrag-x - Ui.pdrag-ox : root.slot.x;
+    property <length> want-y: root.dragging ? Ui.pdrag-y - Ui.pdrag-oy : root.slot.y;
+    z: root.slot.z;
     width: min(root.rw, root.win-w - 16px);
     height: root.player ? (Nav.mode == "dj" || root.width >= 640px ? 92px : 176px) : min(root.rh, root.win-h - 16px);
-    x: max(8px - self.width + 80px, min(root.slot.x, root.win-w - 80px));
-    y: max(0px, min(root.slot.y, root.win-h - 40px));
+    x: max(8px - self.width + 80px, min(root.want-x, root.win-w - 80px));
+    y: max(0px, min(root.want-y, root.win-h - 40px));
     background: Theme.panel-solid;
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: Theme.border;
-    drop-shadow-blur: 50px;
+    drop-shadow-blur: root.dragging ? 60px : 50px;
     drop-shadow-color: #00000073;
-    drop-shadow-offset-y: 18px;
-    opacity: Ui.pdrag == root.slot.id ? 0.35 : 1;
+    drop-shadow-offset-y: root.dragging ? 24px : 18px;
+    opacity: root.dragging && root.docking ? 0.35 : 1;
     hov := TouchArea {
-      Rectangle {
-        clip: true;
-        border-radius: Theme.radius;
-        VerticalLayout {
-            if !root.own-header: HorizontalLayout {
-                height: 26px;
-                padding-left: 12px;
-                Text {
-                    text: root.slot.title;
-                    font-size: Theme.fs-tiny;
-                    letter-spacing: 0.8px;
-                    color: Theme.text-faint;
-                    vertical-alignment: center;
+        // Dragging by the title strip / header.
+        property <bool> held;
+        property <bool> live;
+        mouse-cursor: self.mouse-y < root.head-h ? (root.dragging ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.default;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                Ui.front-panel(root.slot.id);
+                self.held = self.mouse-y < root.head-h;
+                self.live = false;
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                if self.live {
+                    self.live = false;
+                    Ui.pdrag-x = self.absolute-position.x + self.mouse-x;
+                    Ui.pdrag-y = self.absolute-position.y + self.mouse-y;
+                    Ui.pdrag-drop = true;
                 }
-            }
-            PanelContent {
-                vertical-stretch: 1;
-                id: root.slot.id;
+                self.held = false;
             }
         }
-      }
+        moved => {
+            if self.pressed && self.held {
+                if !self.live && (abs(self.mouse-x - self.pressed-x) > 5px || abs(self.mouse-y - self.pressed-y) > 5px) {
+                    self.live = true;
+                    Ui.pdrag-float = true;
+                    Ui.pdrag-ox = self.pressed-x;
+                    Ui.pdrag-oy = self.pressed-y;
+                    Ui.pdrag = root.slot.id;
+                }
+                if self.live {
+                    Ui.pdrag-x = self.absolute-position.x + self.mouse-x;
+                    Ui.pdrag-y = self.absolute-position.y + self.mouse-y;
+                }
+            }
+        }
+        Rectangle {
+            clip: true;
+            border-radius: Theme.radius;
+            VerticalLayout {
+                if !root.own-header: HorizontalLayout {
+                    height: 26px;
+                    padding-left: 12px;
+                    Text {
+                        text: root.slot.title;
+                        font-size: Theme.fs-tiny;
+                        letter-spacing: 0.8px;
+                        color: Theme.text-faint;
+                        vertical-alignment: center;
+                    }
+                }
+                PanelContent {
+                    vertical-stretch: 1;
+                    id: root.slot.id;
+                }
+            }
+        }
     }
     PanelControls {
         x: parent.width - self.preferred-width - 6px;
@@ -291,6 +356,9 @@ component FloatFrame inherits Rectangle {
         id: root.slot.id;
         place: "float";
         show: hov.has-hover;
+        floating: true;
+        frame-x: root.absolute-position.x;
+        frame-y: root.absolute-position.y;
     }
     if !root.player: TouchArea {
         x: parent.width - 14px;
@@ -299,6 +367,9 @@ component FloatFrame inherits Rectangle {
         height: 14px;
         mouse-cursor: nwse-resize;
         pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                Ui.front-panel(root.slot.id);
+            }
             if e.kind == PointerEventKind.up {
                 Ui.set-float-rect(root.slot.id, root.x, root.y, root.rw, root.rh);
                 root.dw = 0;
@@ -374,10 +445,27 @@ component HResizer inherits TouchArea {
             Ui.set-panel-height(root.id, clamp(self.h0 + d, 120px, root.win-h * 0.7));
         }
     }
+    // An accent bar in the middle while hovered (.hresizer:hover::after).
+    if root.has-hover || root.pressed: Rectangle {
+        x: root.width * 0.3;
+        y: (root.height - 2px) / 2;
+        width: root.width * 0.4;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+        opacity: 0.5;
+    }
 }
 
 component ShortcutsDialog inherits Rectangle {
     background: #00000073;
+    property <bool> shown;
+    init => {
+        let warm = root.opacity;
+        self.shown = warm >= 0;
+    }
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 150ms; easing: ease; }
     TouchArea {
         clicked => { Ui.shortcuts-open = false; }
     }
@@ -538,10 +626,34 @@ component Main inherits Rectangle {
     property <string> r: !Ui.server && root.is-lib(Nav.route) ? "local"
         : Ui.server && Ui.offline && root.offline-page(Nav.route) ? "downloads"
         : Nav.route;
+    // A new page fades in and rises 4px (.page { animation: pagein .18s }).
+    property <string> page-key: root.r;
+    property <bool> fresh;
+    property <duration> t0;
+    changed page-key => {
+        root.t0 = animation-tick();
+        root.fresh = true;
+        fresh-timer.running = false;
+        fresh-timer.running = true;
+    }
+    fresh-timer := Timer {
+        interval: 220ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.fresh = false;
+        }
+    }
+    property <float> lin: root.fresh ? clamp((animation-tick() - root.t0) / 180ms, 0, 1) : 1;
+    property <float> appear: 1 - (1 - root.lin) * (1 - root.lin);
     VerticalLayout {
         tb := TopBar { }
         Rectangle {
-            vertical-stretch: 1;
+          vertical-stretch: 1;
+          Rectangle {
+            y: (1 - root.appear) * 4px;
+            height: parent.height;
+            opacity: root.appear;
             if root.r == "home": HomeView { }
             if root.r == "albums": AlbumsView { }
             if root.r == "songs": SongsView { }
@@ -557,6 +669,7 @@ component Main inherits Rectangle {
             if root.r == "downloads": DownloadsView { }
             if root.r == "dj": DjView { }
             if root.r == "settings" || root.r == "metadata" || root.r == "dac" || root.r == "integration": SettingsView { }
+          }
         }
     }
 }
@@ -582,10 +695,16 @@ export component Shell inherits Rectangle {
         } else if Ui.pdrop-place != "" {
             Ui.dock-panel(Ui.pdrag, Ui.pdrop-place, Ui.pdrop-order);
         } else {
-            Ui.float-panel(Ui.pdrag, Ui.pdrag-x - 40px, Ui.pdrag-y - 14px);
+            Ui.float-panel(Ui.pdrag, Ui.pdrag-x - Ui.pdrag-ox, Ui.pdrag-y - Ui.pdrag-oy);
         }
+        root.end-panel-drag();
+    }
+    function end-panel-drag() {
         Ui.pdrag = "";
         Ui.pdrop-place = "";
+        Ui.pdrag-float = false;
+        Ui.pdrag-ox = 40px;
+        Ui.pdrag-oy = 14px;
     }
 
     // Wallpaper (blurred ahead of time), dimmed; the see-through tint over everything.
@@ -635,7 +754,7 @@ export component Shell inherits Rectangle {
                     return accept;
                 }
                 if Ui.pdrag != "" {
-                    Ui.pdrag = "";
+                    root.end-panel-drag();
                     return accept;
                 }
             }
@@ -730,6 +849,7 @@ export component Shell inherits Rectangle {
             slot: p;
             win-w: root.width;
             win-h: root.height;
+            docking: root.edge != "" || Ui.pdrop-place != "";
         }
 
         // Panel drag: edge hints and where it'll land.
@@ -738,7 +858,7 @@ export component Shell inherits Rectangle {
             Rectangle { x: parent.width - 6px; width: 6px; background: Theme.accent; opacity: 0.12; }
             Rectangle { y: 0; height: 6px; background: Theme.accent; opacity: 0.12; }
             Rectangle { y: parent.height - 6px; height: 6px; background: Theme.accent; opacity: 0.12; }
-            Rectangle {
+            if !Ui.pdrag-float || root.edge != "" || Ui.pdrop-place != "": Rectangle {
                 x: root.edge == "left" ? 0 : root.edge == "right" ? root.width - Ui.right-w : root.edge != "" ? 0 : Ui.pdrop-place != "" ? Ui.pdrop-x : Ui.pdrag-x - 40px;
                 y: root.edge == "bottom" ? root.height - 90px : root.edge != "" ? 0 : Ui.pdrop-place != "" ? Ui.pdrop-y : Ui.pdrag-y - 14px;
                 width: root.edge == "left" ? Ui.left-w : root.edge == "right" ? Ui.right-w : root.edge != "" ? root.width : Ui.pdrop-place != "" ? Ui.pdrop-w : 300px;
@@ -780,21 +900,40 @@ export component Shell inherits Rectangle {
         }
     }
 
-    // Overlays.
-    if Ui.fullscreen: FullscreenPlayer { }
+    // Overlays. The full-screen player stays while it shrinks back (Ui.np-mounted).
+    if Ui.fullscreen || Ui.np-mounted: FullscreenPlayer { }
     if Ui.share-open: ShareDialog { }
     if Ui.cast-open: Rectangle {
         // A press outside closes it.
         TouchArea {
-            clicked => { Ui.cast-open = false; }
+            clicked => {
+                Ui.cast-open = false;
+                Ui.cast-down = false;
+            }
         }
+        // Under its button when opened from the top (the full-screen player), else above the bar.
         CastPopover {
-            x: root.width - self.width - 24px;
+            x: Ui.cast-down ? clamp(Ui.cast-ax - self.width, 8px, root.width - self.width - 8px) : root.width - self.width - 24px;
             width: 340px;
-            height: min(self.preferred-height, root.height - 140px);
-            y: root.height - 96px - self.height;
+            height: min(self.preferred-height, Ui.cast-down ? root.height - Ui.cast-ay - 16px : root.height - 140px);
+            y: Ui.cast-down ? Ui.cast-ay + 6px : root.height - 96px - self.height;
         }
     }
+    // Closed however it was: the next one opens in its usual place unless told otherwise.
+    property <bool> cast-open: Ui.cast-open;
+    changed cast-open => {
+        if !self.cast-open {
+            Ui.cast-down = false;
+        }
+    }
+    // The key wheel: any key chip opens it; the DJ view sets Dj.key-wheel.
+    property <bool> dj-wheel: Dj.key-wheel;
+    changed dj-wheel => {
+        if self.dj-wheel && !Ui.key-wheel-open {
+            Ui.open-key-wheel();
+        }
+    }
+    if Ui.key-wheel-open: KeyWheel { }
     // The by-ear tempo check opened from a library page (the DJ and Settings views show their own).
     if Dj.tc-open && Nav.route != "dj" && Nav.route != "settings": TempoCheckDialog { }
     if Ui.shortcuts-open: ShortcutsDialog { }

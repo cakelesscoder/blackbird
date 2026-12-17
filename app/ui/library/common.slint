@@ -32,16 +32,27 @@ export component Hero inherits Rectangle {
     in property <bool> round;
     in property <string> placeholder;
     callback menu(length, length);
-    min-height: 190px;
-    // Soft blurred colour behind (.hero-bg): the cover, faint.
-    if root.has-cover: Image {
-        x: -20px;
-        y: -20px;
-        width: parent.width + 40px;
-        height: parent.height + 40px;
-        source: root.backdrop;
-        image-fit: ImageFit.cover;
-        opacity: 0.3;
+    min-height: 190px + 28px;
+    // The hero's own box (.hero: 8px out past the page's edges and top, rounded, clipped):
+    // the cover blurred behind at 45% (.hero-bg), fading out towards the bottom.
+    Rectangle {
+        x: -8px;
+        y: -8px;
+        width: parent.width + 16px;
+        height: parent.height + 8px;
+        border-radius: Theme.radius;
+        clip: true;
+        if root.has-cover: Image {
+            x: -40px;
+            y: -40px;
+            width: parent.width + 80px;
+            height: parent.height + 80px;
+            // Blurred to a wash, so stretching it doesn't show; it carries its own fade
+            // (bridge/library/pages.rs blurred()).
+            source: root.backdrop;
+            image-fit: ImageFit.fill;
+            opacity: 0.45;
+        }
     }
     TouchArea {
         pointer-event(e) => {
@@ -51,6 +62,10 @@ export component Hero inherits Rectangle {
         }
     }
     HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 10px;
+        padding-bottom: 18px;
         spacing: 22px;
         alignment: start;
         VerticalLayout {
@@ -85,4 +100,40 @@ export component Eyebrow inherits Text {
     font-weight: 700;
     letter-spacing: 1.2px;
     color: Theme.text-faint;
+}
+
+// A smooth scroll (the browser's behavior: "smooth"): step() gets each position from `from` to
+// `to`, easing in and out over a time that grows a little with the distance.
+export component Glide {
+    property <length> from;
+    property <length> to;
+    property <duration> t0;
+    property <duration> dur;
+    out property <bool> active;
+    callback step(length);
+    public function go(from: length, to: length) {
+        self.from = from;
+        self.to = to;
+        self.dur = clamp(abs(to - from) / 1px * 0.25ms + 260ms, 260ms, 620ms);
+        self.t0 = animation-tick();
+        self.active = abs(to - from) >= 1px;
+        if !self.active {
+            self.step(to);
+        }
+    }
+    public function stop() {
+        self.active = false;
+    }
+    Timer {
+        interval: 8ms;
+        running: root.active;
+        triggered => {
+            let p = clamp((animation-tick() - root.t0) / root.dur, 0, 1);
+            let e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+            root.step(root.from + (root.to - root.from) * e);
+            if p >= 1 {
+                root.active = false;
+            }
+        }
+    }
 }

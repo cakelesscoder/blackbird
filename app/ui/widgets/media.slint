@@ -3,9 +3,10 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icons.slint";
 import { TipBox } from "controls.slint";
-import { Dnd } from "services.slint";
+import { Dnd, DlBtn } from "services.slint";
 import { Tip } from "services.slint";
 import { HoverTip } from "controls.slint";
+import { Ui } from "../shell/state.slint";
 
 // A cover picture, or a soft gradient while there's none (.art-ph).
 export component Cover inherits Rectangle {
@@ -16,6 +17,8 @@ export component Cover inherits Rectangle {
     // Shown on the placeholder (artist initials, deck letter, album name).
     in property <string> label;
     in property <color> tint: Theme.glass-2;
+    // Hover zoom of the picture (cards: 1.04), kept inside the rounded frame.
+    in property <float> zoom: 1;
     border-radius: root.round ? min(self.width, self.height) / 2 : root.radius;
     clip: true;
     background: @linear-gradient(135deg, root.tint 0%, Theme.glass-3 100%);
@@ -35,6 +38,9 @@ export component Cover inherits Rectangle {
         height: parent.height;
         source: root.source;
         image-fit: ImageFit.cover;
+        transform-scale: root.zoom;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        animate transform-scale { duration: 250ms; easing: ease-out; }
     }
 }
 
@@ -53,7 +59,8 @@ export struct CardData {
     hue: color,
 }
 
-// An album / artist / playlist card (.card): art, title, subtitle; a play button on hover.
+// An album / artist / playlist card (.card): art, title, subtitle; on hover it lifts, the art
+// zooms a little and a play button rises into the corner.
 export component Card inherits Rectangle {
     in property <CardData> data;
     in property <string> play-icon: "play";
@@ -63,7 +70,10 @@ export component Card inherits Rectangle {
     callback play();
     callback menu(length, length);
     callback sub-clicked();
+    property <bool> hov: ta.has-hover || pta.has-hover || tta.has-hover;
     VerticalLayout {
+        y: root.hov ? -2px : 0px;
+        animate y { duration: 150ms; easing: ease-out; }
         spacing: 2px;
         art := Rectangle {
             height: self.width;
@@ -73,6 +83,7 @@ export component Card inherits Rectangle {
                 round: root.data.round;
                 label: root.data.initials;
                 tint: root.data.initials != "" ? root.data.hue : Theme.glass-2;
+                zoom: root.hov ? 1.04 : 1;
             }
             ta := TouchArea {
                 mouse-cursor: pointer;
@@ -84,14 +95,16 @@ export component Card inherits Rectangle {
                 }
             }
             Rectangle {
-                opacity: ta.has-hover || pta.has-hover ? 1 : 0;
-                animate opacity { duration: 150ms; }
+                opacity: root.hov ? 1 : 0;
+                animate opacity { duration: 180ms; }
                 x: root.centered ? (parent.width - 36px) / 2 : parent.width - 44px;
-                y: parent.height - 44px;
+                y: parent.height - 44px + (root.hov ? 0px : 6px);
+                animate y { duration: 180ms; easing: ease-out; }
                 width: 36px;
                 height: 36px;
                 border-radius: 18px;
                 background: pta.has-hover ? Theme.accent.brighter(0.12) : Theme.accent;
+                animate background { duration: 120ms; }
                 drop-shadow-blur: 14px;
                 drop-shadow-color: #00000066;
                 drop-shadow-offset-y: 4px;
@@ -120,7 +133,15 @@ export component Card inherits Rectangle {
             color: Theme.text;
             overflow: elide;
             horizontal-alignment: root.centered ? center : left;
-            TouchArea {
+            // The full name (it's cut short when long).
+            tta := TouchArea {
+                changed has-hover => {
+                    if self.has-hover {
+                        Tip.show(root.data.title, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                    } else {
+                        Tip.hide(root.data.title);
+                    }
+                }
                 mouse-cursor: pointer;
                 clicked => { root.open(); }
                 pointer-event(e) => {
@@ -156,13 +177,15 @@ export component Card inherits Rectangle {
 }
 
 // A key in Camelot notation, coloured like the wheel (.kchip). fit: 0 nothing to compare with,
-// 1 mixes well, 2 same key, 3 clashes with what's playing.
+// 1 mixes well, 2 same key, 3 clashes with what's playing. A click opens the key wheel.
 export component KeyChip inherits Rectangle {
     in property <string> text;
     in property <color> chip-color;
     in property <int> fit;
     in property <bool> big;
     in property <string> tip;
+    property <string> shown-tip: root.tip != "" ? root.tip
+        : root.text + (root.fit == 3 ? " · clashes with what's playing" : root.fit == 2 ? " · same key as what's playing" : root.fit == 1 ? " · mixes well with what's playing" : "") + ". Click for the key wheel.";
     height: root.big ? 22px : 17px;
     min-width: root.big ? 38px : 30px;
     preferred-width: t.preferred-width + (root.big ? 16px : 12px);
@@ -176,54 +199,127 @@ export component KeyChip inherits Rectangle {
         font-weight: 700;
         color: #0b0b10;
     }
-    HoverTip { text: root.tip; }
+    TouchArea {
+        mouse-cursor: pointer;
+        changed has-hover => {
+            if self.has-hover {
+                Tip.show(root.shown-tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+            } else {
+                Tip.hide(root.shown-tip);
+            }
+        }
+        clicked => {
+            Tip.hide(root.shown-tip);
+            Ui.open-key-wheel();
+        }
+    }
 }
 
-// Five stars: click one to rate, the current rating again to clear it (.stars).
+// Five stars: click one to rate, the current rating again to clear it (.stars). Unrated stars
+// are outlines.
 export component Stars inherits Rectangle {
     in property <int> rating;
     in property <length> size: 12px;
     in property <bool> enabled: true;
     // Faint until hovered (track rows).
     in property <bool> quiet;
+    // The player bar's: faint while unrated, until the pointer is over them (.pb-stars).
+    in property <bool> faint;
     callback rate(int);
     property <int> hover: 0;
     property <int> shown: root.hover > 0 ? root.hover : root.rating;
     width: 5 * (root.size + 2px);
     height: root.size + 4px;
     visible: root.enabled;
+    opacity: root.faint && root.rating == 0 && root.hover == 0 ? 0.45 : 1;
+    animate opacity { duration: 120ms; }
     HorizontalLayout {
         spacing: 0;
         for n in 5: Rectangle {
             width: root.size + 2px;
-            Icon {
-                name: "star";
-                size: root.size;
-                color: n < root.shown ? (root.hover > 0 ? Theme.accent.brighter(0.15) : Theme.accent)
-                    : root.quiet && root.rating == 0 && root.hover == 0 ? Theme.text-faint.with-alpha(0.25) : Theme.text-faint.with-alpha(0.55);
+            property <bool> on: n < root.shown;
+            property <color> c: self.on ? (root.hover > 0 ? Theme.accent.brighter(0.15) : Theme.accent)
+                : root.quiet && root.rating == 0 && root.hover == 0 ? Theme.text-faint.with-alpha(0.35) : Theme.text-faint;
+            Path {
+                width: root.size;
+                height: root.size;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: "M12 2.8l2.8 5.9l6.4.8l-4.7 4.4l1.2 6.4L12 17.2l-5.7 3.1l1.2-6.4l-4.7-4.4l6.4-.8z";
+                fill: parent.on ? parent.c : transparent;
+                stroke: parent.c;
+                stroke-width: root.size * 0.075;
+                stroke-line-join: round;
             }
             TouchArea {
                 mouse-cursor: pointer;
+                property <string> tip: n + 1 == root.rating ? "Clear rating" : "Rate " + (n + 1) + (n == 0 ? " star" : " stars");
                 changed has-hover => {
                     if self.has-hover {
                         root.hover = n + 1;
-                    } else if root.hover == n + 1 {
-                        root.hover = 0;
+                        Tip.show(self.tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                    } else {
+                        Tip.hide(self.tip);
+                        if root.hover == n + 1 {
+                            root.hover = 0;
+                        }
                     }
                 }
-                clicked => { root.rate(n + 1 == root.rating ? 0 : n + 1); }
+                clicked => {
+                    Tip.hide(self.tip);
+                    root.rate(n + 1 == root.rating ? 0 : n + 1);
+                }
             }
         }
     }
 }
 
+// Dashes along the edges of its parent (a drop target's hint while a drag is on).
+component Dashes inherits Rectangle {
+    in property <color> tint;
+    property <length> dash: 6px;
+    property <length> step: 11px;
+    for i in Math.ceil(root.width / root.step): Rectangle {
+        x: i * root.step;
+        y: 0;
+        width: min(root.dash, root.width - self.x);
+        height: 2px;
+        background: root.tint;
+    }
+    for i in Math.ceil(root.width / root.step): Rectangle {
+        x: i * root.step;
+        y: root.height - 2px;
+        width: min(root.dash, root.width - self.x);
+        height: 2px;
+        background: root.tint;
+    }
+    for i in Math.ceil(root.height / root.step): Rectangle {
+        x: 0;
+        y: i * root.step;
+        width: 2px;
+        height: min(root.dash, root.height - self.y);
+        background: root.tint;
+    }
+    for i in Math.ceil(root.height / root.step): Rectangle {
+        x: root.width - 2px;
+        y: i * root.step;
+        width: 2px;
+        height: min(root.dash, root.height - self.y);
+        background: root.tint;
+    }
+}
+
 // A drop target for dragged tracks: claims Dnd.target while the pointer is over it.
 // Use inside anything (it fills its parent): `DropZone { key: "queue"; label: "Add to queue"; }`.
+// While any drag is on, every target shows a dashed outline (`hint`); the one under the pointer
+// a solid one and a tint (deck B in its own colour).
 export component DropZone inherits Rectangle {
     in property <string> key;
     in property <string> label;
     // Highlight while a drag is over it (e.g. a border); the parent can read `over`.
     in property <bool> show-highlight: true;
+    // Outline it while any drag is on (off for small targets inside a bigger one: queue rows).
+    in property <bool> hint: true;
     out property <bool> over: Dnd.active && self.key != ""
         && Dnd.x >= self.absolute-position.x && Dnd.x < self.absolute-position.x + self.width
         && Dnd.y >= self.absolute-position.y && Dnd.y < self.absolute-position.y + self.height;
@@ -236,8 +332,114 @@ export component DropZone inherits Rectangle {
             Dnd.target-label = "";
         }
     }
+    property <bool> b: root.key == "deck-1";
+    property <color> acc: root.b ? Theme.accent2 : Theme.accent;
+    property <bool> lit: root.over && root.show-highlight;
     border-radius: Theme.radius-sm;
-    border-width: root.over && root.show-highlight ? 2px : 0;
-    border-color: Theme.accent;
-    background: root.over && root.show-highlight ? Theme.accent-soft : transparent;
+    border-width: root.lit ? 2px : 0;
+    border-color: root.acc;
+    background: root.lit ? (root.b ? Theme.accent2-soft : Theme.accent-soft) : transparent;
+    if Dnd.active && root.hint && root.key != "" && !root.lit: Dashes {
+        tint: root.acc.with-alpha(root.b ? 0.55 : 0.45);
+    }
+}
+
+// Download an album or playlist (DownloadButton): one click at your usual quality, the arrow
+// picks another. While it downloads: done / total with the progress behind it (a click: pause,
+// show progress, stop). Once downloaded: a click to download again at another quality or remove.
+// bridge/downloads.rs fills DlBtn for the page that's open and builds the menus.
+export component DownloadButton inherits HorizontalLayout {
+    spacing: 0px;
+    // Tell Rust which page it's on (the page reports its kind, id and how many tracks it has).
+    in property <string> page-key;
+    changed page-key => { DlBtn.refresh(root.page-key); }
+    init => { DlBtn.refresh(root.page-key); }
+    property <bool> split: DlBtn.mode == "idle";
+    main := Rectangle {
+        height: 30px;
+        width: ml.preferred-width;
+        border-radius: 15px;
+        clip: true;
+        background: DlBtn.mode == "done" ? Theme.accent-soft : mta.has-hover && !DlBtn.disabled ? Theme.glass-3 : Theme.glass-2;
+        animate background { duration: 120ms; }
+        border-width: 1px;
+        border-color: DlBtn.mode == "done" ? Theme.accent : Theme.border;
+        opacity: DlBtn.disabled ? 0.4 : 1;
+        // Progress behind the label.
+        if DlBtn.mode == "going": Rectangle {
+            x: 0;
+            width: parent.width * clamp(DlBtn.frac, 0, 1);
+            background: Theme.accent-soft;
+            animate width { duration: 300ms; }
+        }
+        ml := HorizontalLayout {
+            padding-left: 14px;
+            padding-right: root.split ? 10px : 14px;
+            spacing: 6px;
+            alignment: center;
+            Icon {
+                name: DlBtn.mode == "done" ? "check" : DlBtn.mode == "going" && DlBtn.paused ? "pause" : "download";
+                size: 14px;
+                color: DlBtn.mode == "done" ? Theme.accent : Theme.text;
+            }
+            Text {
+                text: DlBtn.label;
+                vertical-alignment: center;
+                font-weight: 500;
+                color: DlBtn.mode == "done" ? Theme.accent : Theme.text;
+            }
+            if DlBtn.sub != "": Text {
+                text: DlBtn.sub;
+                vertical-alignment: center;
+                font-size: Theme.fs-small;
+                color: Theme.text-dim;
+            }
+        }
+        mta := TouchArea {
+            enabled: !DlBtn.disabled;
+            mouse-cursor: pointer;
+            changed has-hover => {
+                if self.has-hover {
+                    Tip.show(DlBtn.tip, root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+                } else {
+                    Tip.hide(DlBtn.tip);
+                }
+            }
+            clicked => {
+                Tip.hide(DlBtn.tip);
+                DlBtn.main(root.absolute-position.x, root.absolute-position.y + root.height + 4px);
+            }
+        }
+    }
+    if root.split: Rectangle { width: 2px; }
+    if root.split: Rectangle {
+        height: 30px;
+        width: 28px;
+        border-radius: 15px;
+        background: cta.has-hover && !DlBtn.disabled ? Theme.glass-3 : Theme.glass-2;
+        animate background { duration: 120ms; }
+        border-width: 1px;
+        border-color: Theme.border;
+        opacity: DlBtn.disabled ? 0.4 : 1;
+        Icon {
+            name: "chevron-down";
+            size: 13px;
+            color: Theme.text;
+        }
+        cta := TouchArea {
+            enabled: !DlBtn.disabled;
+            mouse-cursor: pointer;
+            changed has-hover => {
+                if self.has-hover {
+                    Tip.show("Choose quality", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                } else {
+                    Tip.hide("Choose quality");
+                }
+            }
+            clicked => {
+                Tip.hide("Choose quality");
+                DlBtn.caret(root.absolute-position.x, root.absolute-position.y + root.height + 4px);
+            }
+        }
+    }
 }

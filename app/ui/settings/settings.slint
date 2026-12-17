@@ -39,9 +39,26 @@ component Jump inherits Rectangle {
 }
 
 component SettingsPage inherits Rectangle {
-    init => { Settings.shown(); }
+    init => {
+        Settings.shown();
+        jump.running = Nav.param != "";
+    }
     function go(y: length) {
         sa.scroll-to(y - 10px);
+    }
+    // Opened at a section (the top bar's "Update to …" pill: "settings" / "updates"): scroll
+    // there once the cards have their places.
+    property <string> want: Nav.param;
+    changed want => { jump.running = self.want != ""; }
+    jump := Timer {
+        interval: 80ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if Nav.param == "updates" {
+                root.go(updates.y);
+            }
+        }
     }
     sa := ScrollArea {
         viewport-height: lay.preferred-height;

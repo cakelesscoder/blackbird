@@ -5,6 +5,10 @@ import { Theme } from "../theme.slint";
 import { Dj, DeckInfo, DeckCtl, StemUi, PadUi } from "state.slint";
 import { Pill, Seg, Fader, Caps } from "controls.slint";
 import { Overview, PadColors } from "waves.slint";
+import { DropSpot } from "browser.slint";
+import { Win } from "../globals.slint";
+import { Link } from "../widgets/controls.slint";
+import { Lib } from "../library/state.slint";
 
 // ---------------- BPM, grid and key ----------------
 
@@ -229,19 +233,28 @@ component Pad inherits Rectangle {
     in property <bool> enabled: true;
     // Loaded but idle reads quietly (sampler pads): a tinted border, plain text.
     in property <bool> soft;
+    // Quantised and waiting for the beat: blinks.
+    in property <bool> wait;
+    // A "⋯" on hover (sampler pads: opens the editor).
+    in property <bool> more;
     in property <length> font-size: Theme.fs-tiny;
     in property <string> tip;
     out property <bool> hover: ta.has-hover;
     out property <bool> down: ta.pressed;
     callback press(PointerEvent);
     callback clicked();
+    callback more-clicked();
+    // 0 → 1 → 0 every half second while waiting (.spad.wait).
+    property <float> blink: root.wait ? abs(Math.mod(animation-tick() / 1ms, 500) / 250 - 1) : 0;
     height: 26px;
     border-radius: 5px;
-    background: on ? tint.mix(Theme.panel-3, 0.3) : set && !soft ? tint.mix(Theme.panel-3, 0.3) : Theme.panel-3;
+    background: on ? tint.mix(Theme.panel-3, 0.3) : wait ? Theme.accent2.mix(Theme.panel-3, 0.22 * (1 - root.blink)) : set && !soft ? tint.mix(Theme.panel-3, 0.3) : Theme.panel-3;
     border-width: 1px;
-    border-color: on ? tint : set ? tint.with-alpha(soft ? 0.4 : 0.6) : Theme.border;
+    border-color: on ? tint : wait ? Theme.accent2 : set ? tint.with-alpha(soft ? 0.4 : 0.6) : Theme.border;
     opacity: enabled ? 1 : 0.35;
     clip: true;
+    transform-scale: ta.pressed && root.enabled ? 0.96 : 1;
+    animate transform-scale { duration: 80ms; }
     @children
     Text {
         x: 4px;
@@ -263,6 +276,30 @@ component Pad inherits Rectangle {
         pointer-event(e) => { root.press(e); }
         clicked => { root.clicked(); }
     }
+    if root.more && (ta.has-hover || mta.has-hover): Text {
+        x: parent.width - self.width - 1px;
+        y: -2px;
+        width: 16px;
+        height: 14px;
+        text: "⋯";
+        font-size: Theme.fs-small;
+        color: mta.has-hover ? Theme.text : Theme.text-faint;
+        horizontal-alignment: center;
+    }
+    mta := TouchArea {
+        x: parent.width - self.width - 1px;
+        y: 0;
+        width: root.more ? 16px : 0;
+        height: 12px;
+        enabled: root.more;
+        mouse-cursor: pointer;
+        changed has-hover => { Dj.hint(self.has-hover, "Edit pad", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.more-clicked();
+            }
+        }
+    }
 }
 
 component HotCues inherits GridLayout {
@@ -277,7 +314,8 @@ component HotCues inherits GridLayout {
         set: t >= 0;
         tint: PadColors.c[n];
         enabled: root.loaded;
-        tip: t >= 0 ? "Hot cue " + (n + 1) + ": click to jump, right-click (or Shift+click) to clear" : "Set hot cue " + (n + 1) + " here (snaps to the beat)";
+        property <int> secs: Math.floor(max(t, 0));
+        tip: t >= 0 ? "Hot cue " + (n + 1) + " at " + Math.floor(self.secs / 60) + ":" + (Math.mod(self.secs, 60) < 10 ? "0" : "") + Math.mod(self.secs, 60) + ": click to jump, right-click (or Shift+click) to clear" : "Set hot cue " + (n + 1) + " here (snaps to the beat)";
         press(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && t >= 0 {
                 Dj.hotcue(root.deck, n, "clear");
@@ -578,6 +616,15 @@ component PadEditor inherits Rectangle {
 component SamplerPads inherits VerticalLayout {
     in property <int> deck;
     property <color> dcol: Theme.deck-color(deck);
+    // The pad being held down (hold-mode pads stop when it's let go, or the window loses focus).
+    property <int> held: -1;
+    property <bool> focused: Win.focused;
+    changed focused => {
+        if !self.focused && self.held >= 0 {
+            Dj.pad-release(self.held);
+            self.held = -1;
+        }
+    }
     spacing: 4px;
     HorizontalLayout {
         spacing: 6px;
@@ -618,7 +665,9 @@ component SamplerPads inherits VerticalLayout {
             row: k >= 4 ? 1 : 0;
             text: p.loaded ? p.name : "+";
             set: p.loaded;
-            on: p.playing || p.pending;
+            on: p.playing;
+            wait: p.pending && !p.playing;
+            more: p.loaded;
             soft: true;
             tint: p.looped ? root.dcol : Theme.accent;
             font-size: Theme.fs-tiny * 0.95;
@@ -637,21 +686,28 @@ component SamplerPads inherits VerticalLayout {
                 width: parent.width * p.progress;
                 background: Theme.text.with-alpha(0.7);
             }
-            if p.pending: Rectangle {
-                border-radius: 5px;
-                border-width: 1px;
-                border-color: Theme.accent2;
+            DropSpot {
+                key: "pad-" + i;
+                label: "Load onto pad " + (k + 1);
+                tint: Theme.accent2;
+                inner: true;
+            }
+            more-clicked => {
+                Dj.pad-edit(i, root.deck);
+                ed.show();
             }
             press(e) => {
                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                     if p.loaded {
+                        root.held = i;
                         Dj.pad-press(i);
                     } else {
                         Dj.pad-edit(i, root.deck);
                         ed.show();
                     }
-                } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
-                    if p.loaded {
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && e.button == PointerEventButton.left {
+                    if root.held == i {
+                        root.held = -1;
                         Dj.pad-release(i);
                     }
                 } else if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
@@ -890,9 +946,13 @@ component DeckBtn inherits Rectangle {
     in property <length> font-size: Theme.fs-small;
     in property <string> tip;
     out property <bool> down: ta.pressed;
+    // The pointer is over the button (pressed or not: a held button can be dragged off).
+    out property <bool> inside: ta.mouse-x >= 0 && ta.mouse-x < self.width && ta.mouse-y >= 0 && ta.mouse-y < self.height;
     callback clicked();
     callback press(PointerEvent);
     border-radius: Theme.radius-sm;
+    transform-scale: ta.pressed && root.enabled ? 0.96 : 1;
+    animate transform-scale { duration: 80ms; }
     background: on ? (ta.has-hover ? deck-col.brighter(0.1) : deck-col) : ta.pressed ? Theme.glass-3.darker(0.2) : ta.has-hover && enabled ? Theme.glass-3.brighter(0.25) : Theme.glass-3;
     border-width: 1px;
     border-color: on ? transparent : Theme.border;
@@ -1011,7 +1071,6 @@ component TempoControl inherits VerticalLayout {
     property <bool> holding;
     property <float> local;
     property <float> value: (holding ? local : ctl.tempo-target) - 1;
-    property <float> pct: (ctl.tempo - 1) * 100;
     property <color> dcol: Theme.deck-color(deck);
     function set(t: float) {
         local = t;
@@ -1031,10 +1090,13 @@ component TempoControl inherits VerticalLayout {
         }
     }
     Text {
-        text: (root.pct >= 0 ? "+" : "−") + Math.round(abs(root.pct) * 100) / 100 + "%";
+        text: root.ctl.tempo-text;
         font-size: Theme.fs-tiny;
         color: Theme.text-dim;
         horizontal-alignment: center;
+        TouchArea {
+            changed has-hover => { Dj.hint(self.has-hover, root.ctl.tempo-tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        }
     }
     Pill {
         width: 22px;
@@ -1174,11 +1236,20 @@ export component DeckPanel inherits Rectangle {
                     color: root.info.loaded ? Theme.text : Theme.text-dim;
                     overflow: elide;
                 }
-                Text {
-                    text: root.info.loaded ? root.info.artist : "Drag a track here from the list below";
+                if !root.info.loaded: Text {
+                    text: "Drag a track here from the list below";
                     font-size: Theme.fs-small;
                     color: Theme.text-dim;
                     overflow: elide;
+                }
+                if root.info.loaded: HorizontalLayout {
+                    Link {
+                        text: root.info.artist;
+                        font-size: Theme.fs-small;
+                        enabled: root.info.artist-id != "";
+                        clicked => { Lib.open-artist(root.info.artist-id); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
                 }
             }
             VerticalLayout {
@@ -1200,7 +1271,9 @@ export component DeckPanel inherits Rectangle {
             if root.info.buffering: Text {
                 text: "buffering";
                 font-size: Theme.fs-tiny;
-                color: Theme.warn;
+                color: Theme.accent;
+                // Pulses (keyframes pulse: 50% → .55).
+                opacity: 1 - 0.45 * (1 - abs(Math.mod(animation-tick() / 1ms, 1000) / 500 - 1));
                 horizontal-alignment: center;
                 horizontal-stretch: 1;
             }
@@ -1274,7 +1347,26 @@ export component DeckPanel inherits Rectangle {
                         fg: Theme.text-dim;
                         enabled: root.info.loaded;
                         tip: "Hold to slow down briefly (pitch bend)";
-                        changed down => { Dj.deck-nudge(root.deck, self.down ? -0.04 : 0); }
+                        // Bends while held; ends on release or when the pointer leaves the button.
+                        property <bool> bend;
+                        press(e) => {
+                            if e.button != PointerEventButton.left {
+                                return;
+                            }
+                            if e.kind == PointerEventKind.down {
+                                self.bend = true;
+                                Dj.deck-nudge(root.deck, -0.04);
+                            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && self.bend {
+                                self.bend = false;
+                                Dj.deck-nudge(root.deck, 0);
+                            }
+                        }
+                        changed inside => {
+                            if !self.inside && self.bend {
+                                self.bend = false;
+                                Dj.deck-nudge(root.deck, 0);
+                            }
+                        }
                     }
                     DeckBtn {
                         height: 26px * root.mx;
@@ -1282,7 +1374,26 @@ export component DeckPanel inherits Rectangle {
                         fg: Theme.text-dim;
                         enabled: root.info.loaded;
                         tip: "Hold to speed up briefly (pitch bend)";
-                        changed down => { Dj.deck-nudge(root.deck, self.down ? 0.04 : 0); }
+                        // Bends while held; ends on release or when the pointer leaves the button.
+                        property <bool> bend;
+                        press(e) => {
+                            if e.button != PointerEventButton.left {
+                                return;
+                            }
+                            if e.kind == PointerEventKind.down {
+                                self.bend = true;
+                                Dj.deck-nudge(root.deck, 0.04);
+                            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && self.bend {
+                                self.bend = false;
+                                Dj.deck-nudge(root.deck, 0);
+                            }
+                        }
+                        changed inside => {
+                            if !self.inside && self.bend {
+                                self.bend = false;
+                                Dj.deck-nudge(root.deck, 0);
+                            }
+                        }
                     }
                 }
             }

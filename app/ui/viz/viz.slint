@@ -69,3 +69,17 @@ export component AmbientViz inherits Rectangle {
         opacity: 0.35;
     }
 }
+
+// The Now Playing panel's 32-band spectrum under the cover (.np-viz). Frames come while the
+// panel is open (bridge/settings/fullscreen.rs, surface "npp").
+export component MiniSpectrum inherits Rectangle {
+    property <string> key: self.width / 1px + "x" + self.height / 1px + (Win.visible ? "v" : "h");
+    changed key => { Viz.surface("npp", self.width, self.height, 0, 0, 0); }
+    init => { Viz.surface("npp", self.width, self.height, 0, 0, 0); }
+    if Viz.np-panel-has-frame: Image {
+        width: parent.width;
+        height: parent.height;
+        source: Viz.np-panel-frame;
+        image-fit: fill;
+    }
+}

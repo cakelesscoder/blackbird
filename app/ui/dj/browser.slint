@@ -1,43 +1,90 @@
-// The track browser under the decks: the queue, or search results, to drag onto a deck.
-// (DJ-specific: a compact list built for loading decks. The general queue panel lives in
-// queue/; the two could share a row component later.)
+// The track browser under the decks: the queue (the shared, editable queue list) or search
+// results with BPM / key columns, to drag onto a deck, a sampler pad, the queue or the bar.
 
 import { Theme } from "../theme.slint";
 import { ListView } from "std-widgets.slint";
 import { Dj, DjRow } from "state.slint";
-import { Pill, Seg, DeckChip } from "controls.slint";
+import { Seg, DeckChip } from "controls.slint";
+import { KeyChip } from "../widgets/media.slint";
+import { Dnd } from "../widgets/services.slint";
+import { HoverTip, Link } from "../widgets/controls.slint";
+import { Lib } from "../library/state.slint";
+import { QueueList } from "../queue/queue.slint";
 
-// Put inside anything that accepts a dragged track: highlights while a drag is over it and
-// tells the view where the drop would land (`target`: 0 / 1 = deck, 100 + n = sampler pad n).
+// A drop target for dragged tracks (the shared drag, like widgets' DropZone): outlined in
+// `tint` while a drag is on, filled while a drop would land here. An `inner` spot (a sampler pad
+// on a deck) wins over the one around it, which takes over again once the pointer leaves it.
 export component DropSpot inherits Rectangle {
-    in property <int> target;
+    in property <string> key;
+    in property <string> label;
     in property <color> tint: Theme.accent;
-    property <bool> over: Dj.dragging && Dj.drag-x >= self.absolute-position.x && Dj.drag-x < self.absolute-position.x + self.width && Dj.drag-y >= self.absolute-position.y && Dj.drag-y < self.absolute-position.y + self.height;
+    in property <bool> inner;
+    property <bool> over: Dnd.active && root.key != ""
+        && Dnd.x >= self.absolute-position.x && Dnd.x < self.absolute-position.x + self.width
+        && Dnd.y >= self.absolute-position.y && Dnd.y < self.absolute-position.y + self.height;
+    property <bool> claim: root.over && (root.inner ? Dnd.target != root.key : Dnd.target == "");
+    property <bool> mine: Dnd.active && Dnd.target == root.key;
+    changed claim => {
+        if self.claim {
+            Dnd.target = self.key;
+            Dnd.target-label = self.label;
+        }
+    }
     changed over => {
-        if self.over {
-            Dj.drag-target = self.target;
-        } else if Dj.drag-target == self.target {
-            Dj.drag-target = -1;
+        if !self.over && Dnd.target == self.key {
+            Dnd.target = "";
+            Dnd.target-label = "";
         }
     }
     border-radius: Theme.radius-sm;
-    border-width: Dj.dragging ? (over ? 2px : 1px) : 0;
-    border-color: over ? tint : tint.with-alpha(0.45);
-    background: over ? tint.with-alpha(0.12) : transparent;
+    border-width: Dnd.active ? (root.mine ? 2px : 1px) : 0;
+    border-color: root.mine ? root.tint : root.tint.with-alpha(0.45);
+    background: root.mine ? root.tint.with-alpha(0.12) : transparent;
 }
 
 component TrackLine inherits Rectangle {
     in property <DjRow> item;
-    in property <int> tab;
     in property <int> idx;
     property <length> sx;
     property <length> sy;
-    property <bool> armed;
-    callback menu(length, length);
+    property <bool> live;
     height: 40px;
     border-radius: 6px;
-    background: item.current ? Theme.accent-soft : ta.has-hover ? Theme.panel-3.with-alpha(0.6) : transparent;
-    init => { Dj.row-shown(root.tab, root.idx); }
+    background: ta.has-hover ? Theme.panel-3.with-alpha(0.6) : transparent;
+    init => { Dj.row-shown(root.idx); }
+    // Under the row's content, so the BPM / key tips and the artist link get the pointer.
+    ta := TouchArea {
+        mouse-cursor: root.live ? grabbing : pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.sx = self.mouse-x;
+                root.sy = self.mouse-y;
+                root.live = false;
+            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                if root.live {
+                    root.live = false;
+                    Dnd.end();
+                }
+            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                Dj.row-menu(root.idx, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if e.kind == PointerEventKind.cancel && root.live {
+                root.live = false;
+                Dnd.cancel();
+            }
+        }
+        moved => {
+            if self.pressed {
+                if !root.live && (abs(self.mouse-x - root.sx) > 6px || abs(self.mouse-y - root.sy) > 6px) {
+                    root.live = true;
+                    Dj.drag-row(root.idx);
+                }
+                if root.live {
+                    Dnd.moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+        double-clicked => { Dj.play-row(root.idx); }
+    }
     HorizontalLayout {
         padding-left: 6px;
         padding-right: 10px;
@@ -65,35 +112,55 @@ component TrackLine inherits Rectangle {
                 if root.item.deck >= 0: DeckChip { deck: root.item.deck; size: 14px; y: 2px; }
                 Text {
                     text: root.item.title;
-                    color: root.item.current ? Theme.accent : root.item.played ? Theme.text-dim : Theme.text;
+                    color: Theme.text;
                     font-size: Theme.fs * 0.95;
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
             }
-            Text {
-                text: root.item.artist;
-                color: Theme.text-faint;
-                font-size: Theme.fs-small;
-                overflow: elide;
+            HorizontalLayout {
+                Link {
+                    text: root.item.artist;
+                    font-size: Theme.fs-small;
+                    color: Theme.text-faint;
+                    enabled: root.item.artist-id != "";
+                    clicked => { Lib.open-artist(root.item.artist-id); }
+                }
+                Rectangle { horizontal-stretch: 1; }
             }
         }
-        Text {
-            width: 34px;
-            text: root.item.bpm;
-            color: Theme.text-faint;
-            font-size: Theme.fs-tiny;
-            horizontal-alignment: right;
-            vertical-alignment: center;
+        Rectangle {
+            width: 40px;
+            HoverTip {
+                text: root.item.bpm-tip;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.item.bpm != "" ? root.item.bpm : "–";
+                    color: root.item.bpm-near ? Theme.ok : root.item.bpm-tagged || root.item.bpm == "" ? Theme.text-faint : Theme.text-dim;
+                    font-italic: root.item.bpm-tagged;
+                    font-size: Theme.fs-small;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
         }
         Rectangle {
-            width: 30px;
-            if root.item.key-code != "": Rectangle {
-                y: (parent.height - 16px) / 2;
-                height: 16px;
-                border-radius: 4px;
-                background: root.item.key-color;
-                Text { text: root.item.key-code; color: #0b0b10; font-size: Theme.fs-tiny; font-weight: 800; }
+            width: 38px;
+            if root.item.key-code != "": KeyChip {
+                x: 0;
+                y: (parent.height - self.height) / 2;
+                text: root.item.key-code;
+                chip-color: root.item.key-color;
+                fit: root.item.key-fit;
+                tip: root.item.key-tip;
+            }
+            if root.item.key-code == "": Text {
+                x: 0;
+                text: "–";
+                color: Theme.text-faint;
+                font-size: Theme.fs-small;
+                vertical-alignment: center;
             }
         }
         Text {
@@ -105,47 +172,37 @@ component TrackLine inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    ta := TouchArea {
-        mouse-cursor: Dj.dragging ? grabbing : pointer;
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                root.sx = self.mouse-x;
-                root.sy = self.mouse-y;
-                root.armed = true;
-            } else if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
-                root.menu(self.mouse-x, self.mouse-y);
-            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && e.button == PointerEventButton.left {
-                root.armed = false;
-                if Dj.dragging {
-                    Dj.dragging = false;
-                    if e.kind == PointerEventKind.up && Dj.drag-target >= 0 {
-                        Dj.load(root.tab, root.idx, Dj.drag-target);
-                    }
-                    Dj.drag-target = -1;
-                }
-            }
+}
+
+// A column heading: click to sort, again to reverse, a third time for the found order.
+component SortHead inherits Rectangle {
+    in property <string> column;
+    in property <string> text;
+    in property <string> tip;
+    in property <TextHorizontalAlignment> align: left;
+    property <bool> on: Dj.sort-col == root.column;
+    HoverTip {
+        text: root.tip;
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.text + (root.on ? (Dj.sort-dir == 1 ? " ▲" : " ▼") : "");
+            font-size: Theme.fs-tiny;
+            font-weight: 700;
+            letter-spacing: 0.6px;
+            color: root.on ? Theme.accent : hta.has-hover ? Theme.text : Theme.text-faint;
+            horizontal-alignment: root.align;
+            vertical-alignment: center;
+            overflow: elide;
         }
-        moved => {
-            if root.armed && self.pressed {
-                if !Dj.dragging && (abs(self.mouse-x - root.sx) > 6px || abs(self.mouse-y - root.sy) > 6px) {
-                    Dj.drag-title = root.item.title;
-                    Dj.drag-target = -1;
-                    Dj.dragging = true;
-                }
-                if Dj.dragging {
-                    Dj.drag-x = root.absolute-position.x + self.mouse-x;
-                    Dj.drag-y = root.absolute-position.y + self.mouse-y;
-                }
-            }
+        hta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Dj.sort-by(root.column); }
         }
-        double-clicked => { Dj.play-row(root.tab, root.idx); }
     }
 }
 
 export component Browser inherits Rectangle {
-    property <int> menu-idx;
-    property <length> menu-x;
-    property <length> menu-y;
     background: Theme.glass-2;
     border-radius: Theme.radius-sm;
     clip: true;
@@ -208,105 +265,61 @@ export component Browser inherits Rectangle {
                 horizontal-stretch: 1;
             }
         }
-        if Dj.browser-tab == 0: HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            padding-bottom: 4px;
-            spacing: 2px;
+        if Dj.browser-tab == 0: QueueList {
+            vertical-stretch: 1;
+            compact: true;
+            hint: false;
+        }
+        if Dj.browser-tab == 1 && Dj.results.length > 0: HorizontalLayout {
+            height: 18px;
+            padding-left: 6px;
+            padding-right: 10px + 14px;
+            spacing: 10px;
+            Rectangle { width: 28px; }
             Text {
-                text: Dj.queue-summary;
-                color: Theme.text-dim;
-                font-size: Theme.fs-small;
+                text: "TITLE";
+                font-size: Theme.fs-tiny;
+                font-weight: 700;
+                letter-spacing: 0.6px;
+                color: Theme.text-faint;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
-            for a in [{ k: "replan", l: "Replan", t: "Re-plan the rest of the queue into one smooth running order" }, { k: "shuffle", l: "Shuffle rest", t: "Shuffle the songs after the one playing" }, { k: "clear-played", l: "Clear played", t: "Take the songs already played out of the queue" }, { k: "clear", l: "Clear", t: "Empty the queue" }]: Pill {
-                text: a.l;
-                tip: a.t;
-                outline: false;
-                fill: transparent;
-                pad-x: 8px;
-                clicked => { Dj.queue-action(a.k); }
+            SortHead {
+                width: 40px;
+                column: "bpm";
+                text: "BPM";
+                align: right;
+                tip: "Sort by BPM";
+            }
+            SortHead {
+                width: 38px;
+                column: "key";
+                text: "KEY";
+                tip: Dj.has-now-key ? "Sort by key: what mixes with the playing track first" : "Sort by key (Camelot)";
+            }
+            Text {
+                width: 40px;
+                text: "TIME";
+                font-size: Theme.fs-tiny;
+                font-weight: 700;
+                letter-spacing: 0.6px;
+                color: Theme.text-faint;
+                horizontal-alignment: right;
+                vertical-alignment: center;
             }
         }
-        Rectangle {
+        if Dj.browser-tab == 1: Rectangle {
             vertical-stretch: 1;
-            if Dj.browser-tab == 0 && Dj.queue.length == 0: Text {
-                text: "The queue is empty. Search for a track above, or add some from the library.";
-                color: Theme.text-faint;
-                font-size: Theme.fs-small;
-            }
-            if Dj.browser-tab == 1 && Dj.results.length == 0: Text {
+            if Dj.results.length == 0: Text {
                 text: Dj.search-note;
                 color: Theme.text-faint;
                 font-size: Theme.fs-small;
             }
-            if Dj.browser-tab == 0: ListView {
-                for r[i] in Dj.queue: TrackLine {
-                    item: r;
-                    tab: 0;
-                    idx: i;
-                    menu(x, y) => {
-                        root.menu-idx = i;
-                        root.menu-x = self.absolute-position.x - root.absolute-position.x + x;
-                        root.menu-y = self.absolute-position.y - root.absolute-position.y + y;
-                        menu.show();
-                    }
-                }
-            }
-            if Dj.browser-tab == 1: ListView {
+            ListView {
                 for r[i] in Dj.results: TrackLine {
                     item: r;
-                    tab: 1;
                     idx: i;
-                    menu(x, y) => {
-                        root.menu-idx = i;
-                        root.menu-x = self.absolute-position.x - root.absolute-position.x + x;
-                        root.menu-y = self.absolute-position.y - root.absolute-position.y + y;
-                        menu.show();
-                    }
-                }
-            }
-        }
-    }
-    menu := PopupWindow {
-        x: root.menu-x;
-        y: min(root.menu-y, root.height - 110px);
-        width: 170px;
-        height: mcol.preferred-height;
-        close-policy: PopupClosePolicy.close-on-click-outside;
-        Rectangle {
-            background: Theme.panel-solid;
-            border-radius: Theme.radius-sm;
-            border-width: 1px;
-            border-color: Theme.border;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: #00000070;
-            drop-shadow-offset-y: 8px;
-        }
-        mcol := VerticalLayout {
-            padding: 4px;
-            for m[k] in [{ l: "Load to deck A", d: 0 }, { l: "Load to deck B", d: 1 }, { l: Dj.browser-tab == 0 ? "Play now" : "Play next", d: -1 }]: Rectangle {
-                height: 28px;
-                border-radius: 5px;
-                background: mta.has-hover ? Theme.panel-3 : transparent;
-                HorizontalLayout {
-                    padding-left: 8px;
-                    spacing: 8px;
-                    if m.d >= 0: DeckChip { deck: m.d; y: (parent.height - 16px) / 2; }
-                    if m.d < 0: Text { text: "▶"; width: 16px; color: Theme.text-dim; vertical-alignment: center; horizontal-alignment: center; }
-                    Text { text: m.l; color: Theme.text; font-size: Theme.fs-small; vertical-alignment: center; }
-                }
-                mta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        if m.d >= 0 {
-                            Dj.load(Dj.browser-tab, root.menu-idx, m.d);
-                        } else {
-                            Dj.play-row(Dj.browser-tab, root.menu-idx);
-                        }
-                        menu.close();
-                    }
                 }
             }
         }

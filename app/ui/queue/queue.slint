@@ -193,7 +193,6 @@ export component QueueList inherits Rectangle {
             DropZone {
                 key: "queue";
                 label: Dnd.kind == "queue" ? "Move to the end" : "Add to queue";
-                show-highlight: false;
             }
             if Queue.count == 0: Text {
                 x: 24px;
@@ -228,6 +227,7 @@ export component QueueList inherits Rectangle {
                         key: "queue:" + row.idx;
                         label: Dnd.kind == "queue" ? "Move here" : "Insert here";
                         show-highlight: false;
+                        hint: false;
                     }
                     if dz.over: Rectangle {
                         y: 0;
@@ -235,6 +235,7 @@ export component QueueList inherits Rectangle {
                         background: Theme.accent;
                     }
                     rta := TouchArea {
+                        mouse-cursor: row.live ? grabbing : default;
                         pointer-event(e) => {
                             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                 row.px0 = self.mouse-x;

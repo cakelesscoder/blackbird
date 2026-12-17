@@ -37,7 +37,13 @@ component NavButton inherits Rectangle {
     height: root.small ? 28px : 33px;
     border-radius: 8px;
     background: root.lifted ? Theme.glass-3 : root.active ? Theme.accent-soft : ta.has-hover ? Theme.glass-2 : transparent;
-    drop-shadow-blur: root.lifted ? 18px : 0;
+    animate background { duration: 120ms; }
+    // Lifted while dragged to a new place (.nav-slot.dragging).
+    transform-scale: root.lifted ? 1.03 : 1;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate transform-scale { duration: 120ms; }
+    drop-shadow-blur: root.lifted ? 22px : 0;
+    drop-shadow-offset-y: root.lifted ? 8px : 0;
     drop-shadow-color: #00000059;
     accessible-role: button;
     accessible-label: root.label;
@@ -101,7 +107,7 @@ component NavButton inherits Rectangle {
                 Tip.hide(root.rail ? root.label : "");
             }
         }
-        mouse-cursor: pointer;
+        mouse-cursor: root.lifted ? grabbing : pointer;
         clicked => { root.clicked(); }
         pointer-event(e) => {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
@@ -201,6 +207,8 @@ export component Sidebar inherits Rectangle {
                         y: root.drag-live && root.drag-key == it.key ? clamp(i * root.item-h + root.drag-y0, 0px, (Ui.nav-items.length - 1) * root.item-h)
                             : i * root.item-h + (root.drag-live && root.drag-to >= 0 && root.drag-key != it.key ? (i >= root.drag-to && i < root.drag-from ? root.item-h : i <= root.drag-to && i > root.drag-from ? -root.item-h : 0px) : 0px);
                         z: root.drag-key == it.key ? 2 : 1;
+                        // The others slide out of its way.
+                        animate y { duration: 120ms; easing: ease-out; }
                         width: parent.width;
                         label: it.label;
                         icon: it.icon;

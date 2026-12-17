@@ -6,7 +6,7 @@ import { Icon } from "../widgets/icons.slint";
 import { Input, Seg, Slider, ScrollArea, Note, TipBox } from "../widgets/controls.slint";
 import { Cover } from "../widgets/media.slint";
 import { Lib, Artists, ArtistRowData, ArtistItem } from "state.slint";
-import { PageTitle, Dim } from "common.slint";
+import { PageTitle, Dim, Glide } from "common.slint";
 
 component ArtistCardView inherits Rectangle {
     in property <ArtistItem> a;
@@ -20,7 +20,11 @@ component ArtistCardView inherits Rectangle {
             }
         }
     }
+    // Hover (.card:hover): it lifts, the photo zooms a little, the button rises in.
+    property <bool> hov: ta.has-hover || pta.has-hover;
     VerticalLayout {
+        y: root.hov ? -2px : 0px;
+        animate y { duration: 150ms; easing: ease-out; }
         spacing: 3px;
         art := Rectangle {
             height: self.width;
@@ -30,6 +34,7 @@ component ArtistCardView inherits Rectangle {
                 round: true;
                 label: root.a.initials;
                 tint: root.a.hue;
+                zoom: root.hov ? 1.04 : 1;
             }
             ta := TouchArea {
                 mouse-cursor: pointer;
@@ -41,10 +46,11 @@ component ArtistCardView inherits Rectangle {
                 }
             }
             Rectangle {
-                opacity: ta.has-hover || pta.has-hover ? 1 : 0;
-                animate opacity { duration: 150ms; }
+                opacity: root.hov ? 1 : 0;
+                animate opacity { duration: 180ms; }
                 x: (parent.width - 36px) / 2;
-                y: parent.height - 44px;
+                y: parent.height - 44px + (root.hov ? 0px : 6px);
+                animate y { duration: 180ms; easing: ease-out; }
                 width: 36px;
                 height: 36px;
                 border-radius: 18px;
@@ -132,6 +138,34 @@ export component ArtistsView inherits Rectangle {
     property <int> reset: Artists.reset;
     changed reset => { sa.scroll-to(0); }
     property <bool> bar: Artists.sort == 0 && Artists.letters.length > 1;
+    // Landing on a letter (the jump bar): its heading flashes and its artists arrive, staggered.
+    property <string> flash-letter;
+    property <duration> flash-t0;
+    property <bool> flashing;
+    function land(l: string, smooth: bool) {
+        let y = body.y + Artists.letter-y(l, Lib.ver);
+        if smooth {
+            glide.go(-sa.viewport-y, y);
+        } else {
+            glide.stop();
+            sa.scroll-to(y);
+        }
+        self.flash-letter = l;
+        self.flash-t0 = animation-tick();
+        self.flashing = true;
+    }
+    Timer {
+        interval: 100ms;
+        running: root.flashing;
+        triggered => {
+            if animation-tick() - root.flash-t0 > 1000ms {
+                root.flashing = false;
+            }
+        }
+    }
+    glide := Glide {
+        step(y) => { sa.scroll-to(y); }
+    }
     sa := ScrollArea {
         viewport-height: lay.preferred-height;
         lay := VerticalLayout {
@@ -246,23 +280,32 @@ export component ArtistsView inherits Rectangle {
                     width: body.w;
                     height: Artists.row-y(self.ri + 1, Lib.ver) - self.y;
                     if rw.r.letter != "": Rectangle {
+                        // 0 → 1 over the flash (.letter-head.flash: accent, nudged 6px, easing back).
+                        property <float> fp: root.flashing && rw.r.letter == root.flash-letter ? clamp((animation-tick() - root.flash-t0) / 900ms, 0, 1) : 1;
+                        property <float> fe: 1 - Math.pow(1 - self.fp, 2);
                         Text {
-                            x: 0;
+                            x: 6px * (1 - parent.fe);
                             y: parent.height - 34px;
                             text: rw.r.letter;
                             font-size: Theme.fs-h2 * 1.1;
                             font-weight: 700;
-                            color: Theme.text;
+                            color: Theme.accent.mix(Theme.text, 1 - parent.fe);
                         }
                         Rectangle {
                             y: parent.height - 7px;
                             height: 1px;
-                            background: Theme.border;
+                            background: Theme.accent.mix(Theme.border, 1 - parent.fe);
                         }
                     }
                     for j in rw.r.n: Rectangle {
+                        // Arriving (.arrive): faded in, up 10px and scaled from 94%, a little springy,
+                        // each a moment after the one before.
+                        property <float> ap: root.flashing && rw.r.group == root.flash-letter ? clamp((animation-tick() - root.flash-t0 - min(rw.r.start + j - rw.r.first, 12) * 28ms) / 380ms, 0, 1) : 1;
+                        property <float> ae: 1 + 1.6 * Math.pow(self.ap - 1, 3) + 0.6 * Math.pow(self.ap - 1, 2);
+                        opacity: clamp(self.ae, 0, 1);
+                        transform-scale: 0.94 + 0.06 * self.ae;
                         x: j * (body.cw + 14px);
-                        y: 0;
+                        y: 10px * (1 - self.ae);
                         width: body.cw;
                         height: Artists.view == 0 ? body.cw + 46px : 52px;
                         if Artists.view == 0: ArtistCardView {
@@ -291,36 +334,56 @@ export component ArtistsView inherits Rectangle {
                     background: Theme.glass-2;
                     property <string> active: Artists.letter-at(max(0px, body.top + 24px), Lib.ver);
                     property <length> lh: (self.height - 8px) / Artists.letters.length;
-                    function jump(py: length) {
-                        let i = clamp(Math.floor((py - 4px) / self.lh), 0, Artists.letters.length - 1);
-                        sa.scroll-to(body.y + Artists.letter-y(Artists.letters[i], Lib.ver));
+                    // The letter last landed on: held while pressing, and while the smooth scroll
+                    // travels to it (so the highlight doesn't wander through the letters between).
+                    property <string> landed;
+                    property <string> shown: jta.pressed || glide.active ? self.landed : self.active;
+                    property <int> shown-i: Artists.letter-index(self.shown, Lib.ver);
+                    function at(py: length, smooth: bool) {
+                        let l = Artists.letters[clamp(Math.floor((py - 4px) / self.lh), 0, Artists.letters.length - 1)];
+                        if l != self.landed || !jta.pressed || smooth {
+                            self.landed = l;
+                            root.land(l, smooth);
+                        }
                     }
                     // The letter under the pointer swells (its neighbours a little), as on the old bar.
                     property <int> hover-i: jta.has-hover ? clamp(Math.floor((jta.mouse-y - 4px) / self.lh), 0, Artists.letters.length - 1) : -1;
+                    // The highlight (.letter-pill) slides to the letter, with a little overshoot.
+                    Rectangle {
+                        x: 3px;
+                        y: 4px + max(0, jb.shown-i) * jb.lh;
+                        width: parent.width - 6px;
+                        height: jb.lh;
+                        visible: jb.shown-i >= 0;
+                        border-radius: min(self.width, self.height) / 2;
+                        background: Theme.accent;
+                        animate y {
+                            duration: jta.pressed ? 90ms : 280ms;
+                            easing: cubic-bezier(0.3, 1.3, 0.5, 1);
+                        }
+                    }
                     for l[i] in Artists.letters: Rectangle {
                         x: 3px;
                         y: 4px + i * jb.lh;
                         width: parent.width - 6px;
                         height: jb.lh;
-                        border-radius: min(self.width, self.height) / 2;
-                        background: l == jb.active ? Theme.accent : transparent;
-                        animate background { duration: 150ms; }
-                        property <float> grow: i == jb.hover-i ? 1.45 : abs(i - jb.hover-i) == 1 && jb.hover-i >= 0 ? 1.18 : 1;
+                        property <float> grow: jta.pressed ? 1 : i == jb.hover-i ? 1.45 : abs(i - jb.hover-i) == 1 && jb.hover-i >= 0 ? 1.18 : 1;
                         Text {
                             text: l == "[Unknown]" ? "?" : l;
                             font-size: min(Theme.fs-tiny, jb.lh * 0.8) * parent.grow;
-                            animate font-size { duration: 150ms; easing: ease-out; }
+                            animate font-size { duration: 150ms; easing: ease; }
                             font-weight: 700;
-                            color: l == jb.active ? Theme.accent-text : i == jb.hover-i ? Theme.text : Theme.text-dim;
+                            color: i == jb.shown-i ? Theme.accent-text : i == jb.hover-i && !jta.pressed ? Theme.text : Theme.text-dim;
+                            animate color { duration: 150ms; }
                         }
                     }
                     jta := TouchArea {
                         mouse-cursor: pointer;
                         pointer-event(e) => {
-                            if e.kind == PointerEventKind.down {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                                 jb.pinned-y = jb.natural-y - body.top;
                                 jb.pinned = true;
-                                jb.jump(self.mouse-y);
+                                jb.at(self.mouse-y, true);
                             }
                             if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
                                 jb.pinned = false;
@@ -328,7 +391,7 @@ export component ArtistsView inherits Rectangle {
                         }
                         moved => {
                             if self.pressed {
-                                jb.jump(self.mouse-y);
+                                jb.at(self.mouse-y, false);
                             }
                         }
                     }
@@ -344,6 +407,12 @@ export component ArtistsView inherits Rectangle {
                         drop-shadow-color: #00000073;
                         drop-shadow-offset-y: 10px;
                         animate y { duration: 90ms; }
+                        // Pops in (bubble-in).
+                        property <bool> in;
+                        init => { self.in = true; }
+                        opacity: self.in ? 1 : 0;
+                        transform-scale: self.in ? 1 : 0.6;
+                        animate opacity, transform-scale { duration: 150ms; easing: ease-out; }
                         Text {
                             text: Artists.letters[jb.hover-i] == "[Unknown]" ? "?" : Artists.letters[jb.hover-i];
                             font-size: Theme.fs * 2;

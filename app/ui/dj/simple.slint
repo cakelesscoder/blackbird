@@ -6,7 +6,10 @@ import { Dj, DeckInfo, DeckCtl } from "state.slint";
 import { Pill, Seg, Fader, DeckChip } from "controls.slint";
 import { KeyChip, StemStrip } from "deck.slint";
 import { DropSpot } from "browser.slint";
-import { DropZone } from "../widgets/media.slint";
+import { Link } from "../widgets/controls.slint";
+import { Lib } from "../library/state.slint";
+import { Player } from "../player/state.slint";
+import { FocusChip } from "../player/playerbar.slint";
 
 component TrackCard inherits Rectangle {
     in property <int> deck;
@@ -62,10 +65,13 @@ component TrackCard inherits Rectangle {
                     color: root.info.loaded ? Theme.text : Theme.text-dim;
                     overflow: elide;
                 }
-                Text {
-                    text: root.info.artist;
-                    color: Theme.text-dim;
-                    overflow: elide;
+                HorizontalLayout {
+                    Link {
+                        text: root.info.artist;
+                        enabled: root.info.artist-id != "";
+                        clicked => { Lib.open-artist(root.info.artist-id); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
                 }
                 HorizontalLayout {
                     spacing: 8px;
@@ -106,8 +112,7 @@ component TrackCard inherits Rectangle {
         }
         StemStrip { deck: root.deck; }
     }
-    DropSpot { target: root.deck; tint: Theme.deck-color(root.deck); }
-    DropZone { key: "deck-" + root.deck; label: "Load to deck " + (root.deck == 0 ? "A" : "B"); }
+    DropSpot { key: "deck-" + root.deck; label: "Load to deck " + (root.deck == 0 ? "A" : "B"); tint: Theme.deck-color(root.deck); }
 }
 
 component Timeline inherits Rectangle {
@@ -337,7 +342,12 @@ export component SimpleMix inherits VerticalLayout {
                     border-radius: 4px;
                     background: Theme.panel-3;
                     clip: true;
-                    Rectangle { x: 0; width: parent.width * Dj.mix-progress; background: Theme.accent; }
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * Dj.mix-progress;
+                        background: Theme.accent;
+                        animate width { duration: 100ms; easing: linear; }
+                    }
                 }
                 if Dj.mixing: Pill {
                     height: 30px;
@@ -364,11 +374,9 @@ export component SimpleMix inherits VerticalLayout {
                     tip: "Auto DJ: mixes through the queue on its own (and your edits above apply to the next transition)";
                     clicked => { Dj.set-auto(!Dj.auto); }
                 }
-                if Dj.focus-label != "": Pill {
-                    height: 30px;
-                    text: Dj.focus-label + "  ✕";
-                    tip: "Auto DJ's radio keeps to this mix. Click to go back to everything.";
-                    clicked => { Dj.clear-focus(); }
+                if Player.focus-kind != "": VerticalLayout {
+                    alignment: center;
+                    FocusChip { }
                 }
                 if !Dj.mixing: Rectangle { horizontal-stretch: 1; }
                 HorizontalLayout {

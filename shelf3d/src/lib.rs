@@ -59,8 +59,13 @@ pub struct Frame {
 impl Frame {
     /// The sleeve under (x, y) (`hits` is nearest first).
     pub fn hit(&self, x: f32, y: f32) -> Option<i32> {
-        self.hits.iter().find(|(_, q)| inside(q, x, y)).map(|(i, _)| *i)
+        hit(&self.hits, x, y)
     }
+}
+
+/// The sleeve under (x, y) in a frame's outlines (nearest first).
+pub fn hit(hits: &[(i32, [[f32; 2]; 4])], x: f32, y: f32) -> Option<i32> {
+    hits.iter().find(|(_, q)| inside(q, x, y)).map(|(i, _)| *i)
 }
 
 fn inside(q: &[[f32; 2]; 4], x: f32, y: f32) -> bool {
@@ -156,6 +161,9 @@ enum FaceKind {
 }
 
 /// Draw the shelf.
+/// How high (in sleeve heights) a reflection shows before it has faded out.
+const REFL_H: f32 = 0.3;
+
 pub fn render(w: usize, h: usize, items: &[Item], look: &Look) -> Frame {
     let mut px = vec![0u8; w * h * 4];
     let (size, floor) = layout(w as f32, h as f32);
@@ -212,6 +220,8 @@ pub fn render(w: usize, h: usize, items: &[Item], look: &Look) -> Frame {
                 [p.pos[0] + x, l[1], p.pos[2] + z]
             };
             let rot = |n: [f32; 3]| -> [f32; 3] { [n[0] * cs + n[2] * sn, n[1], -n[0] * sn + n[2] * cs] };
+            // A reflection only shows within REFL_H of the floor: draw just that strip of it.
+            let size = if pass { size * REFL_H } else { size };
             let faces: [(FaceKind, [[f32; 3]; 4], [f32; 3]); 5] = [
                 (FaceKind::Front, [[-half, size, -t / 2.0], [half, size, -t / 2.0], [half, 0.0, -t / 2.0], [-half, 0.0, -t / 2.0]], [0.0, 0.0, -1.0]),
                 (FaceKind::Back, [[half, size, t / 2.0], [-half, size, t / 2.0], [-half, 0.0, t / 2.0], [half, 0.0, t / 2.0]], [0.0, 0.0, 1.0]),
@@ -251,7 +261,7 @@ pub fn render(w: usize, h: usize, items: &[Item], look: &Look) -> Frame {
         }
     }
     // Rasterise in horizontal bands, one thread each (every band runs the whole list in order).
-    let bands = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 4);
+    let bands = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 8);
     let rows = h.div_ceil(bands).max(1);
     std::thread::scope(|sc| {
         for (bi, chunk) in px.chunks_mut(rows * w * 4).enumerate() {
@@ -285,10 +295,13 @@ struct Op<'a> {
 fn shade_op(op: &Op, s: f32, tt: f32) -> ([f32; 3], f32) {
     let kind = op.kind;
     let mut a = op.alpha;
+    let mut tt = tt;
     if op.pass {
+        // The strip drawn is the bottom REFL_H of the face: back to the whole face's t.
+        tt = 1.0 - REFL_H * (1.0 - tt);
         // Fades out with height above the floor.
-        let above = if kind == FaceKind::Top { 1.0 } else { 1.0 - tt };
-        a *= op.refl * (1.0 - above / 0.3).max(0.0);
+        let above = 1.0 - tt;
+        a *= op.refl * (1.0 - above / REFL_H).max(0.0);
         if a <= 0.004 {
             return ([0.0; 3], 0.0);
         }

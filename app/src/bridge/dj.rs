@@ -88,9 +88,14 @@ struct St {
     last_coach: Option<Instant>,
     // Player state from the "player" / "queue" events.
     pv: Value,
-    queue: Vec<Value>,
-    track_info: serde_json::Map<String, Value>,
+    // Search results as found, and as shown (sorted by `sort`: column, 1 / -1).
+    found: Vec<Value>,
     results: Vec<Value>,
+    // Detected BPM / key of the results (by song id).
+    results_info: std::collections::HashMap<String, (Option<f64>, Option<Key>)>,
+    sort: Option<(&'static str, i32)>,
+    // The playing deck's tempo (as heard) and key, which the result rows are compared against.
+    now: (f64, Option<Key>),
     jobs: Vec<Value>,
     model_dl: Option<(f64, f64)>,
     snap: Option<EngineSnapshot>,
@@ -107,7 +112,6 @@ struct St {
     cues: [Rc<VecModel<f32>>; 2],
     stem_gain: [Rc<VecModel<f32>>; 2],
     pads: Rc<VecModel<PadUi>>,
-    queue_model: Rc<VecModel<DjRow>>,
     results_model: Rc<VecModel<DjRow>>,
     covers: [(String, Image); 2],
     stem_maps: [String; 2],
@@ -221,9 +225,11 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         tick: 0,
         last_coach: None,
         pv: Value::Null,
-        queue: Vec::new(),
-        track_info: Default::default(),
+        found: Vec::new(),
         results: Vec::new(),
+        results_info: Default::default(),
+        sort: None,
+        now: (0.0, None),
         jobs: Vec::new(),
         model_dl: None,
         snap: None,
@@ -239,7 +245,6 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         cues: [mk(), mk()],
         stem_gain: [sg(), sg()],
         pads: Rc::new(VecModel::default()),
-        queue_model: Rc::new(VecModel::default()),
         results_model: Rc::new(VecModel::default()),
         covers: Default::default(),
         stem_maps: Default::default(),
@@ -262,7 +267,6 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         g.set_stems(ModelRc::from(s.stems.clone()));
         g.set_mark(ModelRc::from(s.marks.clone()));
         g.set_pads(ModelRc::from(s.pads.clone()));
-        g.set_queue(ModelRc::from(s.queue_model.clone()));
         g.set_results(ModelRc::from(s.results_model.clone()));
         g.set_span(ModelRc::from(Rc::new(VecModel::from(vec![10f32, 10f32]))));
         let strs = |v: &[&str]| ModelRc::from(Rc::new(VecModel::from(v.iter().map(|x| SharedString::from(*x)).collect::<Vec<_>>())));
@@ -281,13 +285,10 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
 
     // Player state.
     let pv = serde_json::to_value(cmd::player_state(&ctx.core)).unwrap_or(Value::Null);
-    on_queue(&st, &pv);
     on_player(&st, pv);
     {
         let st2 = st.clone();
         ctx.hub.on("player", move |v| on_player(&st2, v.clone()));
-        let st2 = st.clone();
-        ctx.hub.on("queue", move |v| on_queue(&st2, v));
         let st2 = st.clone();
         ctx.hub.on("stems", move |v| {
             st2.borrow_mut().jobs = v.as_array().cloned().unwrap_or_default();
@@ -329,7 +330,9 @@ fn load_prefs(ui: &AppWindow, st: &Shared) {
     g.set_layout(if prefs::get_or("skylark-dj-layout", "full") == "simple" { "simple" } else { "full" }.into());
     g.set_coach(prefs::get_or("skylark-coach", "on") != "off");
     g.set_scrub_link(prefs::get_or("skylark-scrub-link", "0") == "1");
-    g.set_mx_more(prefs::get_or("skylark-mx-more", "0") == "1");
+    let more = prefs::get("skylark-mx-more");
+    g.set_mx_more_set(more.is_some());
+    g.set_mx_more(more.as_deref() == Some("1"));
     let pm = |d: usize| match prefs::get_or(&format!("skylark-padmode-{d}"), "cues").as_str() {
         "loop" => 1,
         "sampler" => 2,
@@ -432,7 +435,7 @@ fn on_player(st: &Shared, v: Value) {
         let changed = s.pv.get("index").cloned() != was_index || s.pv.get("deck_songs").cloned() != was_decks;
         drop(s);
         if changed {
-            rebuild_rows(st, 0);
+            rebuild_rows(st);
         }
     }
     let Some(ui) = st.borrow().ui() else { return };
@@ -450,15 +453,6 @@ fn on_player(st: &Shared, v: Value) {
         _ => "Auto",
     });
     g.set_stems_model(model.unwrap_or("").into());
-    let focus = s
-        .pv
-        .get("genre_focus")
-        .and_then(|f| f.get("seed"))
-        .and_then(|x| x.as_str())
-        .map(|x| x.to_string())
-        .or_else(|| s.pv.get("era_focus").and_then(|f| f.get("label")).and_then(|x| x.as_str()).map(|x| x.to_string()))
-        .unwrap_or_default();
-    g.set_focus_label(focus.into());
     // Hot cues.
     for d in 0..2 {
         let cues = s.pv.get("hotcues").and_then(|h| h.get(d)).and_then(|h| h.as_array()).cloned().unwrap_or_default();
@@ -473,59 +467,133 @@ fn on_player(st: &Shared, v: Value) {
     refresh(st, true);
 }
 
-fn on_queue(st: &Shared, v: &Value) {
-    {
-        let mut s = st.borrow_mut();
-        if let Some(q) = v.get("queue").and_then(|q| q.as_array()) {
-            s.queue = q.clone();
-        }
-        if let Some(t) = v.get("track_info").and_then(|q| q.as_object()) {
-            s.track_info = t.clone();
-        }
-    }
-    rebuild_rows(st, 0);
+/// A result's BPM: (value, from the analysis rather than the file's tags).
+fn bpm_of(s: &St, song: &Value) -> Option<(f64, bool)> {
+    let known = s.results_info.get(&str_of(song, "id")).and_then(|i| i.0);
+    let tag = song.get("bpm").and_then(|b| b.as_f64()).filter(|b| *b > 0.0);
+    known.map(|b| (b, true)).or(tag.map(|b| (b, false)))
 }
 
-fn row_of(s: &St, song: &Value, i: usize, tab: i32) -> DjRow {
+fn key_of_row(s: &St, song: &Value) -> Option<Key> {
+    s.results_info.get(&str_of(song, "id")).and_then(|i| i.1)
+}
+
+/// 0 nothing to compare, 1 good, 2 same key, 3 clash (as the shared key chip shows it).
+fn key_fit(k: Key, now: Option<Key>) -> i32 {
+    match now.map(|n| music::compatibility(k, n)) {
+        Some("perfect") => 2,
+        Some("good") => 1,
+        Some(_) => 3,
+        None => 0,
+    }
+}
+
+fn row_of(s: &St, song: &Value) -> DjRow {
     let id = str_of(song, "id");
-    let info = s.track_info.get(&id);
-    let bpm = info.and_then(|i| i.get("bpm")).and_then(|b| b.as_f64());
-    let key = info.and_then(|i| i.get("key")).and_then(|k| k.as_array()).and_then(|k| Some(Key { tonic: k.first()?.as_u64()? as u8, minor: k.get(1)?.as_bool()? }));
-    let index = s.pv.get("index").and_then(|x| x.as_u64()).map(|x| x as usize);
+    let key = key_of_row(s, song);
     let deck = (0..2).find(|&d| s.deck_song(d).is_some_and(|x| str_of(x, "id") == id)).map(|d| d as i32).unwrap_or(-1);
     let cover = str_of(song, "coverArt");
     let px = (28.0 * s.scale()).ceil() as u32;
-    DjRow {
+    let (now_bpm, now_key) = s.now;
+    let mut r = DjRow {
         title: str_of(song, "title").into(),
         artist: str_of(song, "artist").into(),
+        artist_id: str_of(song, "artistId").into(),
         dur: song.get("duration").and_then(|d| d.as_f64()).map(music::fmt_time).unwrap_or_default().into(),
-        bpm: bpm.map(|b| format!("{}", b.round() as i64)).unwrap_or_default().into(),
-        key_code: key.map(music::camelot).unwrap_or_default().into(),
-        key_color: key.map(music::key_color).unwrap_or_default(),
         cover: s.ctx.covers.cached(&cover, px).unwrap_or_default(),
-        current: tab == 0 && index == Some(i),
-        played: tab == 0 && index.is_some_and(|x| i < x),
         deck,
+        ..Default::default()
+    };
+    if let Some((b, known)) = bpm_of(s, song) {
+        r.bpm = if known && b.fract().abs() > 0.05 { format!("{b:.1}") } else { format!("{}", b.round()) }.into();
+        r.bpm_tagged = !known;
+        r.bpm_tip = if known { "Detected BPM" } else { "BPM from the file's tags (not analysed yet)" }.into();
+        if now_bpm > 0.0 {
+            let x = (b / now_bpm).ln().abs();
+            r.bpm_near = x.min((x - std::f64::consts::LN_2).abs()) < 0.03;
+        }
     }
+    if let Some(k) = key {
+        let fit = key_fit(k, now_key);
+        r.key_code = music::camelot(k).into();
+        r.key_color = music::key_color(k);
+        r.key_fit = fit;
+        r.key_tip = format!(
+            "{} ({}){}",
+            music::key_name(k),
+            music::camelot(k),
+            match fit {
+                3 => " · clashes with what's playing",
+                2 => " · same key as what's playing",
+                1 => " · mixes well with what's playing",
+                _ => "",
+            }
+        )
+        .into();
+    }
+    r
 }
 
-/// Rebuild the queue (tab 0) or results (tab 1) rows.
-fn rebuild_rows(st: &Shared, tab: i32) {
+/// Put the results in the chosen order: BPM, or key (what mixes with the playing track first,
+/// then around the Camelot wheel). Unknowns always last, whichever way round.
+fn sort_results(s: &mut St) {
+    let mut ix: Vec<usize> = (0..s.found.len()).collect();
+    if let Some((col, dir)) = s.sort {
+        let now_key = s.now.1;
+        let rank = |v: &Value| -> Option<f64> {
+            if col == "bpm" {
+                bpm_of(s, v).map(|b| b.0)
+            } else {
+                let k = key_of_row(s, v)?;
+                let fit = match key_fit(k, now_key) {
+                    1 => 1,
+                    3 => 2,
+                    _ => 0,
+                };
+                Some((fit * 1000 + music::camelot_num(k) as i32 * 2 + if k.minor { 0 } else { 1 }) as f64)
+            }
+        };
+        let ranks: Vec<Option<f64>> = s.found.iter().map(rank).collect();
+        ix.sort_by(|&i, &j| {
+            use std::cmp::Ordering;
+            match (ranks[i], ranks[j]) {
+                (Some(x), Some(y)) => {
+                    let o = x.partial_cmp(&y).unwrap_or(Ordering::Equal);
+                    if dir < 0 {
+                        o.reverse()
+                    } else {
+                        o
+                    }
+                }
+                (None, None) => Ordering::Equal,
+                (None, _) => Ordering::Greater,
+                (_, None) => Ordering::Less,
+            }
+            .then(i.cmp(&j))
+        });
+    }
+    s.results = ix.into_iter().map(|i| s.found[i].clone()).collect();
+}
+
+/// Rebuild the search result rows.
+fn rebuild_rows(st: &Shared) {
+    rebuild_rows_as(st, false);
+}
+
+/// `fresh`: new rows rather than updates in place (after a re-sort: each row then asks for its
+/// cover again, and the list starts from the top).
+fn rebuild_rows_as(st: &Shared, fresh: bool) {
     let s = st.borrow();
     let Some(ui) = s.ui() else { return };
-    let list = if tab == 0 { &s.queue } else { &s.results };
-    let rows: Vec<DjRow> = list.iter().enumerate().map(|(i, x)| row_of(&s, x, i, tab)).collect();
-    let model = if tab == 0 { s.queue_model.clone() } else { s.results_model.clone() };
-    if tab == 0 {
-        let total: f64 = s.queue.iter().filter_map(|x| x.get("duration").and_then(|d| d.as_f64())).sum();
-        let n = s.queue.len();
-        ui.global::<Dj>().set_queue_summary(if n == 0 { SharedString::new() } else { format!("{n} track{} · {}", if n == 1 { "" } else { "s" }, music::fmt_time(total)).into() });
-        let cur = s.pv.get("index").and_then(|x| x.as_i64()).unwrap_or(-1) as i32;
-        ui.global::<Dj>().set_queue_current(cur);
-    }
+    let rows: Vec<DjRow> = s.results.iter().map(|x| row_of(&s, x)).collect();
+    let model = s.results_model.clone();
+    let g = ui.global::<Dj>();
+    g.set_sort_col(s.sort.map_or("", |x| x.0).into());
+    g.set_sort_dir(s.sort.map_or(1, |x| x.1));
+    g.set_has_now_key(s.now.1.is_some());
     drop(s);
     // Same length: update rows in place (keeps the list's scroll position).
-    if model.row_count() == rows.len() {
+    if model.row_count() == rows.len() && !fresh {
         for (i, r) in rows.into_iter().enumerate() {
             let old = model.row_data(i).unwrap();
             let r = if r.cover == Image::default() && r.title == old.title { DjRow { cover: old.cover.clone(), ..r } } else { r };
@@ -538,13 +606,73 @@ fn rebuild_rows(st: &Shared, tab: i32) {
     }
 }
 
-fn row_shown(st: &Shared, tab: i32, idx: usize) {
+/// Look up what's known about the results' BPM and key (in the background).
+fn fetch_results_info(st: &Shared) {
+    let (ids, seq, ctx) = {
+        let s = st.borrow();
+        (s.found.iter().map(|v| str_of(v, "id")).filter(|x| !x.is_empty()).collect::<Vec<_>>(), s.search_seq, s.ctx.clone())
+    };
+    if ids.is_empty() {
+        return;
+    }
+    let st2 = st.clone();
+    bg_ui(
+        &ctx,
+        move |core| cmd::track_info(core, ids),
+        move |info| {
+            let mut s = st2.borrow_mut();
+            if s.search_seq != seq {
+                return;
+            }
+            s.results_info = info.into_iter().map(|(id, i)| (id, (i.bpm, i.key.map(|(tonic, minor)| Key { tonic, minor })))).collect();
+            let sorted = s.sort.is_some();
+            if sorted {
+                sort_results(&mut s);
+            }
+            drop(s);
+            rebuild_rows_as(&st2, sorted);
+        },
+    );
+}
+
+/// The playing deck's tempo and key moved on: re-compare the results (and re-sort by key).
+fn update_now(st: &Shared, snap: &EngineSnapshot) {
+    let now = {
+        let s = st.borrow();
+        let ds = &snap.decks[s.active()];
+        if ds.loaded {
+            let bpm = ds.bpm.map_or(0.0, |b| (b * ds.rate * 10.0).round() / 10.0);
+            (bpm, key_of(ds))
+        } else {
+            (0.0, None)
+        }
+    };
+    let mut s = st.borrow_mut();
+    if s.now == now {
+        return;
+    }
+    let key_moved = s.now.1 != now.1;
+    s.now = now;
+    if s.found.is_empty() {
+        drop(s);
+        if let Some(ui) = st.borrow().ui() {
+            ui.global::<Dj>().set_has_now_key(now.1.is_some());
+        }
+        return;
+    }
+    let resort = key_moved && s.sort.is_some_and(|x| x.0 == "key");
+    if resort {
+        sort_results(&mut s);
+    }
+    drop(s);
+    rebuild_rows_as(st, resort);
+}
+
+fn row_shown(st: &Shared, idx: usize) {
     let (id, px, ctx) = {
         let s = st.borrow();
-        let list = if tab == 0 { &s.queue } else { &s.results };
-        let Some(song) = list.get(idx) else { return };
-        let model = if tab == 0 { &s.queue_model } else { &s.results_model };
-        if model.row_data(idx).is_some_and(|r| r.cover != Image::default()) {
+        let Some(song) = s.results.get(idx) else { return };
+        if s.results_model.row_data(idx).is_some_and(|r| r.cover != Image::default()) {
             return;
         }
         (str_of(song, "coverArt"), (28.0 * s.scale()).ceil() as u32, s.ctx.clone())
@@ -556,11 +684,10 @@ fn row_shown(st: &Shared, tab: i32, idx: usize) {
     let id2 = id.clone();
     ctx.covers.load(&id, px, move |img| {
         let s = st2.borrow();
-        let (list, model) = if tab == 0 { (&s.queue, &s.queue_model) } else { (&s.results, &s.results_model) };
-        if list.get(idx).is_some_and(|x| str_of(x, "coverArt") == id2) {
-            if let Some(mut r) = model.row_data(idx) {
+        if s.results.get(idx).is_some_and(|x| str_of(x, "coverArt") == id2) {
+            if let Some(mut r) = s.results_model.row_data(idx) {
                 r.cover = img;
-                model.set_row_data(idx, r);
+                s.results_model.set_row_data(idx, r);
             }
         }
     });
@@ -830,6 +957,7 @@ fn slow(st: &Shared, ui: &AppWindow, snap: &EngineSnapshot, pos: [f64; 2]) {
             loaded: ds.loaded,
             title: song.map(|x| str_of(x, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| if ds.loaded { "Unknown track".into() } else { String::new() }).into(),
             artist: song.map(|x| str_of(x, "artist")).unwrap_or_default().into(),
+            artist_id: song.map(|x| str_of(x, "artistId")).unwrap_or_default().into(),
             song_id: song.map(|x| str_of(x, "id")).unwrap_or_default().into(),
             has_cover: s.covers[d].1 != Image::default(),
             cover: s.covers[d].1.clone(),
@@ -892,6 +1020,8 @@ fn slow(st: &Shared, ui: &AppWindow, snap: &EngineSnapshot, pos: [f64; 2]) {
             scratching: ds.scratching,
             tempo: ds.tempo as f32,
             tempo_target: ds.tempo_target as f32,
+            tempo_text: tempo_text(ds.tempo).into(),
+            tempo_tip: if (ds.tempo_target - ds.tempo).abs() > 0.000_05 { format!("gliding to {}", tempo_text(ds.tempo_target)) } else { String::new() }.into(),
             rate: ds.rate as f32,
             cue: ds.cue as f32,
             loop_on: ds.loop_start.is_some() && ds.loop_end.is_some(),
@@ -996,12 +1126,20 @@ fn slow(st: &Shared, ui: &AppWindow, snap: &EngineSnapshot, pos: [f64; 2]) {
     drop(s);
     stems_ui(st, &g, snap);
     pads_ui(st, &g, snap);
+    update_now(st, snap);
     if g.get_key_wheel() {
         key_wheel(st, &g, snap);
     }
     if g.get_layout() == "simple" {
         simple_slow(st, &g, snap, pos);
     }
+}
+
+/// A tempo as the change from the track's own: always signed, two decimals ("+0.00%").
+fn tempo_text(tempo: f64) -> String {
+    let pct = (tempo - 1.0) * 100.0;
+    let pct = if pct.abs() < 0.005 { 0.0 } else { pct };
+    format!("{pct:+.2}%")
 }
 
 fn ramp_text(am: &Value) -> Option<String> {
@@ -1521,11 +1659,14 @@ fn ensure_stem_model(st: &Shared, then: impl FnOnce() + 'static) {
     );
 }
 
-fn load_song(st: &Shared, tab: i32, idx: usize) -> Option<(Value, Song)> {
+fn result_song(st: &Shared, idx: i32) -> Option<Song> {
     let s = st.borrow();
-    let v = if tab == 0 { s.queue.get(idx) } else { s.results.get(idx) }?.clone();
-    let song = song_of(&v)?;
-    Some((v, song))
+    song_of(s.results.get(usize::try_from(idx).ok()?)?)
+}
+
+fn result_track(st: &Shared, idx: i32) -> Option<super::library::model::T> {
+    let s = st.borrow();
+    super::library::model::Track::from_value(s.results.get(usize::try_from(idx).ok()?)?).map(Rc::new)
 }
 
 fn search(st: &Shared, q: String) {
@@ -1536,8 +1677,13 @@ fn search(st: &Shared, q: String) {
     };
     let q = q.trim().to_string();
     if q.is_empty() {
-        st.borrow_mut().results.clear();
-        rebuild_rows(st, 1);
+        {
+            let mut s = st.borrow_mut();
+            s.found.clear();
+            s.results.clear();
+            s.results_info.clear();
+        }
+        rebuild_rows(st);
         if let Some(ui) = st.borrow().ui() {
             ui.global::<Dj>().set_search_note("Type above to search your library.".into());
         }
@@ -1577,8 +1723,14 @@ fn search(st: &Shared, q: String) {
                     return;
                 }
                 let n = songs.len();
-                st3.borrow_mut().results = songs;
-                rebuild_rows(&st3, 1);
+                {
+                    let mut s = st3.borrow_mut();
+                    s.found = songs;
+                    s.results_info.clear();
+                    sort_results(&mut s);
+                }
+                rebuild_rows(&st3);
+                fetch_results_info(&st3);
                 if let Some(ui) = st3.borrow().ui() {
                     ui.global::<Dj>().set_search_note(if n == 0 { "Nothing found.".into() } else { SharedString::new() });
                 }
@@ -1652,6 +1804,7 @@ fn callbacks(ui: &AppWindow, st: &Shared) {
         crate::prefs::set("skylark-mx-more", if on { "1" } else { "0" });
         if let Some(ui) = st.borrow().ui() {
             ui.global::<Dj>().set_mx_more(on);
+            ui.global::<Dj>().set_mx_more_set(true);
         }
     });
     on!(on_set_pad_mode, |st, core, d: i32, m: i32| {
@@ -1879,10 +2032,6 @@ fn callbacks(ui: &AppWindow, st: &Shared) {
         }
         cmd::set_mix_cue(core, n as u8);
     });
-    on!(on_clear_focus, |st, core| {
-        cmd::clear_genre_focus(core);
-        cmd::clear_era_focus(core);
-    });
 
     // ---- stems ----
     on!(on_stems_separate, |st, core, d: i32| {
@@ -2017,59 +2166,38 @@ fn callbacks(ui: &AppWindow, st: &Shared) {
     }
     {
         let st = st.clone();
-        g.on_row_shown(move |tab, idx| row_shown(&st, tab, idx.max(0) as usize));
+        g.on_row_shown(move |idx| row_shown(&st, idx.max(0) as usize));
     }
-    on!(on_load, |st, core, tab: i32, idx: i32, target: i32| {
-        let Some((_, song)) = load_song(st, tab, idx.max(0) as usize) else { return };
-        let title = song.title.clone();
-        if target >= 100 {
-            cmd::pad_load(core, (target - 100) as usize, song);
-            toast(st, format!("Loading {title} onto pad {}", (target - 100) % 8 + 1));
-        } else if target >= 0 {
-            bg(&st.borrow().ctx, move |c| cmd::deck_load(c, target as usize, song), |_| {});
-        }
-    });
-    on!(on_play_row, |st, core, tab: i32, idx: i32| {
-        if tab == 0 {
-            let i = idx.max(0) as usize;
-            bg(&st.borrow().ctx, move |c| cmd::play_index(c, i), |_| {});
-        } else if let Some((_, song)) = load_song(st, tab, idx.max(0) as usize) {
+    on!(on_play_row, |st, core, idx: i32| {
+        if let Some(song) = result_song(st, idx) {
             let t = song.title.clone();
             cmd::queue_add(core, vec![song], true);
             toast(st, format!("{t} plays next"));
         }
     });
-    on!(on_queue_action, |st, core, a: SharedString| {
-        match a.as_str() {
-            "replan" => {
-                let st2 = st.clone();
-                bg_ui(&st.borrow().ctx, |c| serde_json::to_value(cmd::queue_replan(c)).unwrap_or(Value::Null), move |r| {
-                    let planned = r.get("planned").and_then(|x| x.as_bool()).unwrap_or(false);
-                    let n = r.get("analysing").and_then(|x| x.as_u64()).unwrap_or(0);
-                    toast(
-                        &st2,
-                        if planned {
-                            "Queue replanned for smooth mixing".to_string()
-                        } else if n > 0 {
-                            format!("Analysing {n} new song{} first. The queue is replanned when that's done", if n == 1 { "" } else { "s" })
-                        } else {
-                            "Nothing to replan yet: add a few more songs".to_string()
-                        },
-                    );
-                });
-            }
-            "shuffle" => cmd::queue_shuffle_upcoming(core),
-            "clear-played" => cmd::queue_clear_played(core),
-            "clear" => {
-                let c2 = core.clone();
-                ask(st, "Clear the whole queue?", "", "Clear", move |ok| {
-                    if ok {
-                        cmd::queue_clear(&c2);
-                    }
-                });
-            }
-            _ => {}
+    on!(on_drag_row, |st, core, idx: i32| {
+        if let Some(t) = result_track(st, idx) {
+            super::shell::begin_drag(super::shell::DragLoad::Songs(vec![t]));
         }
+    });
+    on!(on_row_menu, |st, core, idx: i32, x: f32, y: f32| {
+        if let Some(t) = result_track(st, idx) {
+            super::library::menu::open(x, y, super::library::menu::Target { songs: vec![t], ..Default::default() });
+        }
+    });
+    on!(on_sort_by, |st, core, col: SharedString| {
+        {
+            let mut s = st.borrow_mut();
+            let col: &'static str = if col == "key" { "key" } else { "bpm" };
+            // Click: sort; again: reverse; a third time: back to the order found.
+            s.sort = match s.sort {
+                Some((c, 1)) if c == col => Some((col, -1)),
+                Some((c, _)) if c == col => None,
+                _ => Some((col, 1)),
+            };
+            sort_results(&mut s);
+        }
+        rebuild_rows_as(st, true);
     });
 
     // ---- simple mixer ----

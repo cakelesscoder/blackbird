@@ -10,61 +10,49 @@ import { CardData } from "../widgets/media.slint";
 export component CoverFlow inherits Rectangle {
     in property <string> list: "albums";
     in property <int> count;
-    // Fractional position (animated towards `target`).
-    property <float> target: 0;
-    property <float> pos: root.target;
-    animate pos { duration: 320ms; easing: ease-out; }
-    property <int> mid: clamp(Math.round(root.pos), 0, max(0, root.count - 1));
+    property <int> mid: clamp(Math.round(Albums.cf-pos), 0, max(0, root.count - 1));
     changed mid => { Albums.cf-centered(self.mid); }
-    changed count => {
-        if root.target > root.count - 1 {
-            root.target = max(0, root.count - 1);
-        }
-    }
-    property <int> reset: Albums.cf-reset;
-    changed reset => { root.target = 0; }
 
     property <length> stage-h: root.height - 64px;
 
-    public function move-to(i: float) {
-        root.target = clamp(Math.round(i), 0, max(0, root.count - 1));
-    }
-
     fs := FocusScope {
         key-pressed(e) => {
-            if e.text == Key.RightArrow { root.move-to(root.target + (e.modifiers.shift ? 10 : 1)); return accept; }
-            if e.text == Key.LeftArrow { root.move-to(root.target - (e.modifiers.shift ? 10 : 1)); return accept; }
-            if e.text == Key.Home { root.move-to(0); return accept; }
-            if e.text == Key.End { root.move-to(root.count - 1); return accept; }
+            if e.text == Key.RightArrow { Albums.cf-step(e.modifiers.shift ? 10 : 1); return accept; }
+            if e.text == Key.LeftArrow { Albums.cf-step(e.modifiers.shift ? -10 : -1); return accept; }
+            if e.text == Key.Home { Albums.cf-go(0); return accept; }
+            if e.text == Key.End { Albums.cf-go(root.count - 1); return accept; }
             if e.text == Key.Return { Lib.card-open(root.list, root.mid); return accept; }
             reject
         }
     }
 
-    // The sleeves, drawn in 3D in Rust (bridge/library/shelf.rs) for the current position.
+    // The sleeves, drawn in 3D on a worker thread (bridge/library/shelf.rs).
     stage := Rectangle {
         height: root.stage-h;
         clip: true;
-        property <length> grab-x;
-        property <float> grab-pos;
-        property <bool> dragged;
+        init => { Albums.cf-size(self.width / 1phx, self.height / 1phx); }
+        changed width => { Albums.cf-size(self.width / 1phx, self.height / 1phx); }
+        changed height => { Albums.cf-size(self.width / 1phx, self.height / 1phx); }
         Image {
             width: parent.width;
             height: parent.height;
-            source: Albums.cf-frame(root.pos, Math.round(parent.width / 1phx), Math.round(parent.height / 1phx), Lib.ver);
+            source: Albums.cf-image;
             image-fit: fill;
         }
         sta := TouchArea {
             mouse-cursor: pointer;
+            property <bool> dragged;
             pointer-event(e) => {
                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                    stage.grab-x = self.mouse-x;
-                    stage.grab-pos = root.target;
-                    stage.dragged = false;
+                    self.dragged = false;
+                    Albums.cf-press(self.mouse-x / 1px);
                     fs.focus();
                 }
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                    self.dragged = Albums.cf-release();
+                }
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                    let i = Albums.cf-hit(self.mouse-x / 1phx, self.mouse-y / 1phx);
+                    let i = Albums.cf-hit(self.mouse-x / 1px, self.mouse-y / 1px);
                     if i >= 0 {
                         Lib.card-menu(root.list, i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                     }
@@ -72,35 +60,25 @@ export component CoverFlow inherits Rectangle {
             }
             moved => {
                 if self.pressed {
-                    if abs(self.mouse-x - stage.grab-x) > 5px {
-                        stage.dragged = true;
-                    }
-                    if stage.dragged {
-                        // A sleeve's width of drag moves one album.
-                        root.target = clamp(stage.grab-pos - (self.mouse-x - stage.grab-x) / max(12px, root.height * 0.2), 0, max(0, root.count - 1));
-                    }
+                    Albums.cf-move(self.mouse-x / 1px);
                 }
             }
             clicked => {
-                if stage.dragged {
-                    stage.dragged = false;
-                    root.move-to(root.target);
+                if self.dragged {
                     return;
                 }
-                let i = Albums.cf-hit(self.mouse-x / 1phx, self.mouse-y / 1phx);
+                let i = Albums.cf-hit(self.mouse-x / 1px, self.mouse-y / 1px);
                 if i < 0 {
                     return;
                 }
-                if i == Math.round(root.target) {
+                if i == root.mid {
                     Lib.card-open(root.list, i);
                 } else {
-                    root.move-to(i);
+                    Albums.cf-go(i);
                 }
             }
             scroll-event(e) => {
-                let d = abs(e.delta-x) > abs(e.delta-y) ? e.delta-x : -e.delta-y;
-                if d > 0 { root.move-to(root.target + 1); }
-                if d < 0 { root.move-to(root.target - 1); }
+                Albums.cf-wheel(e.delta-x / 1px, e.delta-y / 1px);
                 accept
             }
         }
@@ -169,6 +147,6 @@ export component CoverFlow inherits Rectangle {
         step: 1;
         wheel-step: 1;
         value: root.mid;
-        moved(v) => { root.move-to(v); }
+        moved(v) => { Albums.cf-go(Math.round(v)); }
     }
 }

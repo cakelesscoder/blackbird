@@ -8,6 +8,7 @@ export struct DeckInfo {
     loaded: bool,
     title: string,
     artist: string,
+    artist-id: string,
     song-id: string,
     cover: image,
     has-cover: bool,
@@ -43,6 +44,9 @@ export struct DeckCtl {
     scratching: bool,
     tempo: float,
     tempo-target: float,
+    // "+0.00%", and "gliding to …" while the tempo eases to a new target.
+    tempo-text: string,
+    tempo-tip: string,
     rate: float,
     cue: float,
     loop-on: bool,
@@ -104,13 +108,20 @@ export struct PadUi {
 export struct DjRow {
     title: string,
     artist: string,
+    artist-id: string,
     dur: string,
     bpm: string,
+    // From the file's tags (not analysed yet): shown in italics.
+    bpm-tagged: bool,
+    // Near the playing deck's tempo (or half / double it).
+    bpm-near: bool,
+    bpm-tip: string,
     key-code: string,
     key-color: color,
+    // Versus the playing deck: 0 nothing to compare, 1 good, 2 same key, 3 clash.
+    key-fit: int,
+    key-tip: string,
     cover: image,
-    current: bool,
-    played: bool,
     // On a deck: 0 / 1, else -1.
     deck: int,
 }
@@ -147,6 +158,8 @@ export global Dj {
     in-out property <bool> coach: true;
     in-out property <bool> scrub-link: false;
     in-out property <bool> mx-more: false;
+    // The FX & cue section was opened or closed by hand (else: open unless the console is compact).
+    in-out property <bool> mx-more-set: false;
     in-out property <[int]> pad-mode: [0, 0];        // 0 cues, 1 loop, 2 sampler
     // A grab on both decks is under way (both waveforms / jogs show it).
     in-out property <bool> scrubbing-both: false;
@@ -251,7 +264,6 @@ export global Dj {
     in property <[bool]> playing: [false, false];
     in property <string> auto-what;
     in property <string> auto-why;
-    in property <string> focus-label;
     callback set-xf(float);
     callback mix-to(int);
     callback mix-cancel();
@@ -262,7 +274,6 @@ export global Dj {
     callback record();
     callback set-cue-mode(bool, float);
     callback set-mix-cue(int);
-    callback clear-focus();
 
     // ---------- coach ----------
     in property <string> tip;
@@ -308,27 +319,24 @@ export global Dj {
     callback pads-reset();
 
     // ---------- browser (queue / search) ----------
+    // The queue tab is the shared queue list (queue/); search results live here.
     in-out property <int> browser-tab;               // 0 queue, 1 search
-    in property <[DjRow]> queue;
     in property <[DjRow]> results;
-    in property <string> queue-summary;
-    in property <int> queue-current: -1;
     in property <bool> searching;
     in property <string> search-note;
+    // Results sorted by "bpm" / "key" ("" = as found), `sort-dir` 1 or -1.
+    in property <string> sort-col;
+    in property <int> sort-dir: 1;
+    // A deck is playing with a known key (the key sort puts what mixes with it first).
+    in property <bool> has-now-key;
     callback search(string);
-    callback row-shown(int, int);
-    // Load list `tab`'s row onto a deck.
-    callback load(int, int, int);
-    callback play-row(int, int);
-    callback queue-action(string);
-
-    // Dragging a row onto a deck (or a sampler pad).
-    in-out property <bool> dragging;
-    in-out property <string> drag-title;
-    in-out property <length> drag-x;
-    in-out property <length> drag-y;
-    // Where a drop would land: 0 / 1 = deck, 100 + n = sampler pad n, -1 = nowhere.
-    in-out property <int> drag-target: -1;
+    callback row-shown(int);
+    callback play-row(int);
+    // A result row starts being dragged (the shared drag: decks, pads, the queue, the bar).
+    callback drag-row(int);
+    // The shared track menu for a result row, at window coordinates.
+    callback row-menu(int, length, length);
+    callback sort-by(string);
 
     // ---------- overlays ----------
     // One hover tip for the whole view (controls report hover; DjView draws it after a delay).

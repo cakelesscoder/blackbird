@@ -5,10 +5,12 @@
 import { Tip } from "../widgets/services.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "../widgets/icons.slint";
-import { Link, TipBox } from "../widgets/controls.slint";
+import { Link, TipBox, TipArea } from "../widgets/controls.slint";
 import { KeyChip, Stars } from "../widgets/media.slint";
 import { Dnd } from "../widgets/services.slint";
 import { Lib, TrackRow } from "state.slint";
+import { Player } from "../player/state.slint";
+import { Win } from "../globals.slint";
 
 export global TableMetrics {
     out property <length> row-h: 34px;
@@ -32,7 +34,7 @@ component HeadCell inherits Rectangle {
         font-size: Theme.fs-tiny;
         letter-spacing: 0.6px;
         font-weight: root.on ? 700 : 400;
-        color: root.on ? Theme.text : hta.has-hover ? Theme.text-dim : Theme.text-faint;
+        color: root.on ? Theme.accent : hta.has-hover ? Theme.text : Theme.text-faint;
         vertical-alignment: center;
         horizontal-alignment: root.align-right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
         overflow: elide;
@@ -141,6 +143,7 @@ export component TrackTable inherits Rectangle {
         opacity: self.r.unavailable ? 0.38 : 1;
         rta := TouchArea {
             enabled: !row.r.disc;
+            mouse-cursor: row.drag-live ? grabbing : default;
             pointer-event(e) => {
                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                     row.px0 = self.mouse-x;
@@ -172,6 +175,17 @@ export component TrackTable inherits Rectangle {
                 }
             }
             double-clicked => { Lib.track-play(root.list, row.idx); }
+            // The BPM cell's tip (title=), from the row's pointer so the cell stays part of the
+            // row for clicks and drags. (The key chip has its own, and opens the key wheel.)
+            property <string> cell-tip: self.has-hover && root.dj && !row.r.disc && row.r.bpm != "" && self.mouse-x >= root.x-bpm && self.mouse-x < root.x-bpm + 46px ? row.r.bpm-tip : "";
+            property <string> cell-shown;
+            changed cell-tip => {
+                Tip.hide(self.cell-shown);
+                self.cell-shown = self.cell-tip;
+                if self.cell-tip != "" {
+                    Tip.show(self.cell-tip, self.absolute-position.x + root.x-bpm, self.absolute-position.y, 46px, self.height);
+                }
+            }
         if row.r.disc: Text {
             x: 10px;
             text: row.r.num;
@@ -181,15 +195,28 @@ export component TrackTable inherits Rectangle {
             vertical-alignment: center;
         }
         if !row.r.disc: Rectangle {
-            // Number, or the play button on hover; a speaker on the playing row.
+            // Number, or the play button on hover; bouncing bars on the playing row (.eq-anim),
+            // still while paused.
             Rectangle {
                 x: 10px;
                 width: 36px;
-                if row.r.playing && !rta.has-hover: Icon {
-                    x: parent.width - 16px;
-                    name: "volume";
-                    size: 14px;
-                    color: Theme.accent;
+                if row.r.playing && !rta.has-hover: Rectangle {
+                    x: parent.width - 13px;
+                    y: (parent.height - 12px) / 2;
+                    width: 13px;
+                    height: 12px;
+                    property <bool> live: Player.playing && Win.visible;
+                    // 0.9s a cycle, each bar a third of one behind the last.
+                    property <float> t: self.live ? animation-tick() / 900ms : 0.4;
+                    for b in 3: Rectangle {
+                        x: b * 5px;
+                        width: 3px;
+                        property <float> p: parent.t - b / 3;
+                        height: 3px + 9px * (0.5 - 0.5 * Math.cos(self.p * 360deg));
+                        y: parent.height - self.height;
+                        border-radius: 1px;
+                        background: Theme.accent;
+                    }
                 }
                 if !row.r.playing && !rta.has-hover: Text {
                     width: parent.width;
@@ -203,13 +230,15 @@ export component TrackTable inherits Rectangle {
                     width: 22px;
                     height: 22px;
                     border-radius: 11px;
-                    background: pta.has-hover ? Theme.accent : transparent;
+                    // .row-play: a filled accent circle whenever the row is hovered.
+                    background: pta.pressed ? Theme.accent.darker(0.15) : Theme.accent;
                     Icon {
                         name: "play";
                         size: 11px;
-                        color: pta.has-hover ? Theme.accent-text : Theme.text;
+                        color: Theme.accent-text;
                     }
-                    pta := TouchArea {
+                    pta := TipArea {
+                        text: "Play";
                         mouse-cursor: pointer;
                         clicked => { Lib.track-play(root.list, row.idx); }
                     }
@@ -279,6 +308,7 @@ export component TrackTable inherits Rectangle {
                 text: row.r.key;
                 chip-color: row.r.key-color;
                 fit: row.r.key-fit;
+                tip: row.r.key-tip;
             }
             if root.dj && row.r.key == "": Text {
                 x: root.x-key;

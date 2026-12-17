@@ -1,0 +1,141 @@
+// The key wheel (KeyWheel): which keys mix with what's on the decks. Opened from any key chip
+// (Ui.open-key-wheel) or the DJ view; the shell shows it over everything while
+// Ui.key-wheel-open. Dj.wheel is filled by bridge/dj.rs (DJ view) or bridge/shell.rs.
+
+import { Theme } from "../theme.slint";
+import { IconButton } from "../widgets/controls.slint";
+import { Dj } from "../dj/state.slint";
+import { Ui } from "state.slint";
+
+export component KeyWheel inherits Rectangle {
+    background: #00000080;
+    // The backdrop fades in (.modal-scrim).
+    property <bool> shown;
+    init => {
+        let warm = root.opacity;
+        self.shown = warm >= 0;
+    }
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 150ms; easing: ease; }
+    function close() {
+        Ui.key-wheel-open = false;
+        Dj.key-wheel = false;
+    }
+    TouchArea { clicked => { root.close(); } }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+        init => { self.focus(); }
+    }
+    Rectangle {
+        width: min(560px, root.width * 0.94);
+        height: min(root.height - 40px, body.preferred-height);
+        background: Theme.panel-solid;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000080;
+        clip: true;
+        TouchArea { }
+        body := VerticalLayout {
+            padding: 20px;
+            padding-left: 22px;
+            padding-right: 22px;
+            spacing: 12px;
+            HorizontalLayout {
+                Text { text: "Key wheel"; font-size: Theme.fs-h1 * 0.8; font-weight: 700; color: Theme.text; horizontal-stretch: 1; }
+                IconButton {
+                    size: 28px;
+                    icon: "close";
+                    tip: "Close (Esc)";
+                    clicked => { root.close(); }
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                wheel := Rectangle {
+                    width: min(380px, root.height - 330px);
+                    height: self.width;
+                    for c in Dj.wheel: Rectangle {
+                        opacity: c.dim ? 0.32 : 1;
+                        Path {
+                            width: wheel.width;
+                            height: wheel.height;
+                            viewbox-width: 400;
+                            viewbox-height: 400;
+                            fill: c.fill;
+                            stroke: c.here ? Theme.text : #00000059;
+                            stroke-width: c.here ? 3px : 1px;
+                            commands: c.commands;
+                        }
+                        Text {
+                            x: c.lx / 400 * wheel.width - 20px;
+                            y: c.ly / 400 * wheel.height - 15px;
+                            width: 40px;
+                            text: c.code;
+                            font-size: wheel.width / 31;
+                            font-weight: 800;
+                            color: #0b0b10;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            x: c.lx / 400 * wheel.width - 20px;
+                            y: c.ly / 400 * wheel.height + 0px;
+                            width: 40px;
+                            text: c.name;
+                            font-size: wheel.width / 40;
+                            font-weight: 600;
+                            color: #0b0b10c0;
+                            horizontal-alignment: center;
+                        }
+                        if c.decks != "": Rectangle {
+                            x: c.lx / 400 * wheel.width - 12px;
+                            y: c.ly / 400 * wheel.height + 14px;
+                            width: 24px;
+                            height: 13px;
+                            border-radius: 3px;
+                            background: #0b0b10;
+                            Text { text: c.decks; font-size: 9px; font-weight: 900; color: #ffffff; }
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width * 0.3;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: Theme.panel-solid;
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: "Camelot"; font-size: Theme.fs-small; font-weight: 700; color: Theme.text; horizontal-alignment: center; }
+                            Text { text: "outer B = major"; font-size: Theme.fs-tiny; color: Theme.text-dim; horizontal-alignment: center; }
+                            Text { text: "inner A = minor"; font-size: Theme.fs-tiny; color: Theme.text-dim; horizontal-alignment: center; }
+                        }
+                    }
+                }
+            }
+            Text {
+                text: "Mixes cleanly: the same code, one step either way around the wheel (8A → 7A or 9A), or straight in or out between the rings (8A ↔ 8B).";
+                wrap: word-wrap;
+                color: Theme.text;
+                font-size: Theme.fs-small;
+            }
+            Text {
+                text: "For energy: +1 around the wheel lifts the mood, −1 relaxes it. Two steps (+2, an \"energy boost\") can work in a drop. Anything further usually clashes.";
+                wrap: word-wrap;
+                color: Theme.text;
+                font-size: Theme.fs-small;
+            }
+            Text {
+                text: Dj.wheel-note;
+                wrap: word-wrap;
+                color: Theme.text-dim;
+                font-size: Theme.fs-small;
+            }
+        }
+    }
+}

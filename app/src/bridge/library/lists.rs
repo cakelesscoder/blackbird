@@ -10,7 +10,7 @@ use slint::{ComponentHandle, SharedString};
 
 use skylark_core::commands as cmd;
 
-use super::model::{camelot, fmt_time, initials, is_local, key_color, key_fit, Track, T};
+use super::model::{camelot, fmt_time, initials, is_local, key_color, key_fit, key_name, Track, T};
 use crate::bridge::shell::{self, app, bump, cover, DragLoad};
 use crate::{CardData, Lib, Nav, TrackRow};
 
@@ -333,6 +333,9 @@ pub fn forget_info() {
 
 // ---------------------------------------------------------------- rows
 
+/// Ends the key chip's tip: what clicking it does (the shell's key wheel).
+const KEY_TIP_TAIL: &str = ". Click for the key wheel.";
+
 fn track_row(name: &str, row: usize) -> TrackRow {
     let a = app();
     let st = a.st.borrow();
@@ -370,6 +373,7 @@ fn track_row(name: &str, row: usize) -> TrackRow {
                     if let Some(b) = known.or(tag) {
                         r.bpm = if known.is_some() { if b.fract().abs() > 0.05 { format!("{b:.1}") } else { format!("{}", b.round()) } } else { format!("{}", b.round()) }.into();
                         r.bpm_tagged = known.is_none();
+                        r.bpm_tip = if known.is_some() { "Detected BPM" } else { "BPM from the file's tags (not analysed yet)" }.into();
                         if st.now_bpm > 0.0 {
                             let x = (b / st.now_bpm).ln().abs();
                             r.bpm_near = x.min((x - std::f64::consts::LN_2).abs()) < 0.03;
@@ -379,6 +383,14 @@ fn track_row(name: &str, row: usize) -> TrackRow {
                         r.key = camelot(tonic, minor).into();
                         r.key_color = key_color(tonic, minor);
                         r.key_fit = key_fit((tonic, minor), st.now_key);
+                        // KeyChip's title: the key, and how it sits with what's playing.
+                        let fit = match r.key_fit {
+                            2 => " · same key as what's playing",
+                            1 => " · mixes well with what's playing",
+                            3 => " · clashes with what's playing",
+                            _ => "",
+                        };
+                        r.key_tip = format!("{} ({}){fit}{}", key_name(tonic, minor), camelot(tonic, minor), KEY_TIP_TAIL).into();
                     }
                 }
                 r
@@ -549,8 +561,6 @@ pub struct Card {
     pub extra: String,
     pub cover: String,
     pub starred: bool,
-    pub count: usize,
-    pub year: u16,
 }
 
 impl Card {
@@ -566,8 +576,6 @@ impl Card {
             extra: if year > 0 { format!(" · {year}") } else { String::new() },
             cover: v.get("coverArt").and_then(|x| x.as_str()).unwrap_or("").to_string(),
             starred: v.get("starred").is_some_and(|x| !x.is_null()),
-            count: v.get("songCount").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
-            year,
         })
     }
     pub fn artist(v: &serde_json::Value) -> Option<Card> {
@@ -578,7 +586,6 @@ impl Card {
             title: v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
             sub: n.map(|n| format!("{n} album{}", if n == 1 { "" } else { "s" })).unwrap_or_default(),
             cover: v.get("coverArt").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-            count: n.unwrap_or(0) as usize,
             ..Default::default()
         })
     }
@@ -590,7 +597,6 @@ impl Card {
             title: v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
             sub: format!("{n} tracks"),
             cover: v.get("coverArt").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-            count: n as usize,
             ..Default::default()
         })
     }

@@ -8,7 +8,9 @@ import { Icon } from "../widgets/icons.slint";
 import { IconButton, Btn, TextBtn, Seg, Slider, Link, Spinner, TipArea } from "../widgets/controls.slint";
 import { ColorWell } from "../widgets/colorpicker.slint";
 import { Ui } from "../shell/state.slint";
-import { Player } from "state.slint";
+import { Player, Fmt } from "state.slint";
+import { Share } from "../share/state.slint";
+import { KeyFocus } from "../widgets/services.slint";
 import { QueueList } from "../queue/queue.slint";
 import { Viz, VizSurface } from "../viz/viz.slint";
 import { LyLine } from "../viz/state.slint";
@@ -297,9 +299,10 @@ component Seek inherits Rectangle {
                 }
             }
         }
+        // Scrubbing: the times follow the thumb.
         HorizontalLayout {
-            Text { text: Player.time; color: Theme.text-dim; font-size: Theme.fs-small; horizontal-stretch: 1; }
-            Text { text: Player.remain; color: Theme.text-dim; font-size: Theme.fs-small; }
+            Text { text: root.drag-pos >= 0 ? Fmt.time(root.drag-pos * Player.duration) : Player.time; color: Theme.text-dim; font-size: Theme.fs-small; horizontal-stretch: 1; }
+            Text { text: root.drag-pos >= 0 ? "-" + Fmt.time((1 - root.drag-pos) * Player.duration) : Player.remain; color: Theme.text-dim; font-size: Theme.fs-small; }
         }
     }
 }
@@ -315,6 +318,8 @@ component Controls inherits HorizontalLayout {
         height: self.width;
         border-radius: self.width / 2;
         background: pta.has-hover ? root.acc.brighter(0.12) : root.acc;
+        animate background { duration: 120ms; }
+        opacity: Player.buffering ? 0.775 + 0.225 * Math.cos(mod(animation-tick(), 1000ms) / 1000ms * 360deg) : 1;
         drop-shadow-blur: 18px;
         drop-shadow-color: root.acc.transparentize(0.6);
         drop-shadow-offset-y: 6px;
@@ -327,24 +332,63 @@ component Controls inherits HorizontalLayout {
     IconButton { size: 42px; icon: "next"; icon-size: 22px; idle-color: Theme.text; tip: "Next"; clicked => { Player.next(); } }
 }
 
+// Three dots for an instrumental stretch (.ly-dots): they fill in as it passes, and breathe
+// while it's the current line.
+component LyDots inherits HorizontalLayout {
+    in property <bool> cur;
+    in property <float> prog;
+    in property <length> dot: 8px;
+    alignment: start;
+    spacing: root.dot * 0.85;
+    for k in 3: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: root.dot;
+            height: root.dot;
+            border-radius: root.dot / 2;
+            background: Theme.text;
+            opacity: root.cur ? clamp(root.prog * 3 - k, 0.3, 1) : 0.35;
+            animate opacity { duration: 200ms; }
+            transform-scale: root.cur && Win.visible ? 1 + 0.125 * (1 - Math.cos(mod(animation-tick() - k * 150ms, 1600ms) / 1600ms * 360deg)) : 1;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+        }
+    }
+}
+
 component Lyrics inherits Rectangle {
     in property <color> acc;
     property <length> cur-y;
     property <length> cur-h;
     property <bool> free;
     property <length> box-h: sa-box.height;
+    // Dragging the synced lines (the pointer's last window y; it moved enough to be a drag).
+    property <bool> dragging;
+    property <bool> dragged;
+    property <length> drag-last;
     function follow() {
         if !root.free && Viz.ly-synced {
             fl.content-y = clamp(-(root.cur-y + root.cur-h / 2 - root.box-h * 0.4), -max(0px, fl.content-height - root.box-h * 0.5), root.box-h * 0.45);
         }
     }
     changed cur-y => { root.follow(); }
-    // A wheel scrolls freely for a few seconds, then it glides back to the line.
+    // A wheel or a drag scrolls freely for a few seconds, then it glides back to the line.
     function user-scroll(dy: length) {
         root.free = true;
         free-timer.running = false;
         free-timer.running = true;
         fl.content-y = clamp(fl.content-y + dy, -max(0px, fl.content-height - root.box-h * 0.5), root.box-h * 0.45);
+    }
+    function drag-start(y: length) {
+        root.drag-last = y;
+        root.dragged = false;
+        root.dragging = Viz.ly-synced;
+    }
+    function drag-move(y: length) {
+        if root.dragging && (root.dragged || abs(y - root.drag-last) > 2px) {
+            root.dragged = true;
+            root.user-scroll(y - root.drag-last);
+            root.drag-last = y;
+        }
     }
     changed box-h => { root.follow(); }
     VerticalLayout {
@@ -376,10 +420,10 @@ component Lyrics inherits Rectangle {
             fl := Flickable {
                 width: parent.width;
                 height: parent.height;
-                // Synced: it follows the song; a wheel over the lines scrolls it for a while.
+                // Synced: it follows the song; a wheel or a drag over the lines scrolls it for a while.
                 interactive: !Viz.ly-synced;
                 content-height: ll.preferred-height + (Viz.ly-synced ? root.box-h * 0.5 : 0px);
-                animate content-y { duration: 700ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                animate content-y { duration: root.dragging ? 0ms : 700ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                 ll := VerticalLayout {
                     width: fl.width;
                     padding-left: 26px;
@@ -401,27 +445,19 @@ component Lyrics inherits Rectangle {
                                 root.cur-h = self.height;
                             }
                         }
-                        HorizontalLayout {
-                            alignment: start;
-                            spacing: 7px;
-                            for k in 3: VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 8px;
-                                    height: 8px;
-                                    border-radius: 4px;
-                                    background: Theme.text;
-                                    opacity: intro.cur ? clamp(Viz.ly-prog * 3 - k, 0.3, 1) : 0.35;
-                                }
-                            }
+                        LyDots {
+                            cur: intro.cur;
+                            prog: Viz.ly-prog;
                         }
                     }
-                    for l[i] in Viz.ly-lines: Rectangle {
+                    for l[i] in Viz.ly-lines: line := Rectangle {
                         property <bool> cur: Viz.ly-synced && i == Viz.ly-cur;
                         property <int> d: Viz.ly-cur < 0 ? i + 1 : abs(i - Viz.ly-cur);
                         property <float> p1: Viz.ly-prog * 1.12 - 0.1;
                         property <float> p2: Viz.ly-prog * 1.12 - 0.02;
-                        height: lt.preferred-height + 14px;
+                        property <length> fs: !Viz.ly-synced ? Theme.fs * 1.25 : l.gap ? Theme.fs * 1.1 : Theme.fs * 1.55;
+                        property <bool> dots: l.gap && Viz.ly-synced;
+                        height: (self.dots ? 30px : lt.preferred-height) + 14px;
                         changed cur => {
                             if self.cur {
                                 root.cur-y = self.y;
@@ -436,23 +472,59 @@ component Lyrics inherits Rectangle {
                         }
                         opacity: !Viz.ly-synced || root.free ? 1 : max(0.35, 1 - min(self.d, 5) * 0.13);
                         animate opacity { duration: 450ms; }
+                        // The sung line grows a little (.ly-line.cur { transform: scale(1.04) }).
+                        transform-scale: self.cur ? 1.04 : 1;
+                        transform-origin: { x: 0, y: self.height / 2 };
+                        animate transform-scale { duration: 450ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        if line.dots: LyDots {
+                            y: 7px;
+                            height: 30px;
+                            dot: Theme.fs * 1.1 * 0.38;
+                            cur: line.cur;
+                            prog: Viz.ly-prog;
+                        }
                         lt := Text {
                             y: 7px;
                             width: parent.width;
-                            text: l.gap ? (Viz.ly-synced ? "• • •" : "♪") : l.text;
+                            visible: !line.dots;
+                            text: l.gap ? "♪" : l.text;
                             wrap: word-wrap;
-                            font-size: !Viz.ly-synced ? Theme.fs * 1.25 : l.gap ? Theme.fs * 1.1 : Theme.fs * 1.55;
+                            font-size: line.fs;
                             font-weight: Viz.ly-synced ? 750 : 600;
+                            // The sung part is drawn over this (below); this fades between states.
                             color: !Viz.ly-synced ? Theme.text
-                                : parent.cur && !l.gap ? @linear-gradient(90deg, Theme.text 0%, Theme.text parent.p1, Theme.text.transparentize(0.58) parent.p2, Theme.text.transparentize(0.58) 100%)
-                                : parent.cur ? Theme.text
+                                : line.cur && l.gap ? Theme.text
+                                : line.cur ? Theme.text.transparentize(0.58)
                                 : lta.has-hover ? Theme.text.transparentize(0.3)
                                 : i < Viz.ly-cur ? Theme.text.transparentize(0.45) : Theme.text.transparentize(0.62);
+                            animate color { duration: 350ms; }
+                        }
+                        // The sung part sweeping across the current line.
+                        if line.cur && !l.gap: Text {
+                            y: 7px;
+                            width: parent.width;
+                            text: l.text;
+                            wrap: word-wrap;
+                            font-size: line.fs;
+                            font-weight: 750;
+                            color: @linear-gradient(90deg, Theme.text 0%, Theme.text line.p1, Theme.text.transparentize(1) line.p2, Theme.text.transparentize(1) 100%);
                         }
                         lta := TouchArea {
-                            mouse-cursor: Viz.ly-synced ? pointer : default;
+                            mouse-cursor: !Viz.ly-synced ? default : root.dragging && root.dragged ? grabbing : pointer;
+                            pointer-event(e) => {
+                                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                                    root.drag-start(self.absolute-position.y + self.mouse-y);
+                                } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                                    root.dragging = false;
+                                }
+                            }
+                            moved => {
+                                if self.pressed {
+                                    root.drag-move(self.absolute-position.y + self.mouse-y);
+                                }
+                            }
                             clicked => {
-                                if Viz.ly-synced {
+                                if Viz.ly-synced && !root.dragged {
                                     Viz.ly-seek(i);
                                 }
                             }
@@ -472,20 +544,24 @@ component Lyrics inherits Rectangle {
                 running: false;
                 triggered => {
                     self.running = false;
-                    root.free = false;
-                    root.follow();
+                    if root.dragging {
+                        self.running = true;
+                    } else {
+                        root.free = false;
+                        root.follow();
+                    }
                 }
             }
-            // Soft edges top and bottom.
+            // Soft edges: the lines fade out at the top and bottom (.ly-scroll's mask).
             Rectangle {
                 y: 0;
-                height: 40px;
-                background: @linear-gradient(180deg, Theme.panel-solid.transparentize(0.5) 0%, Theme.panel-solid.transparentize(1) 100%);
+                height: parent.height * 0.12;
+                background: @linear-gradient(180deg, Theme.panel-solid.transparentize(0.25) 0%, Theme.panel-solid.transparentize(1) 100%);
             }
             Rectangle {
-                y: parent.height - 50px;
-                height: 50px;
-                background: @linear-gradient(0deg, Theme.panel-solid.transparentize(0.5) 0%, Theme.panel-solid.transparentize(1) 100%);
+                y: parent.height * 0.82;
+                height: parent.height * 0.18;
+                background: @linear-gradient(0deg, Theme.panel-solid.transparentize(0.25) 0%, Theme.panel-solid.transparentize(1) 100%);
             }
         }
         Rectangle { height: 1px; background: Theme.border; }
@@ -557,13 +633,70 @@ export component FullscreenPlayer inherits Rectangle {
         : root.has-side && root.narrow ? min(220px, root.height * 0.28)
         : min(400px, root.height * 0.46, (root.has-side ? root.width * 0.5 : root.width) * 0.8);
     property <float> pulse: Viz.pulse ? 1 + max(0, Viz.bass - 0.25) * 0.07 : 1;
+
+    // ---- opening and closing ----
+    // Opening: the cover flies from where it was clicked (Ui.np-from-*), the backdrop fades in
+    // and the title, seek bar, controls and "up next" rise in one after another. Closing: the
+    // reverse, the cover shrinking back into the cover it came from; it stays mounted
+    // (Ui.np-mounted) until that's done.
+    property <bool> open: Ui.fullscreen;
+    property <bool> closing;
+    property <bool> vis: root.shown && !root.closing;
+    property <float> bgo: root.vis ? 1 : 0;
+    animate bgo { duration: root.closing ? 304ms : 320ms; easing: root.closing ? ease-in : ease-out; }
+    property <float> f0: root.vis ? 1 : 0;
+    property <float> f1: root.vis ? 1 : 0;
+    property <float> f2: root.vis ? 1 : 0;
+    property <float> f3: root.vis ? 1 : 0;
+    animate f0 { duration: root.closing ? 304ms : 420ms; delay: root.closing ? 0ms : 120ms; easing: root.closing ? ease-in : cubic-bezier(0.16, 1, 0.3, 1); }
+    animate f1 { duration: root.closing ? 304ms : 420ms; delay: root.closing ? 0ms : 160ms; easing: root.closing ? ease-in : cubic-bezier(0.16, 1, 0.3, 1); }
+    animate f2 { duration: root.closing ? 304ms : 420ms; delay: root.closing ? 0ms : 200ms; easing: root.closing ? ease-in : cubic-bezier(0.16, 1, 0.3, 1); }
+    animate f3 { duration: root.closing ? 304ms : 420ms; delay: root.closing ? 0ms : 240ms; easing: root.closing ? ease-in : cubic-bezier(0.16, 1, 0.3, 1); }
+    // The cover's flight: 0 at the cover it came from, 1 in its place.
+    property <bool> has-from: Ui.np-from-w > 0 && !root.full;
+    property <float> fly: root.vis ? 1 : 0;
+    animate fly { duration: root.closing ? 380ms : 560ms; easing: root.closing ? cubic-bezier(0.5, 0, 0.2, 1) : cubic-bezier(0.16, 1, 0.3, 1); }
+    property <bool> flying: root.has-from && (root.fly < 1 || root.closing);
+    // No cover to fly from: it grows in from 85% (and shrinks to 90% going) as it fades.
+    property <float> art-grow: root.vis ? 1 : root.closing ? 0.9 : 0.85;
+    animate art-grow { duration: root.closing ? 266ms : 380ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    property <float> art-fade: root.vis ? 1 : 0;
+    animate art-fade { duration: root.closing ? 266ms : 380ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
     init => {
-        root.shown = true;
+        // Read the animated values first so they start from "closed" (a binding first read
+        // after `shown` flips would just be at its end).
+        let warm = root.bgo + root.f0 + root.f1 + root.f2 + root.f3 + root.fly + root.art-grow + root.art-fade;
+        root.shown = warm >= 0;
+        Ui.np-mounted = true;
         Viz.opened(true);
         fs.focus();
     }
+    changed open => {
+        if self.open {
+            root.closing = false;
+            close-timer.running = false;
+            Viz.opened(true);
+            fs.focus();
+        } else {
+            root.closing = true;
+            root.pop-open = false;
+            Viz.opened(false);
+            close-timer.running = true;
+        }
+    }
+    close-timer := Timer {
+        interval: 400ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if root.closing {
+                Ui.np-from-w = 0;
+                Ui.np-mounted = false;
+                KeyFocus.release();
+            }
+        }
+    }
     function close() {
-        Viz.opened(false);
         Ui.fullscreen = false;
     }
     function toggle-full() {
@@ -576,11 +709,10 @@ export component FullscreenPlayer inherits Rectangle {
             Viz.set-bool("full", true);
         }
     }
-    opacity: root.shown ? 1 : 0;
-    animate opacity { duration: 320ms; easing: ease-out; }
-    background: Theme.bg;
-
     // ---- backdrop ----
+    backdrop := Rectangle {
+    opacity: root.bgo;
+    background: Theme.bg;
     if Viz.has-backdrop: Image {
         x: -40px;
         y: -40px;
@@ -606,6 +738,7 @@ export component FullscreenPlayer inherits Rectangle {
         y: parent.height * 0.74;
         height: parent.height * 0.26;
         opacity: 0.5;
+    }
     }
 
     // Pointer at rest in full screen: controls and cursor get out of the way.
@@ -677,6 +810,8 @@ export component FullscreenPlayer inherits Rectangle {
     }
 
     // ---- top bar ----
+    Rectangle {
+    opacity: root.bgo;
     top := HorizontalLayout {
         y: 0;
         width: parent.width;
@@ -758,8 +893,16 @@ export component FullscreenPlayer inherits Rectangle {
                     on: Player.casting;
                     on-color: root.acc;
                     idle-color: Theme.text;
-                    tip: Player.casting ? "Casting" : "Cast to a speaker";
-                    clicked => { Ui.cast-open = !Ui.cast-open; }
+                    tip: Player.casting ? "Casting to " + Share.active-name : "Cast to a speaker";
+                    // Pulses while it connects.
+                    opacity: Share.state == "connecting" ? 0.7 + 0.3 * Math.cos(mod(animation-tick(), 1200ms) / 1200ms * 360deg) : 1;
+                    // The popover hangs under this button.
+                    clicked => {
+                        Ui.cast-down = true;
+                        Ui.cast-ax = self.absolute-position.x + self.width;
+                        Ui.cast-ay = self.absolute-position.y + self.height;
+                        Ui.cast-open = !Ui.cast-open;
+                    }
                 }
             }
         }
@@ -782,6 +925,7 @@ export component FullscreenPlayer inherits Rectangle {
                 }
             }
         }
+    }
     }
 
     // ---- main ----
@@ -827,12 +971,11 @@ export component FullscreenPlayer inherits Rectangle {
                         drop-shadow-blur: 60px;
                         drop-shadow-color: #0000008c;
                         drop-shadow-offset-y: 26px;
-                        opacity: 0.6;
+                        opacity: root.flying ? 0 : 0.6 * root.bgo;
                     }
                     Rectangle {
-                        property <float> grow: root.shown ? 1 : 0.85;
-                        animate grow { duration: 560ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
-                        transform-scale: self.grow * root.pulse;
+                        opacity: root.flying ? 0 : root.has-from ? 1 : root.art-fade;
+                        transform-scale: (root.has-from ? 1 : root.art-grow) * root.pulse;
                         transform-origin: { x: self.width / 2, y: self.height / 2 };
                         border-radius: parent.round ? self.width / 2 : Theme.radius;
                         clip: true;
@@ -849,7 +992,11 @@ export component FullscreenPlayer inherits Rectangle {
                     }
                 }
             }
-            VerticalLayout {
+            Rectangle {
+              height: meta.preferred-height;
+              opacity: root.f0;
+              meta := VerticalLayout {
+                y: (1 - root.f0) * 14px;
                 spacing: 4px;
                 Text {
                     text: Player.title;
@@ -883,15 +1030,38 @@ export component FullscreenPlayer inherits Rectangle {
                         }
                     }
                 }
+              }
             }
-            Seek { acc: root.acc; }
-            Controls { acc: root.acc; big: !root.full; }
-            if !root.full && Player.next-title != "": HorizontalLayout {
+            Rectangle {
+                height: 34px;
+                opacity: root.f1;
+                sk := Seek { y: (1 - root.f1) * 14px; acc: root.acc; }
+            }
+            Rectangle {
+                height: ctl.preferred-height;
+                opacity: root.f2;
+                ctl := Controls { y: (1 - root.f2) * 14px; acc: root.acc; big: !root.full; }
+            }
+            if !root.full && Player.next-title != "": Rectangle {
+              height: nx.preferred-height;
+              opacity: root.f3;
+              nx := HorizontalLayout {
+                y: (1 - root.f3) * 14px;
                 alignment: center;
                 spacing: 4px;
                 Text { text: "Up next:"; color: Theme.text-dim; font-size: Theme.fs-small; }
-                Text { text: Player.next-title; color: Theme.text; font-weight: 700; font-size: Theme.fs-small; overflow: elide; }
-                Text { text: "· " + Player.next-artist; color: Theme.text-dim; font-size: Theme.fs-small; overflow: elide; }
+                Text { text: Player.next-title; color: Theme.text; font-weight: 700; font-size: Theme.fs-small; overflow: elide; horizontal-stretch: 0; }
+                Text { text: "·"; color: Theme.text-dim; font-size: Theme.fs-small; }
+                Link {
+                    text: Player.next-artist;
+                    font-size: Theme.fs-small;
+                    enabled: Player.next-artist-id != "";
+                    clicked => {
+                        root.close();
+                        Player.open-artist(Player.next-artist-id);
+                    }
+                }
+              }
             }
         }
         // In full screen the compact panel gets its own backing.
@@ -903,7 +1073,7 @@ export component FullscreenPlayer inherits Rectangle {
             z: -1;
             border-radius: Theme.radius + 4px;
             background: Theme.panel-solid.transparentize(0.28);
-            opacity: left-col.opacity;
+            opacity: left-col.opacity * root.bgo;
         }
         // Lyrics or the queue.
         if root.has-side && (!root.full || root.width >= 1100px): Rectangle {
@@ -916,7 +1086,7 @@ export component FullscreenPlayer inherits Rectangle {
             border-width: 1px;
             border-color: Theme.border;
             clip: true;
-            opacity: Viz.idle && root.full ? 0 : 1;
+            opacity: (Viz.idle && root.full ? 0 : 1) * root.bgo;
             animate opacity { duration: 600ms; }
             if Viz.side == "lyrics": Lyrics { acc: root.acc; }
             if Viz.side == "queue": Rectangle {
@@ -926,6 +1096,29 @@ export component FullscreenPlayer inherits Rectangle {
                 }
             }
         }
+    }
+
+    // The cover in flight (from / back into the cover it was opened from).
+    if root.flying: Rectangle {
+        property <length> fx: Ui.np-from-x - root.absolute-position.x;
+        property <length> fy: Ui.np-from-y - root.absolute-position.y;
+        property <length> tx: root.cover-cx - root.art-w / 2 - root.absolute-position.x;
+        property <length> ty: root.cover-cy - root.art-w / 2 - root.absolute-position.y;
+        property <length> r1: Viz.style == "radial" ? root.art-w / 2 : Theme.radius;
+        x: self.fx + (self.tx - self.fx) * root.fly;
+        y: self.fy + (self.ty - self.fy) * root.fly;
+        width: Ui.np-from-w + (root.art-w - Ui.np-from-w) * root.fly;
+        height: Ui.np-from-h + (root.art-w - Ui.np-from-h) * root.fly;
+        border-radius: 8px + (self.r1 - 8px) * root.fly;
+        clip: true;
+        background: Theme.panel-3;
+        if Viz.has-art: Image {
+            width: parent.width;
+            height: parent.height;
+            source: Viz.art;
+            image-fit: cover;
+        }
+        if !Viz.has-art: Icon { name: "music"; size: parent.width * 0.3; color: Theme.text-faint; }
     }
 
     // Resting in full screen: any movement brings the controls back.
