@@ -10,7 +10,7 @@
 
     <Icon Id="BlackbirdIcon" SourceFile="$(var.Icon)" />
     <Property Id="ARPPRODUCTICON" Value="BlackbirdIcon" />
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/cakelesscoder/deckify" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/cakelesscoder/blackbird" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">

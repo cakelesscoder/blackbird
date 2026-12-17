@@ -46,6 +46,8 @@ struct Cfg {
     full: bool,
     cycle: u32,
     lamp: String,
+    /// The lava lamp is offered (an experiment, off unless ticked).
+    lava: bool,
 }
 
 impl Default for Cfg {
@@ -65,6 +67,7 @@ impl Default for Cfg {
             full: false,
             cycle: 0,
             lamp: String::new(),
+            lava: false,
         }
     }
 }
@@ -132,7 +135,10 @@ fn save_cfg() {
 
 fn load_cfg() -> Cfg {
     if let Some(v) = crate::prefs::get_json("blackbird-viz-cfg") {
-        if let Ok(c) = serde_json::from_value::<Cfg>(v) {
+        if let Ok(mut c) = serde_json::from_value::<Cfg>(v) {
+            if c.style == "lava" && !c.lava {
+                c.style = "aurora".into();
+            }
             return c;
         }
     }
@@ -195,6 +201,8 @@ fn show_cfg() {
         v.set_col_b(col(b));
     }
     v.set_lava(c.style == "lava");
+    v.set_lava_on(c.lava);
+    v.set_classic(model(viz::CLASSIC.iter().filter(|(id, _)| c.lava || *id != "lava").map(|(id, n)| VizStyleItem { id: (*id).into(), name: (*n).into() }).collect()));
     apply_accent();
     window_fullscreen();
     if ST.with(|s| s.borrow().is_some()) {
@@ -837,7 +845,6 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     let v = ui.global::<Viz>();
     v.set_ambient(ambient);
     v.set_styles(model(viz::STYLES.iter().map(|(id, n)| VizStyleItem { id: (*id).into(), name: (*n).into() }).collect()));
-    v.set_classic(model(viz::CLASSIC.iter().map(|(id, n)| VizStyleItem { id: (*id).into(), name: (*n).into() }).collect()));
     v.set_lamps(model(
         viz::LAMPS.iter().map(|(n, w, l)| LampItem { name: (*n).into(), wax: super::util::color(w).unwrap_or_default(), liquid: super::util::color(l).unwrap_or_default() }).collect(),
     ));
@@ -883,6 +890,12 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
             "pulse" => s.cfg.pulse = val,
             "spin" => s.cfg.spin = val,
             "full" => s.cfg.full = val,
+            "lava" => {
+                s.cfg.lava = val;
+                if !val && s.cfg.style == "lava" {
+                    s.cfg.style = "aurora".into();
+                }
+            }
             _ => {}
         });
         save_cfg();
@@ -901,7 +914,8 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     });
     v.on_step_style(|d| {
         with(|s| {
-            let all: Vec<&str> = viz::STYLES.iter().chain(viz::CLASSIC.iter()).map(|(s, _)| *s).collect();
+            let lava = s.cfg.lava;
+            let all: Vec<&str> = viz::STYLES.iter().chain(viz::CLASSIC.iter()).map(|(s, _)| *s).filter(|x| lava || *x != "lava").collect();
             let i = all.iter().position(|x| *x == s.cfg.style).unwrap_or(0) as i32;
             let n = all.len() as i32;
             let was_classic = viz::is_classic(&s.cfg.style);

@@ -19,7 +19,7 @@ use crate::host::{AppHandle, Emitter};
 use crate::config;
 use crate::player::Core;
 
-const REPO: &str = "cakelesscoder/deckify";
+const REPO: &str = "cakelesscoder/blackbird";
 const EVERY: Duration = Duration::from_secs(6 * 3600);
 
 type R<T> = Result<T, String>;
