@@ -114,7 +114,8 @@ struct St {
 
 thread_local! {
     /// Headless test runs: a made-up signal instead of the engine's (it has no sound card).
-    static DEMO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    // BLACKBIRD_VIZ_DEMO: the demo signal from the start (to look at the visualisers silently).
+    static DEMO: std::cell::Cell<bool> = std::cell::Cell::new(std::env::var_os("BLACKBIRD_VIZ_DEMO").is_some());
     static ST: RefCell<Option<St>> = const { RefCell::new(None) };
     static TIMER: slint::Timer = slint::Timer::default();
     static LY_TIMER: slint::Timer = slint::Timer::default();
@@ -357,6 +358,7 @@ fn tick() {
             };
             let (w, h) = ((surf.w * scale) as u32, (surf.h * scale) as u32);
             let f = s.np.frame(&cfg, &inp, w.max(1), h.max(1), scale);
+            let drew_np = f.main.is_some() || f.lava.is_some();
             v.set_bass(f.bass);
             if let Some(m) = f.main {
                 drew = true;
@@ -364,8 +366,11 @@ fn tick() {
                 v.set_frame(Image::from_rgba8_premultiplied(m));
                 v.set_has_frame(has);
             }
-            if let Some(g) = f.glow {
-                v.set_glow_frame(Image::from_rgba8_premultiplied(g));
+            match f.glow {
+                Some(g) => v.set_glow_frame(Image::from_rgba8_premultiplied(g)),
+                // A style without a glow drew: drop the last one's, or it stays up behind.
+                None if drew_np => v.set_glow_frame(Image::default()),
+                None => {}
             }
             if let Some(l) = f.lava {
                 v.set_liquid_top(col(l.top));

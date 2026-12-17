@@ -3,7 +3,7 @@
 
 import { Tip } from "../widgets/services.slint";
 import { Theme } from "../theme.slint";
-import { Nav } from "../globals.slint";
+import { Nav, Win } from "../globals.slint";
 import { Icon } from "../widgets/icons.slint";
 import { IconButton, Btn, Input, TipBox } from "../widgets/controls.slint";
 import { Menu, Prompt, Dnd, KeyFocus, Tip } from "../widgets/services.slint";
@@ -679,11 +679,19 @@ export component Shell inherits Rectangle {
     property <string> route-key: Nav.route + "|" + Nav.param;
     changed route-key => {
         // A tooltip whose element the page change took away.
-        Tip.pending = false;
-        Tip.shown = false;
+        Tip.clear();
+        Dj.hover-on = false;
         Ui.route-changed(Nav.route, Nav.param);
     }
     init => { Ui.route-changed(Nav.route, Nav.param); }
+    // Switching to another window: the pointer has gone, and so have the tips.
+    property <bool> win-focused: Win.focused;
+    changed win-focused => {
+        if !self.win-focused {
+            Tip.clear();
+            Dj.hover-on = false;
+        }
+    }
     property <int> focus-reset: KeyFocus.reset;
     changed focus-reset => { fs.focus(); }
     // Panel drag: window edges dock, a docked panel takes it before / after, else it floats.
@@ -723,6 +731,7 @@ export component Shell inherits Rectangle {
     fs := FocusScope {
         init => { self.focus(); }
         key-pressed(e) => {
+            Tip.clear();
             if e.modifiers.control && (e.text == "f" || e.text == "F") {
                 Ui.search-focus-req += 1;
                 return accept;

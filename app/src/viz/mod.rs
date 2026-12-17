@@ -287,7 +287,8 @@ impl Viz {
         let bass = self.bass();
 
         let stateful = feedback(style) || matches!(style, "spectrogram" | "stars" | "tunnel" | "ridges" | "aurora" | "synthwave" | "lava") || self.pn > 0;
-        if !any && !(stateful && self.quiet < 4.0) {
+        // A lava lamp stays lit in the quiet (paused, or a soft passage): it just cools down.
+        if !any && !(stateful && self.quiet < 4.0) && style != "lava" {
             if self.drew {
                 self.drew = false;
                 return Frame { main: Some(SharedPixelBuffer::new(1, 1)), glow: Some(SharedPixelBuffer::new(1, 1)), lava: None, bass };
@@ -1053,11 +1054,15 @@ impl Viz {
             let to = ((((k + 1) as f32 / n as f32) * bands as f32 * 0.8) as usize).max(from + 1).min(bands);
             level[from..to].iter().sum::<f32>() / (to - from).max(1) as f32
         };
-        if self.lava_px.len() != lw * lh * 4 {
-            self.lava_px = vec![0; lw * lh * 4];
+        // The picture itself near full size (the outline is worked out per pixel, so it stays
+        // sharp), within about a million pixels.
+        let ko = (1.0e6 / (w as f32 * h as f32).max(1.0)).sqrt().min(1.0);
+        let (ow, oh) = (((w as f32 * ko) as usize).max(lw), ((h as f32 * ko) as usize).max(lh));
+        if self.lava_px.len() != ow * oh * 4 {
+            self.lava_px = vec![0; ow * oh * 4];
         }
-        self.lava.draw(&mut self.lava_px, lw, lh, edge, core, &slice);
-        let mut out = SharedPixelBuffer::<Rgba8Pixel>::new(lw as u32, lh as u32);
+        self.lava.draw(&mut self.lava_px, ow, oh, lw, lh, edge, core, &slice);
+        let mut out = SharedPixelBuffer::<Rgba8Pixel>::new(ow as u32, oh as u32);
         out.make_mut_bytes().copy_from_slice(&self.lava_px);
         // The room is dark; a lamp's liquid is lit by the bulb at the bottom.
         let room = [6.0, 5.0, 8.0];

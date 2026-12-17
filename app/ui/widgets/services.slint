@@ -115,7 +115,10 @@ export global Tip {
     in-out property <length> h;
     in-out property <bool> pending;
     in-out property <bool> shown;
+    // When the last one was asked for (animation-tick time).
+    in-out property <duration> at;
     public function show(t: string, x: length, y: length, w: length, h: length) {
+        self.at = animation-tick();
         self.text = t;
         self.x = x;
         self.y = y;
@@ -124,11 +127,19 @@ export global Tip {
         self.shown = false;
         self.pending = t != "";
     }
+    // An element the pointer left. Its tip goes even if its text has changed since (a play
+    // button's tip flips with it); another element's tip, shown in the same moment as the
+    // pointer crossed over, stays.
     public function hide(t: string) {
-        if self.text == t {
+        if self.text == t || animation-tick() - self.at > 40ms {
             self.pending = false;
             self.shown = false;
         }
+    }
+    // Clicks, keys, page changes, the window losing focus: no tip outlives them.
+    public function clear() {
+        self.pending = false;
+        self.shown = false;
     }
 }
 

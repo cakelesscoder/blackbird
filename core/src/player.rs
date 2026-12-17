@@ -267,8 +267,6 @@ pub struct PlayerView {
     pub cast_video: bool,
     pub cast_smooth: bool,
     pub stems_auto: bool,
-    /// On battery power, where Auto separation waits for the charger.
-    pub on_battery: bool,
     pub stems_parallel: u32,
     /// "auto" | "full" | "fast".
     pub stems_model: String,
@@ -512,7 +510,6 @@ impl Player {
             cast_video: self.settings.cast_video,
             cast_smooth: self.settings.cast_smooth,
             stems_auto: self.settings.stems_auto,
-            on_battery: ON_BATTERY.load(Ordering::Relaxed),
             stems_parallel: self.settings.stems_parallel,
             stems_model: self.settings.stems_model.clone(),
             mix_play: self.settings.mix_play.clone(),
@@ -833,9 +830,6 @@ fn stem_worker_limit(running: usize, loaded: usize, urgent_waiting: bool, manual
     let room = avail.saturating_sub(reserve + pending) / worker_mb.max(1);
     cpu.min(running + room as usize).max(1)
 }
-
-/// Running on battery power (kept current by the prefetch thread).
-static ON_BATTERY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What Auto would run at once with nothing running yet: (background work, work you asked for).
 pub fn stem_auto_workers() -> (usize, usize) {
@@ -1236,29 +1230,12 @@ impl Core {
         Some((e.reader.share(cancel.clone()), e.kbps))
     }
 
-    /// Fetch ahead every second (see `prefetch_step`), and watch for the charger.
+    /// Fetch ahead every second (see `prefetch_step`).
     pub fn spawn_prefetcher(self: &Arc<Self>) {
         let me = self.clone();
-        let _ = std::thread::Builder::new().name("prefetch".into()).spawn(move || {
-            let mut battery = crate::audio::stems::on_battery();
-            ON_BATTERY.store(battery, Ordering::Relaxed);
-            for n in 0u64.. {
-                std::thread::sleep(Duration::from_secs(1));
-                me.prefetch_step();
-                // Auto stem separation waits while on battery: notice the charger going in
-                // or out (a cheap sysfs read every 10 s), start on the decks once plugged in.
-                if n % 10 == 9 {
-                    let now = crate::audio::stems::on_battery();
-                    if now != battery {
-                        battery = now;
-                        ON_BATTERY.store(now, Ordering::Relaxed);
-                        me.emit_player();
-                        if !now {
-                            me.requeue_deck_stems();
-                        }
-                    }
-                }
-            }
+        let _ = std::thread::Builder::new().name("prefetch".into()).spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            me.prefetch_step();
         });
     }
 
@@ -2380,11 +2357,6 @@ impl Core {
         if crate::audio::stems::cached_model(&song.id).is_some_and(|m| m >= want) {
             return;
         }
-        // Auto stays out of the way on battery: separating flattens a laptop's battery and
-        // drags everything else down with it.
-        if !urgent && crate::audio::stems::on_battery() {
-            return;
-        }
         {
             let mut s = self.stems.lock();
             if urgent {
@@ -2542,16 +2514,6 @@ impl Core {
                 std::thread::sleep(Duration::from_millis(500));
                 continue;
             };
-            // Unplugged since it was queued: Auto's work waits for the charger.
-            if !urgent && crate::audio::stems::on_battery() {
-                self.stems.lock().cancel.retain(|(i, _)| *i != song.id);
-                self.stem_job(&song.id, |j| {
-                    j.state = "error".into();
-                    j.error = Some("on battery: Auto separates when you plug in".into());
-                });
-                idle_since = Instant::now();
-                continue;
-            }
             self.spawn_stem_workers();
             let id = song.id.clone();
             // The model needs the whole track.
