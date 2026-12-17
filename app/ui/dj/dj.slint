@@ -212,6 +212,12 @@ export component DjView inherits Rectangle {
         running: Dj.hover-on && !root.tip-shown;
         triggered => { root.tip-shown = true; }
     }
+    // Its control may have gone without saying so: no hint stays longer than this.
+    Timer {
+        interval: 8s;
+        running: root.tip-shown && Dj.hover-on;
+        triggered => { Dj.hover-on = false; }
+    }
     if root.tip-shown && Dj.hover-on && !Dj.key-wheel && !Dj.tc-open: Rectangle {
         property <length> below: Dj.hover-y - root.absolute-position.y + 6px;
         x: clamp(Dj.hover-x - root.absolute-position.x - 12px, 4px, root.width - self.width - 4px);

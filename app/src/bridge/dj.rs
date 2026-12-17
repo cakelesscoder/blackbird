@@ -445,7 +445,6 @@ fn on_player(st: &Shared, v: Value) {
     g.set_auto(b("auto"));
     g.set_active(s.active() as i32);
     g.set_stems_auto(b("stems_auto"));
-    g.set_stems_battery(b("on_battery"));
     g.set_restore_tempo(s.pv.get("restore_tempo").and_then(|x| x.as_bool()).unwrap_or(true));
     g.set_mix_cue(s.pv.get("mix_cue").and_then(|x| x.as_i64()).unwrap_or(0) as i32);
     let model = s.pv.get("stems_model").and_then(|x| x.as_str()).map(|m| match m {

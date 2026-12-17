@@ -20,8 +20,9 @@ struct Store {
 fn store() -> &'static Mutex<Store> {
     static S: OnceLock<Mutex<Store>> = OnceLock::new();
     S.get_or_init(|| {
-        let map = blackbird_core::config::load::<BTreeMap<String, String>>(&path()).unwrap_or_else(import_webview);
-        let s = Mutex::new(Store { map, dirty: false });
+        let mut map = blackbird_core::config::load::<BTreeMap<String, String>>(&path()).unwrap_or_else(import_webview);
+        let dirty = rename_old_keys(&mut map);
+        let s = Mutex::new(Store { map, dirty });
         std::thread::Builder::new()
             .name("prefs".into())
             .spawn(|| loop {
@@ -31,6 +32,27 @@ fn store() -> &'static Mutex<Store> {
             .ok();
         s
     })
+}
+
+/// Blackbird was Skylark (and Deckify before that), and the keys carried the name: take each old
+/// one over unless the new one has been set since. The old keys stay, so going back still works.
+fn rename_old_keys(map: &mut BTreeMap<String, String>) -> bool {
+    let old: Vec<(String, String)> = map
+        .iter()
+        .filter_map(|(k, v)| {
+            let rest = k.strip_prefix("skylark-").or_else(|| k.strip_prefix("deckify-"))?;
+            Some((format!("blackbird-{rest}"), v.clone()))
+        })
+        .collect();
+    let mut changed = false;
+    // Skylark's sort after Deckify's, so a key under both names takes Skylark's (the newer).
+    for (k, v) in old.into_iter().rev() {
+        if !map.contains_key(&k) {
+            map.insert(k, v);
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn path() -> PathBuf {
@@ -171,7 +193,7 @@ fn read_localstorage(db: &[u8]) -> BTreeMap<String, String> {
             } else {
                 String::from_utf8_lossy(v).to_string()
             };
-            if key.starts_with("blackbird-") {
+            if key.starts_with("blackbird-") || key.starts_with("skylark-") || key.starts_with("deckify-") {
                 out.insert(key, value);
             }
         }

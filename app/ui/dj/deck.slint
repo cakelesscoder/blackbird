@@ -914,11 +914,11 @@ export component StemStrip inherits Rectangle {
             height: 24px;
             radius: 6px;
             pad-x: 9px;
-            text: Dj.stems-auto && Dj.stems-battery ? "Auto · on battery" : "Auto";
+            text: "Auto";
             font-size: Theme.fs-tiny;
             weight: 750;
-            on: Dj.stems-auto && !Dj.stems-battery;
-            tip: Dj.stems-auto && Dj.stems-battery ? "Auto is waiting: it doesn't separate on battery power, as that flattens the battery and slows everything down. It starts as soon as the charger is in. Click Separate stems to do this track now, or click here to turn Auto off." : Dj.stems-auto ? "Auto: every track loaded onto a deck is separated in the background. Click to turn off." : "Separate every track loaded onto a deck automatically, in the background";
+            on: Dj.stems-auto;
+            tip: Dj.stems-auto ? "Auto: every track loaded onto a deck is separated in the background. Click to turn off." : "Separate every track loaded onto a deck automatically, in the background";
             clicked => { Dj.stems-auto-toggle(); }
         }
     }
@@ -1238,9 +1238,150 @@ component TempoControl inherits VerticalLayout {
     }
 }
 
+// CUE, play, SYNC, skip, pitch bend and RESET: the buttons beside a deck's jog wheel.
+component DeckTransport inherits VerticalLayout {
+    in property <int> deck;
+    in property <float> mx: 1;
+    property <DeckInfo> info: Dj.info[deck];
+    property <DeckCtl> ctl: Dj.ctl[deck];
+    property <color> dcol: Theme.deck-color(deck);
+    property <color> colt: Theme.deck-text(deck);
+    alignment: center;
+    GridLayout {
+        spacing: 5px * root.mx;
+        width: 72px * root.mx;
+        Row {
+            DeckBtn {
+                colspan: 2;
+                height: 32px * root.mx;
+                text: "CUE";
+                fg: root.dcol.mix(Theme.text, 0.55);
+                enabled: root.info.loaded;
+                tip: "Cue: while playing, jump back to the cue point; while paused, set it";
+                clicked => { Dj.deck-cue(root.deck); }
+            }
+        }
+        Row {
+            DeckBtn {
+                colspan: 2;
+                height: 32px * root.mx;
+                text: root.ctl.playing ? "❚❚" : "▶";
+                font-size: Theme.fs;
+                on: root.ctl.playing;
+                deck-col: root.dcol;
+                deck-fg: root.colt;
+                enabled: root.info.loaded;
+                tip: "Play / pause";
+                clicked => { Dj.deck-toggle(root.deck); }
+            }
+        }
+        Row {
+            DeckBtn {
+                height: 32px * root.mx;
+                text: "SYNC";
+                font-size: Theme.fs-tiny;
+                fg: root.dcol;
+                on: root.ctl.synced;
+                deck-col: root.dcol;
+                deck-fg: root.colt;
+                enabled: root.info.bpm > 0;
+                tip: root.ctl.synced ? "Synced: following the other deck's tempo and beats. Move the tempo fader to release." : "Match this deck's tempo and beat phase to the other deck, and keep following it";
+                clicked => { Dj.deck-sync(root.deck); }
+            }
+            DeckBtn {
+                width: 26px * root.mx;
+                height: 32px * root.mx;
+                text: "▶❙";
+                font-size: Theme.fs-tiny;
+                fg: Theme.text-dim;
+                enabled: Dj.can-skip[root.deck];
+                tip: Dj.skip-tip[root.deck];
+                clicked => { Dj.deck-skip(root.deck); }
+            }
+        }
+        Row {
+            DeckBtn {
+                height: 26px * root.mx;
+                text: "‹‹";
+                fg: Theme.text-dim;
+                enabled: root.info.loaded;
+                tip: "Hold to slow down briefly (pitch bend)";
+                // Bends while held; ends on release or when the pointer leaves the button.
+                property <bool> bend;
+                press(e) => {
+                    if e.button != PointerEventButton.left {
+                        return;
+                    }
+                    if e.kind == PointerEventKind.down {
+                        self.bend = true;
+                        Dj.deck-nudge(root.deck, -0.04);
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && self.bend {
+                        self.bend = false;
+                        Dj.deck-nudge(root.deck, 0);
+                    }
+                }
+                changed inside => {
+                    if !self.inside && self.bend {
+                        self.bend = false;
+                        Dj.deck-nudge(root.deck, 0);
+                    }
+                }
+            }
+            DeckBtn {
+                height: 26px * root.mx;
+                text: "››";
+                fg: Theme.text-dim;
+                enabled: root.info.loaded;
+                tip: "Hold to speed up briefly (pitch bend)";
+                // Bends while held; ends on release or when the pointer leaves the button.
+                property <bool> bend;
+                press(e) => {
+                    if e.button != PointerEventButton.left {
+                        return;
+                    }
+                    if e.kind == PointerEventKind.down {
+                        self.bend = true;
+                        Dj.deck-nudge(root.deck, 0.04);
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && self.bend {
+                        self.bend = false;
+                        Dj.deck-nudge(root.deck, 0);
+                    }
+                }
+                changed inside => {
+                    if !self.inside && self.bend {
+                        self.bend = false;
+                        Dj.deck-nudge(root.deck, 0);
+                    }
+                }
+            }
+        }
+        Row {
+            DeckBtn {
+                colspan: 2;
+                height: 22px * root.mx;
+                text: "RESET FX";
+                font-size: Theme.fs-tiny * 0.9;
+                // Lit in the deck's colour while there's something to reset.
+                on: self.busy;
+                deck-col: root.dcol.with-alpha(0.25);
+                deck-fg: root.dcol;
+                // Lights up while anything is on: a loop, EQ, filter, echo, reverb, a stem out.
+                property <bool> busy: root.ctl.loop-on || root.ctl.loop-in-on
+                    || abs(root.ctl.hi - 0.5) > 0.01 || abs(root.ctl.mid - 0.5) > 0.01 || abs(root.ctl.low - 0.5) > 0.01
+                    || abs(root.ctl.filter - 0.5) > 0.01 || root.ctl.echo > 0.01 || root.ctl.reverb > 0.01
+                    || root.ctl.stem-gain[0] < 0.99 || root.ctl.stem-gain[1] < 0.99 || root.ctl.stem-gain[2] < 0.99 || root.ctl.stem-gain[3] < 0.99;
+                fg: Theme.text-dim;
+                enabled: root.info.loaded;
+                tip: "Reset: drop every effect, loop and EQ cut on this deck, and bring all stems back in. Tempo, sync and levels stay as they are.";
+                clicked => { Dj.deck-reset(root.deck); }
+            }
+        }
+    }}
+
 // ---------------- the deck ----------------
 
 export component DeckPanel inherits Rectangle {
+    property <length> jog-size: min(jogbox.width, jogbox.height, 360px * self.mx);
     in property <int> deck;
     in property <float> mx: 1;
     // Hide the jog wheel when the console is narrow.
@@ -1341,146 +1482,33 @@ export component DeckPanel inherits Rectangle {
         }
         PadSection { deck: root.deck; }
         StemStrip { deck: root.deck; }
-        Rectangle { vertical-stretch: 1; }
-        // Transport, jog, tempo.
+        // Transport, jog and tempo take all the height left over, the jog wheel as big as fits.
+        // Mirrored on deck B: the tempo fader sits by the mixer on both decks, buttons outside.
         HorizontalLayout {
-            spacing: 10px * root.mx;
-            alignment: center;
+            vertical-stretch: 1;
+            spacing: 12px * root.mx;
             padding-top: 4px;
-            GridLayout {
-                spacing: 5px * root.mx;
-                width: 72px * root.mx;
-                Row {
-                    DeckBtn {
-                        colspan: 2;
-                        height: 32px * root.mx;
-                        text: "CUE";
-                        fg: root.dcol.mix(Theme.text, 0.55);
-                        enabled: root.info.loaded;
-                        tip: "Cue: while playing, jump back to the cue point; while paused, set it";
-                        clicked => { Dj.deck-cue(root.deck); }
-                    }
-                }
-                Row {
-                    DeckBtn {
-                        colspan: 2;
-                        height: 32px * root.mx;
-                        text: root.ctl.playing ? "❚❚" : "▶";
-                        font-size: Theme.fs;
-                        on: root.ctl.playing;
-                        deck-col: root.dcol;
-                        deck-fg: root.colt;
-                        enabled: root.info.loaded;
-                        tip: "Play / pause";
-                        clicked => { Dj.deck-toggle(root.deck); }
-                    }
-                }
-                Row {
-                    DeckBtn {
-                        height: 32px * root.mx;
-                        text: "SYNC";
-                        font-size: Theme.fs-tiny;
-                        fg: root.dcol;
-                        on: root.ctl.synced;
-                        deck-col: root.dcol;
-                        deck-fg: root.colt;
-                        enabled: root.info.bpm > 0;
-                        tip: root.ctl.synced ? "Synced: following the other deck's tempo and beats. Move the tempo fader to release." : "Match this deck's tempo and beat phase to the other deck, and keep following it";
-                        clicked => { Dj.deck-sync(root.deck); }
-                    }
-                    DeckBtn {
-                        width: 26px * root.mx;
-                        height: 32px * root.mx;
-                        text: "▶❙";
-                        font-size: Theme.fs-tiny;
-                        fg: Theme.text-dim;
-                        enabled: Dj.can-skip[root.deck];
-                        tip: Dj.skip-tip[root.deck];
-                        clicked => { Dj.deck-skip(root.deck); }
-                    }
-                }
-                Row {
-                    DeckBtn {
-                        height: 26px * root.mx;
-                        text: "‹‹";
-                        fg: Theme.text-dim;
-                        enabled: root.info.loaded;
-                        tip: "Hold to slow down briefly (pitch bend)";
-                        // Bends while held; ends on release or when the pointer leaves the button.
-                        property <bool> bend;
-                        press(e) => {
-                            if e.button != PointerEventButton.left {
-                                return;
-                            }
-                            if e.kind == PointerEventKind.down {
-                                self.bend = true;
-                                Dj.deck-nudge(root.deck, -0.04);
-                            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && self.bend {
-                                self.bend = false;
-                                Dj.deck-nudge(root.deck, 0);
-                            }
-                        }
-                        changed inside => {
-                            if !self.inside && self.bend {
-                                self.bend = false;
-                                Dj.deck-nudge(root.deck, 0);
-                            }
-                        }
-                    }
-                    DeckBtn {
-                        height: 26px * root.mx;
-                        text: "››";
-                        fg: Theme.text-dim;
-                        enabled: root.info.loaded;
-                        tip: "Hold to speed up briefly (pitch bend)";
-                        // Bends while held; ends on release or when the pointer leaves the button.
-                        property <bool> bend;
-                        press(e) => {
-                            if e.button != PointerEventButton.left {
-                                return;
-                            }
-                            if e.kind == PointerEventKind.down {
-                                self.bend = true;
-                                Dj.deck-nudge(root.deck, 0.04);
-                            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && self.bend {
-                                self.bend = false;
-                                Dj.deck-nudge(root.deck, 0);
-                            }
-                        }
-                        changed inside => {
-                            if !self.inside && self.bend {
-                                self.bend = false;
-                                Dj.deck-nudge(root.deck, 0);
-                            }
-                        }
-                    }
-                }
-                Row {
-                    DeckBtn {
-                        colspan: 2;
-                        height: 22px * root.mx;
-                        text: "RESET";
-                        font-size: Theme.fs-tiny * 0.9;
-                        // Lights up while anything is on: a loop, EQ, filter, echo, reverb, a stem out.
-                        property <bool> busy: root.ctl.loop-on || root.ctl.loop-in-on
-                            || abs(root.ctl.hi - 0.5) > 0.01 || abs(root.ctl.mid - 0.5) > 0.01 || abs(root.ctl.low - 0.5) > 0.01
-                            || abs(root.ctl.filter - 0.5) > 0.01 || root.ctl.echo > 0.01 || root.ctl.reverb > 0.01
-                            || root.ctl.stem-gain[0] < 0.99 || root.ctl.stem-gain[1] < 0.99 || root.ctl.stem-gain[2] < 0.99 || root.ctl.stem-gain[3] < 0.99;
-                        fg: self.busy ? root.dcol : Theme.text-faint;
-                        enabled: root.info.loaded && self.busy;
-                        tip: "Reset: drop every effect, loop and EQ cut on this deck, and bring all stems back in. Tempo, sync and levels stay as they are.";
-                        clicked => { Dj.deck-reset(root.deck); }
-                    }
+            if root.deck == 1: TempoControl {
+                deck: root.deck;
+                fader-len: clamp(root.width * 0.2, 78px * root.mx, 150px * root.mx);
+            }
+            if root.deck == 0: DeckTransport { deck: root.deck; mx: root.mx; }
+            jogbox := Rectangle {
+                horizontal-stretch: 1;
+                min-width: root.compact ? 0 : 92px * root.mx;
+                min-height: root.compact ? 0 : 92px * root.mx;
+                if !root.compact: JogWheel {
+                    deck: root.deck;
+                    width: root.jog-size;
+                    height: self.width;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
                 }
             }
-            if !root.compact: JogWheel {
+            if root.deck == 1: DeckTransport { deck: root.deck; mx: root.mx; }
+            if root.deck == 0: TempoControl {
                 deck: root.deck;
-                width: clamp(root.avail - 124px * root.mx - 60px, 92px * root.mx, 180px * root.mx);
-                height: self.width;
-            }
-            TempoControl {
-                deck: root.deck;
-                fader-len: 78px * root.mx;
+                fader-len: clamp(root.width * 0.2, 78px * root.mx, 150px * root.mx);
             }
         }
     }

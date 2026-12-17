@@ -45,6 +45,11 @@ export component TipArea inherits TouchArea {
             Tip.hide(root.text);
         }
     }
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down {
+            Tip.clear();
+        }
+    }
     @children
 }
 
@@ -57,6 +62,11 @@ export component HoverTip inherits TouchArea {
             Tip.show(root.text, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
         } else {
             Tip.hide(root.text);
+        }
+    }
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down {
+            Tip.clear();
         }
     }
     @children

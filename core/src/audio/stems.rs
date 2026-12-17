@@ -918,33 +918,6 @@ pub fn background_threads() -> usize {
     if cpus() <= 8 { 2 } else { BACKGROUND_THREADS }
 }
 
-/// Running on battery (a laptop that's unplugged)? Desktops and unknown: no.
-pub fn on_battery() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let Ok(dir) = std::fs::read_dir("/sys/class/power_supply") else { return false };
-        let mut mains = None;
-        let mut battery = false;
-        for e in dir.flatten() {
-            let p = e.path();
-            let kind = std::fs::read_to_string(p.join("type")).unwrap_or_default();
-            match kind.trim() {
-                "Mains" => {
-                    let on = std::fs::read_to_string(p.join("online")).map(|s| s.trim() == "1").unwrap_or(true);
-                    mains = Some(mains.unwrap_or(false) || on);
-                }
-                "Battery" if p.join("scope").exists().then(|| std::fs::read_to_string(p.join("scope")).unwrap_or_default().trim() != "Device").unwrap_or(true) => battery = true,
-                _ => {}
-            }
-        }
-        battery && mains == Some(false)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
-}
-
 /// Threads for a separation you asked for, when `workers` run at once: together they use the
 /// CPU minus two cores (kept for audio and the UI), never oversubscribing it.
 pub fn urgent_threads(workers: usize) -> usize {

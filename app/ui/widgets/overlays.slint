@@ -400,6 +400,13 @@ export component TipOverlay inherits Rectangle {
         running: Tip.pending && !Tip.shown;
         triggered => { Tip.shown = true; }
     }
+    // Whatever it was for may have gone without saying so (a row replaced under the pointer):
+    // no tip stays longer than this.
+    Timer {
+        interval: 8s;
+        running: Tip.shown;
+        triggered => { Tip.clear(); }
+    }
     if Tip.shown && Tip.text != "": Rectangle {
         property <bool> above: Tip.y + Tip.h + 8px + self.height > root.height - 4px;
         x: clamp(Tip.x + Tip.w / 2 - self.width / 2, 6px, root.width - self.width - 6px);

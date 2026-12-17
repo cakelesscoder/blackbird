@@ -73,8 +73,9 @@ pub struct LavaLamp {
     qx: Vec<f32>,
     qy: Vec<f32>,
     hgt: Vec<f32>,
-    cov: Vec<f32>,
     tmp: Vec<f32>,
+    /// Gradients on the field grid (wax field x/y, height x/y), sampled smoothly when drawn.
+    grad: [Vec<f32>; 4],
     lc: Vec<f32>,
     lb: Vec<f32>,
     bw: usize,
@@ -112,8 +113,8 @@ impl LavaLamp {
             qx: vec![0.0; CAP],
             qy: vec![0.0; CAP],
             hgt: Vec::new(),
-            cov: Vec::new(),
             tmp: Vec::new(),
+            grad: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
             lc: Vec::new(),
             lb: Vec::new(),
             bw: 0,
@@ -464,8 +465,11 @@ impl LavaLamp {
         }
     }
 
-    /// Draw into `img` (premultiplied RGBA, lw × lh): wax only, the rest left clear.
-    pub fn draw(&mut self, img: &mut [u8], lw: usize, lh: usize, wax: Rgb, core: Rgb, swell: &dyn Fn(u32) -> f32) {
+    /// Draw into `img` (premultiplied RGBA, ow × oh): wax only, the rest left clear. The wax's
+    /// field is worked out at lw × lh (cheap), then its edge and light at every output pixel,
+    /// sampled smoothly from it, so the outline stays sharp however big the picture.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, img: &mut [u8], ow: usize, oh: usize, lw: usize, lh: usize, wax: Rgb, core: Rgb, swell: &dyn Fn(u32) -> f32) {
         let nn = lw * lh;
         if self.bw != lw || self.bh != lh {
             self.bw = lw;
@@ -473,11 +477,11 @@ impl LavaLamp {
             self.one = vec![0.0; nn];
             self.all = vec![0.0; nn];
             self.surf = vec![0.0; lw];
-            self.cov = vec![0.0; nn];
             self.hgt = vec![0.0; nn];
             self.tmp = vec![0.0; nn];
             self.lc = vec![0.0; nn];
             self.lb = vec![0.0; nn];
+            self.grad = [vec![0.0; nn], vec![0.0; nn], vec![0.0; nn], vec![0.0; nn]];
         }
         let sx = lw as f32 / self.w;
         let sy = lh as f32 / self.h;
@@ -604,8 +608,9 @@ impl LavaLamp {
                 continue;
             }
             self.dome(false, lw, lh, x0, y0, x1, y1, r);
-            // Softly maxed with the rest: blobs that touch press together but stay two.
-            let ks = 0.8;
+            // Smoothly joined with the rest: blobs that touch melt into one shape with a soft
+            // neck between them, as wax does, and the neck stretches as they pull apart.
+            let ks = 2.2;
             for yy in y0..=y1 {
                 for xx in x0..=x1 {
                     let o = yy * lw + xx;
@@ -619,65 +624,115 @@ impl LavaLamp {
                 }
             }
         }
-        // Where the wax is: a crisp edge smoothed over about a pixel and a half.
-        for yy in 0..lh {
-            for xx in 0..lw {
-                let o = yy * lw + xx;
-                let fv = self.all[o];
-                if fv < SURFACE * 0.5 {
-                    self.cov[o] = 0.0;
-                    continue;
-                }
-                let lt = if xx > 0 { o - 1 } else { o };
-                let rt = if xx < lw - 1 { o + 1 } else { o };
-                let up = if yy > 0 { o - lw } else { o };
-                let dn = if yy < lh - 1 { o + lw } else { o };
-                let gx = (self.all[rt] - self.all[lt]) * 0.5;
-                let gy = (self.all[dn] - self.all[up]) * 0.5;
-                let a0 = (fv - SURFACE) / (1.5 * ((gx * gx + gy * gy).sqrt() + 1e-4)) + 0.5;
-                self.cov[o] = a0.clamp(0.0, 1.0);
-            }
-        }
         let slope = r as f32 * 0.9;
+        // The light: the bulb under the lamp, shining up through the wax (thick wax glows, thin
+        // edges let it through and catch it at the rim), and a soft highlight from the room.
         let kn = (0.45f32 * 0.45 + 0.7 * 0.7 + 1.0).sqrt();
         let (kx, ky, kz) = (-0.45 / kn, -0.7 / kn, 1.0 / kn);
         let bn = (0.9f32 * 0.9 + 0.44 * 0.44).sqrt();
         let (by, bz) = (0.9 / bn, 0.44 / bn);
+        // Deep, saturated wax at the edges; the hot core is the lighter, warmer colour.
+        let deep = [wax[0] * 0.42, wax[1] * 0.42, wax[2] * 0.42];
+        // Soften the height a little, so blobs that join meet in a smooth valley, not a crease.
+        blur(&mut self.hgt, &mut self.tmp, lw, lh, 1);
+        // Central differences on the grid, interpolated per pixel: the edge and the light stay
+        // smooth between grid points instead of stepping at each one.
         for yy in 0..lh {
-            let down = yy as f32 / lh as f32;
-            let bulb = 0.3 + 0.7 * down * down;
             for xx in 0..lw {
                 let o = yy * lw + xx;
-                let p = o * 4;
-                let alpha = self.cov[o];
-                if alpha <= 0.0 {
-                    img[p..p + 4].fill(0);
-                    continue;
-                }
                 let lt = if xx > 0 { o - 1 } else { o };
                 let rt = if xx < lw - 1 { o + 1 } else { o };
                 let up = if yy > 0 { o - lw } else { o };
                 let dn = if yy < lh - 1 { o + lw } else { o };
-                let mut nx = (self.hgt[lt] - self.hgt[rt]) * slope;
-                let mut ny = (self.hgt[up] - self.hgt[dn]) * slope;
+                self.grad[0][o] = (self.all[rt] - self.all[lt]) * 0.5;
+                self.grad[1][o] = (self.all[dn] - self.all[up]) * 0.5;
+                self.grad[2][o] = (self.hgt[lt] - self.hgt[rt]) * 0.5;
+                self.grad[3][o] = (self.hgt[up] - self.hgt[dn]) * 0.5;
+            }
+        }
+        let (all, hgt) = (&self.all, &self.hgt);
+        let [gax, gay, ghx, ghy] = &self.grad;
+        // Output pixels per field cell.
+        let (kxs, kys) = (ow as f32 / lw as f32, oh as f32 / lh as f32);
+        let k = kxs.min(kys);
+        // Bilinear sample of a field at field coordinates.
+        let sample = |f: &[f32], fx: f32, fy: f32| -> f32 {
+            let fx = fx.clamp(0.0, (lw - 1) as f32);
+            let fy = fy.clamp(0.0, (lh - 1) as f32);
+            let (x0, y0) = (fx as usize, fy as usize);
+            let (x1, y1) = ((x0 + 1).min(lw - 1), (y0 + 1).min(lh - 1));
+            let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+            let a = f[y0 * lw + x0] + (f[y0 * lw + x1] - f[y0 * lw + x0]) * tx;
+            let b = f[y1 * lw + x0] + (f[y1 * lw + x1] - f[y1 * lw + x0]) * tx;
+            a + (b - a) * ty
+        };
+        let shade_row = |yy: usize, row: &mut [u8]| {
+            let down = yy as f32 / oh as f32;
+            // Nearer the bulb, brighter.
+            let bulb = 0.35 + 0.65 * down * down;
+            let fy = (yy as f32 + 0.5) / kys - 0.5;
+            for xx in 0..ow {
+                let p = xx * 4;
+                let fx = (xx as f32 + 0.5) / kxs - 0.5;
+                let fv = sample(all, fx, fy);
+                if fv < SURFACE * 0.5 {
+                    row[p..p + 4].fill(0);
+                    continue;
+                }
+                // The edge, about a pixel wide at this size.
+                let gx = sample(gax, fx, fy) / kxs;
+                let gy = sample(gay, fx, fy) / kys;
+                let alpha = ((fv - SURFACE) / ((gx * gx + gy * gy).sqrt() + 1e-5) * 0.9 + 0.5).clamp(0.0, 1.0);
+                if alpha <= 0.0 {
+                    row[p..p + 4].fill(0);
+                    continue;
+                }
+                let h = sample(hgt, fx, fy);
+                let mut nx = sample(ghx, fx, fy) * 2.0 * slope;
+                let mut ny = sample(ghy, fx, fy) * 2.0 * slope;
                 let inv = 1.0 / (nx * nx + ny * ny + 1.0).sqrt();
                 nx *= inv;
                 ny *= inv;
                 let nz = inv;
+                // How thick the wax is here (0 at the edge).
+                let thick = (h * 0.8).clamp(0.0, 1.0);
+                let thick = thick * thick * (3.0 - 2.0 * thick);
+                // Light from below, through the underside.
+                let under = (ny * by + nz * bz).max(0.0);
+                // Rim: the bulb's light scattering out through the thin edge.
+                let rim = (1.0 - nz).powf(1.6);
                 let key = (nx * kx + ny * ky + nz * kz).max(0.0);
-                let under = (ny * by + nz * bz).max(0.0) * bulb;
-                let glow = (self.hgt[o] * 0.35 + under * 0.45 + down * 0.25).min(1.0);
-                let shade = 0.8 + 0.12 * key + 0.15 * under - 0.12 * (1.0 - nz);
+                let spec = key.powi(18) * 0.28;
+                let heat = (thick * 0.75 + under * bulb * 0.5).min(1.0);
+                let lit = 0.5 + 0.55 * bulb + 0.25 * under;
                 for c in 0..3 {
-                    let v = ((wax[c] + (core[c] - wax[c]) * glow) * shade).min(255.0);
+                    let base = deep[c] + (wax[c] - deep[c]) * (0.35 + 0.65 * thick);
+                    let hot = base + (core[c] - base) * heat * 0.8;
+                    let v = hot * lit + core[c] * rim * bulb * 0.55 + 255.0 * spec;
                     // Premultiplied.
-                    img[p + c] = (v * alpha) as u8;
+                    row[p + c] = (v.min(255.0) * alpha) as u8;
                 }
-                img[p + 3] = (alpha * 255.0) as u8;
+                row[p + 3] = (alpha * 255.0) as u8;
             }
-        }
+        };
+        let _ = k;
+        // Across the cores, in bands of rows.
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+        let band = oh.div_ceil(threads).max(1);
+        std::thread::scope(|sc| {
+            for (b, chunk) in img[..ow * oh * 4].chunks_mut(band * ow * 4).enumerate() {
+                let shade_row = &shade_row;
+                sc.spawn(move || {
+                    for (i, row) in chunk.chunks_mut(ow * 4).enumerate() {
+                        shade_row(b * band + i, row);
+                    }
+                });
+            }
+        });
     }
 }
+
+
 
 /// Box blur of `buf` in place (radius `r`, across into `tmp`, then down back into `buf`).
 fn blur(buf: &mut [f32], tmp: &mut [f32], w: usize, h: usize, r: usize) {

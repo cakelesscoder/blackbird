@@ -180,8 +180,6 @@ export global Dj {
     in property <bool> auto;
     in property <int> active;
     in property <bool> stems-auto;
-    // On battery: Auto separation waits until the charger is in.
-    in property <bool> stems-battery;
     // "" when there's no model choice to show, else "Auto" / "Full" / "Fast".
     in property <string> stems-model;
     // Is the live deck allowed to skip, per deck.
@@ -347,13 +345,16 @@ export global Dj {
     in-out property <length> hover-x;
     in-out property <length> hover-y;
     in-out property <bool> hover-on;
+    in-out property <duration> hover-at;
     public function hint(on: bool, text: string, x: length, y: length) {
         if on && text != "" {
+            self.hover-at = animation-tick();
             self.hover-tip = text;
             self.hover-x = x;
             self.hover-y = y;
             self.hover-on = true;
-        } else if !on && self.hover-tip == text {
+        } else if !on && (self.hover-tip == text || animation-tick() - self.hover-at > 40ms) {
+            // (Its text may have changed since it was shown: a live BPM, a tempo.)
             self.hover-on = false;
         }
     }
