@@ -105,6 +105,10 @@ export component IconButton inherits Rectangle {
     border-radius: 8px;
     background: ta.has-hover && root.enabled ? Theme.glass-2 : transparent;
     opacity: root.enabled ? 1 : 0.4;
+    // Press feedback (.btn:active): shrinks a touch while held; the hover colour fades in.
+    transform-scale: ta.pressed && root.enabled ? 0.96 : 1;
+    animate transform-scale { duration: 80ms; }
+    animate background { duration: 120ms; }
     accessible-role: button;
     accessible-label: root.tip;
     Icon {
@@ -163,6 +167,10 @@ export component Btn inherits Rectangle {
     border-width: root.accent || root.danger ? 0 : 1px;
     border-color: root.on ? Theme.accent : Theme.border;
     opacity: root.enabled ? 1 : 0.4;
+    // Press feedback (.btn:active): shrinks a touch while held; the hover colour fades in.
+    transform-scale: ta.pressed && root.enabled ? 0.96 : 1;
+    animate transform-scale { duration: 80ms; }
+    animate background { duration: 120ms; }
     accessible-role: button;
     accessible-label: root.text;
     blay := HorizontalLayout {
@@ -213,6 +221,10 @@ export component TextBtn inherits Rectangle {
     border-radius: 6px;
     background: ta.has-hover && root.enabled ? Theme.glass-2 : transparent;
     opacity: root.enabled ? 1 : 0.4;
+    // Press feedback (.btn:active): shrinks a touch while held; the hover colour fades in.
+    transform-scale: ta.pressed && root.enabled ? 0.96 : 1;
+    animate transform-scale { duration: 80ms; }
+    animate background { duration: 120ms; }
     accessible-role: button;
     accessible-label: root.text;
     tlay := HorizontalLayout {
@@ -266,6 +278,7 @@ export component Seg inherits Rectangle {
             for o[i] in root.options: Rectangle {
                 border-radius: self.height / 2;
                 background: i == root.current ? Theme.accent : sta.has-hover ? Theme.glass-3 : transparent;
+                animate background { duration: 120ms; }
                 HorizontalLayout {
                     padding-left: root.mini ? 9px : 11px;
                     padding-right: root.mini ? 9px : 11px;
@@ -926,6 +939,8 @@ export component Link {
     in property <color> color: Theme.text-dim;
     in property <length> font-size: Theme.fs;
     in property <int> font-weight: 400;
+    // Links.tsx: "Go to …" while it goes somewhere.
+    in property <string> tip: "Go to " + root.text;
     callback clicked();
     min-width: min(measure.preferred-width, 24px);
     preferred-width: measure.preferred-width;
@@ -957,6 +972,16 @@ export component Link {
     lta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : default;
-        clicked => { root.clicked(); }
+        changed has-hover => {
+            if self.has-hover && root.enabled && root.tip != "" {
+                Tip.show(root.tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+            } else {
+                Tip.hide(root.tip);
+            }
+        }
+        clicked => {
+            Tip.hide(root.tip);
+            root.clicked();
+        }
     }
 }

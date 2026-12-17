@@ -131,3 +131,23 @@ export global Tip {
         }
     }
 }
+
+// The album / playlist page's Download button (DownloadButton in media.slint). bridge/downloads.rs
+// fills it for the page that's open and opens the menus.
+export global DlBtn {
+    // "" (none), "idle" (not or partly downloaded), "going" (downloading), "done"
+    in-out property <string> mode;
+    in-out property <string> label: "Download";
+    // Small dim text after the label (the quality when it isn't the original).
+    in-out property <string> sub;
+    in-out property <string> tip;
+    // Downloading: how far, counting partly downloaded songs.
+    in-out property <float> frac;
+    in-out property <bool> paused;
+    in-out property <bool> disabled;
+    // The page ("album:<id>:<tracks>" …) changed: work it out again.
+    callback refresh(string);
+    // The button / the quality arrow was clicked (menu position, window coordinates).
+    callback main(length, length);
+    callback caret(length, length);
+}

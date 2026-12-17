@@ -3,8 +3,8 @@
 import { Tip } from "../widgets/services.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "../widgets/icons.slint";
-import { Btn, Seg, ScrollArea, Note, Link, TipBox } from "../widgets/controls.slint";
-import { Cover } from "../widgets/media.slint";
+import { Btn, Seg, ScrollArea, Note, Link, TipBox, HoverTip } from "../widgets/controls.slint";
+import { Cover, DownloadButton } from "../widgets/media.slint";
 import { Lib, Detail, Disco, DiscoBlock } from "state.slint";
 import { TrackTable, TableMetrics } from "tracktable.slint";
 import { CardGrid } from "grid.slint";
@@ -41,12 +41,9 @@ component HeroActions inherits HorizontalLayout {
         tip: "Spread these songs through the rest of the queue";
         clicked => { Detail.mix-into-queue(); }
     }
-    if Detail.kind != "artist" && !Detail.local && Detail.tracks > 0 && Lib.server: Btn {
-        text: Detail.download-label;
-        icon: Detail.downloaded ? "check" : "download";
-        on: Detail.downloaded;
-        tip: Detail.downloaded ? "Downloaded: plays offline" : "Keep these on this computer to play offline";
-        clicked => { Detail.download(); }
+    // Download split button (bridge/downloads.rs works it out for this page and opens its menus).
+    if Detail.kind != "artist" && !Detail.local && Detail.tracks > 0 && Lib.server: DownloadButton {
+        page-key: Detail.kind + ":" + Detail.id + ":" + Detail.tracks + ":" + Detail.download-label;
     }
     if Lib.dj && (Detail.tracks > 0 || Detail.kind == "artist"): Btn {
         text: "♩ Analyse BPM & key";
@@ -57,6 +54,11 @@ component HeroActions inherits HorizontalLayout {
         text: "♩? Check tempos by ear";
         tip: "Some tempos can be counted two ways (81 or 162?). Hear a click at each likely tempo and pick the one that matches the beat: your answer becomes the song's BPM";
         clicked => { Lib.tempo-check(Detail.kind == "artist" ? "artist" : "detail"); }
+    }
+    if Detail.kind == "album" && !Detail.local && Lib.server: Btn {
+        text: "Fix metadata";
+        tip: "Compare this album with MusicBrainz and fix its tags, dates, genres and cover in the files";
+        clicked => { Detail.fix-metadata(); }
     }
     if Detail.kind == "playlist": Btn {
         text: "More…";
@@ -128,16 +130,32 @@ export component AlbumView inherits Rectangle {
                             color: Theme.text;
                             vertical-alignment: center;
                         }
+                        HoverTip { text: Detail.quality-tip; }
                     }
                     Rectangle { horizontal-stretch: 1; }
                 }
-                Text {
+                title := Text {
                     text: Detail.title;
                     font-size: Theme.fs-h1 * 1.25;
                     font-weight: 700;
                     color: Theme.text;
                     wrap: word-wrap;
-                    TouchArea {
+                    // A playlist's name can be edited: a dotted underline on hover (h1.editable).
+                    if Detail.kind == "playlist" && tta.has-hover: Rectangle {
+                        property <length> w: min(title.width, title.preferred-width);
+                        x: 0;
+                        y: parent.height - 1px;
+                        width: self.w;
+                        height: 2px;
+                        for i in Math.floor(self.w / 4px): Rectangle {
+                            x: i * 4px;
+                            width: 2px;
+                            height: 2px;
+                            border-radius: 1px;
+                            background: Theme.text-faint;
+                        }
+                    }
+                    tta := TouchArea {
                         changed has-hover => {
                             if self.has-hover {
                                 Tip.show(Detail.kind == "playlist" ? "Rename" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
@@ -146,7 +164,7 @@ export component AlbumView inherits Rectangle {
                             }
                         }
                         enabled: Detail.kind == "playlist";
-                        mouse-cursor: Detail.kind == "playlist" ? pointer : default;
+                        mouse-cursor: Detail.kind == "playlist" ? text : default;
                         clicked => { Detail.rename(); }
                     }
                 }
@@ -189,81 +207,87 @@ component DiscoBlockView inherits Rectangle {
     in property <DiscoBlock> b;
     in property <length> view-top;
     in property <length> view-h;
-    HorizontalLayout {
-        spacing: 20px;
-        VerticalLayout {
-            width: 190px;
-            spacing: 4px;
-            alignment: start;
-            Rectangle {
-                height: 190px;
-                background: Theme.glass-2;
-                drop-shadow-blur: 24px;
-                drop-shadow-color: #00000059;
-                drop-shadow-offset-y: 8px;
-                border-radius: Theme.radius;
-                Cover {
-                    source: root.b.cover;
-                    has: root.b.has-cover;
-                    radius: Theme.radius;
-                    label: root.b.title;
-                }
-                ata := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { Disco.open(root.index); }
-                    pointer-event(e) => {
-                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                            Disco.menu(root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                        }
-                    }
-                }
-                Rectangle {
-                    opacity: ata.has-hover || pta.has-hover ? 1 : 0;
-                    x: parent.width - 44px;
-                    y: parent.height - 44px;
-                    width: 36px;
-                    height: 36px;
-                    border-radius: 18px;
-                    background: Theme.accent;
-                    Icon {
-                        name: "play";
-                        size: 15px;
-                        color: Theme.accent-text;
-                    }
-                    pta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { Disco.play(root.index); }
-                    }
-                }
+    // The cover column stays in view while its tracks scroll past (.disco-side: sticky, top 8px).
+    side := VerticalLayout {
+        x: 0;
+        width: 190px;
+        height: self.preferred-height;
+        y: clamp(root.view-top + 8px, 0px, max(0px, root.height - self.preferred-height));
+        spacing: 4px;
+        alignment: start;
+        Rectangle {
+            height: 190px;
+            background: Theme.glass-2;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000059;
+            drop-shadow-offset-y: 8px;
+            border-radius: Theme.radius;
+            Cover {
+                source: root.b.cover;
+                has: root.b.has-cover;
+                radius: Theme.radius;
+                label: root.b.title;
+                zoom: ata.has-hover || pta.has-hover ? 1.04 : 1;
             }
-            Rectangle { height: 2px; }
-            Text {
-                text: root.b.year;
-                font-size: Theme.fs-tiny;
-                font-weight: 700;
-                letter-spacing: 1.5px;
-                color: Theme.accent;
-            }
-            Link {
-                text: root.b.title;
-                color: Theme.text;
-                font-weight: 700;
+            ata := TouchArea {
+                mouse-cursor: pointer;
                 clicked => { Disco.open(root.index); }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                        Disco.menu(root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
             }
-            Dim {
-                text: root.b.info;
-                font-size: Theme.fs-small;
+            Rectangle {
+                opacity: ata.has-hover || pta.has-hover ? 1 : 0;
+                animate opacity, y { duration: 180ms; easing: ease-out; }
+                x: parent.width - 44px;
+                y: parent.height - 44px + (ata.has-hover || pta.has-hover ? 0px : 6px);
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.accent;
+                Icon {
+                    name: "play";
+                    size: 15px;
+                    color: Theme.accent-text;
+                }
+                pta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Disco.play(root.index); }
+                }
             }
         }
-        TrackTable {
-            list: "disco:" + root.index;
-            count: root.b.rows;
-            want-album: false;
-            want-artist: root.b.show-artist;
-            numbered-by-track: true;
-            view-top: root.view-top;
-            view-h: root.view-h;
+        Rectangle { height: 2px; }
+        Text {
+            text: root.b.year;
+            font-size: Theme.fs-tiny;
+            font-weight: 700;
+            letter-spacing: 1.5px;
+            color: Theme.accent;
         }
+        Link {
+            text: root.b.title;
+            color: Theme.text;
+            font-weight: 700;
+            clicked => { Disco.open(root.index); }
+        }
+        Dim {
+            text: root.b.info;
+            font-size: Theme.fs-small;
+        }
+    }
+    TrackTable {
+        x: 190px + 20px;
+        y: 0;
+        width: root.width - self.x;
+        list: "disco:" + root.index;
+        count: root.b.rows;
+        want-album: false;
+        want-artist: root.b.show-artist;
+        numbered-by-track: true;
+        view-top: root.view-top;
+        view-h: root.view-h;
     }
 }
 

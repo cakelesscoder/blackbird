@@ -390,6 +390,8 @@ fn drop_on(target: &str) {
                 if let Err(e) = cmd::deck_load(&core, d, t.to_song()) {
                     toast(e);
                 }
+            } else if let Some(p) = target.strip_prefix("pad-").and_then(|n| n.parse().ok()) {
+                cmd::pad_load(&core, p, t.to_song());
             }
         }
         DragLoad::Songs(songs) => {
@@ -571,6 +573,7 @@ fn push_layout() {
                 y: p.float.1,
                 w: p.float.2,
                 h: p.float.3,
+                z: l.z.iter().position(|z| z == k).map(|i| i as i32 + 1).unwrap_or(0),
             })
             .collect();
         ModelRc::new(VecModel::from(slots))
@@ -611,6 +614,106 @@ pub fn reset_layout() {
     app().st.borrow_mut().nav_order = saved_nav_order();
     push_nav();
     layout_changed();
+}
+
+/// A floating panel was pressed: in front of the others. The floating panels' stacking is
+/// changed in place (rebuilding the list would drop a drag that's just starting).
+fn front_panel(id: &str) {
+    let a = app();
+    {
+        let mut st = a.st.borrow_mut();
+        if st.layout.z.last().map(String::as_str) == Some(id) {
+            return;
+        }
+        st.layout.front(id);
+    }
+    let ui = a.ui();
+    let m = ui.global::<Ui>().get_floating();
+    {
+        let st = a.st.borrow();
+        for i in 0..m.row_count() {
+            if let Some(mut p) = m.row_data(i) {
+                let z = st.layout.z.iter().position(|z| z.as_str() == p.id.as_str()).map(|i| i as i32 + 1).unwrap_or(0);
+                if p.z != z {
+                    p.z = z;
+                    m.set_row_data(i, p);
+                }
+            }
+        }
+        st.layout.save();
+    }
+}
+
+// ---------------------------------------------------------------- the key wheel
+
+/// Any key chip (or the DJ view): the wheel, with what's on the decks marked. The DJ view keeps
+/// it up to date while it's on screen (bridge/dj.rs); elsewhere it's worked out here.
+fn open_key_wheel() {
+    use super::library::model::{camelot_num, key_color, key_name};
+    let a = app();
+    let ui = a.ui();
+    let snap = a.core().engine.lock().snapshot();
+    // The keys heard (varispeed shifts them unless key lock is on).
+    let playing: Vec<(usize, u8, bool)> = (0..2)
+        .filter(|&d| snap.decks[d].loaded)
+        .filter_map(|d| {
+            let ds = &snap.decks[d];
+            ds.key.as_ref().map(|k| {
+                let semis = if ds.keylock { 0 } else { (12.0 * ds.rate.max(0.01).log2()).round() as i32 };
+                (d, (k.tonic as i32 + semis).rem_euclid(12) as u8, k.minor)
+            })
+        })
+        .collect();
+    // The key at a Camelot position.
+    let from_camelot = |n: u8, minor: bool| -> u8 {
+        let p = (7 * (n as i32 - 8)).rem_euclid(12);
+        if minor { ((p + 9) % 12) as u8 } else { p as u8 }
+    };
+    let c = 200.0f64;
+    let mut cells = Vec::new();
+    for (r0, r1, minor) in [(190.0f64, 128.0f64, false), (126.0, 64.0, true)] {
+        for i in 0..12 {
+            let n = (i + 1) as u8;
+            let a0 = (n as f64 - 1.0) / 12.0 * std::f64::consts::TAU - std::f64::consts::PI / 12.0 - std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU / 12.0;
+            let a1 = a0 + std::f64::consts::TAU / 12.0;
+            let p = |r: f64, a: f64| format!("{:.2} {:.2}", c + r * a.cos(), c + r * a.sin());
+            let path = format!("M {} A {r0} {r0} 0 0 1 {} L {} A {r1} {r1} 0 0 0 {} Z", p(r0, a0), p(r0, a1), p(r1, a1), p(r1, a0));
+            let mid = (a0 + a1) / 2.0;
+            let rm = (r0 + r1) / 2.0;
+            let here: Vec<&str> = playing.iter().filter(|(_, t, m)| camelot_num(*t, *m) == n && *m == minor).map(|(d, _, _)| if *d == 0 { "A" } else { "B" }).collect();
+            let compat = playing.iter().any(|(_, t, m)| {
+                let pn = camelot_num(*t, *m) as i32;
+                let step = (n as i32 - pn).rem_euclid(12).min((pn - n as i32).rem_euclid(12));
+                (*m == minor && step <= 1) || (pn == n as i32 && *m != minor)
+            });
+            let tonic = from_camelot(n, minor);
+            cells.push(crate::WheelCell {
+                commands: path.into(),
+                fill: key_color(tonic, minor),
+                lx: (c + rm * mid.cos()) as f32,
+                ly: (c + rm * mid.sin()) as f32,
+                code: format!("{n}{}", if minor { "A" } else { "B" }).into(),
+                name: key_name(tonic, minor).into(),
+                decks: here.join("+").into(),
+                dim: !playing.is_empty() && !compat,
+                here: !here.is_empty(),
+            });
+        }
+    }
+    let note = if playing.is_empty() {
+        "Load tracks on the decks to see their keys and matches here.".to_string()
+    } else {
+        format!(
+            "Highlighted: {} and the keys that mix with {}. Tempo changes without key lock shift the key, and that's accounted for.",
+            playing.iter().map(|(d, t, m)| format!("deck {} in {}", if *d == 0 { "A" } else { "B" }, key_name(*t, *m))).collect::<Vec<_>>().join(", "),
+            if playing.len() > 1 { "them" } else { "it" }
+        )
+    };
+    let dj = ui.global::<crate::Dj>();
+    dj.set_wheel(ModelRc::new(VecModel::from(cells)));
+    dj.set_wheel_note(note.into());
+    dj.set_key_wheel(true);
+    ui.global::<Ui>().set_key_wheel_open(true);
 }
 
 /// Open or close a panel (player bar buttons, shortcuts).
@@ -773,6 +876,10 @@ fn key(text: &str, ctrl: bool, alt: bool, _shift: bool) -> bool {
         }
         "v" | "V" => {
             let u = ui.global::<Ui>();
+            if !u.get_fullscreen() {
+                // Not from a cover: it fades in.
+                u.set_np_from_w(0.0);
+            }
             u.set_fullscreen(!u.get_fullscreen());
             true
         }
@@ -1094,7 +1201,10 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         let core = ctx.core.clone();
         move || cmd::analyse_cancel(&core)
     });
-    u.on_open_update(|| app().ui().global::<Nav>().invoke_navigate("settings".into()));
+    // The "Update to …" pill: Settings, scrolled to Updates.
+    u.on_open_update(|| app().ui().global::<Nav>().invoke_navigate_to("settings".into(), "updates".into()));
+    u.on_open_key_wheel(open_key_wheel);
+    u.on_front_panel(|id| front_panel(&id));
     u.on_key(|t, c, al, s| key(&t, c, al, s));
     // The search box shows the search you're on (and empties when you leave it).
     u.on_route_changed(|route, param| {

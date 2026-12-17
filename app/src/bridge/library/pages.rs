@@ -202,6 +202,7 @@ fn reset_albums() {
     al.set_done(false);
     al.set_error("".into());
     al.set_cf_reset(al.get_cf_reset() + 1);
+    super::shelf::reset();
     more_albums(n);
 }
 
@@ -239,6 +240,7 @@ fn more_albums(n: u64) {
                     a.done = got < 120;
                 });
                 al.set_count(lists::cards_len("albums") as i32);
+                super::shelf::refresh();
                 al.set_done(got < 120);
                 if offset == 0 {
                     cf_centered(0);
@@ -404,7 +406,7 @@ struct ArtistC {
 
 #[derive(Clone, Copy)]
 enum ARow {
-    Head(usize),
+    Head,
     Items(usize, usize),
 }
 
@@ -512,12 +514,12 @@ fn artists_layout() {
         s.letters.clear();
         s.starts.clear();
         let mut y = 0.0f32;
-        for (li, (letter, list)) in shown.iter().enumerate() {
+        for (letter, list) in shown.iter() {
             let start = s.items.len();
             if !letter.is_empty() {
                 s.letters.push(letter.clone());
                 s.starts.push(start);
-                s.rows.push(ARow::Head(li));
+                s.rows.push(ARow::Head);
                 s.ys.push(y);
                 y += head_h;
             }
@@ -546,12 +548,22 @@ fn artist_row(i: usize) -> ArtistRowData {
     ART.with(|s| {
         let s = s.borrow();
         match s.rows.get(i) {
-            Some(ARow::Head(_)) => {
+            Some(ARow::Head) => {
                 // The heading's letter: the group whose start is next.
-                let li = s.rows[..=i].iter().filter(|r| matches!(r, ARow::Head(_))).count() - 1;
-                ArtistRowData { letter: s.letters.get(li).cloned().unwrap_or_default().into(), start: 0, n: 0 }
+                let li = s.rows[..=i].iter().filter(|r| matches!(r, ARow::Head)).count() - 1;
+                ArtistRowData { letter: s.letters.get(li).cloned().unwrap_or_default().into(), ..Default::default() }
             }
-            Some(ARow::Items(st, n)) => ArtistRowData { letter: "".into(), start: *st as i32, n: *n as i32 },
+            Some(ARow::Items(st, n)) => {
+                // The letter group it's in (none when sorted by album count).
+                let g = s.starts.partition_point(|&x| x <= *st).checked_sub(1);
+                ArtistRowData {
+                    letter: "".into(),
+                    start: *st as i32,
+                    n: *n as i32,
+                    group: g.and_then(|g| s.letters.get(g)).cloned().unwrap_or_default().into(),
+                    first: g.map(|g| s.starts[g] as i32).unwrap_or(0),
+                }
+            }
             None => ArtistRowData::default(),
         }
     })
@@ -586,8 +598,9 @@ fn artist_at(i: usize) -> Option<ArtistC> {
 // ---------------------------------------------------------------- album / playlist / artist pages
 
 /// The album's quality badge: tier (0 lossy, 1 lossless, 2 hi-res; the lowest format sets
-/// it) and the label beside it ("FLAC 24-bit · 192 kHz"). Tier -1: nothing to show.
-fn quality(songs: &[T]) -> (i32, String) {
+/// it), the label beside it ("FLAC 24-bit · 192 kHz") and its tip: each format (with its
+/// track count when there are several) and what the tier means. Tier -1: nothing to show.
+fn quality(songs: &[T]) -> (i32, String, String) {
     const LOSSLESS: [&str; 11] = ["flac", "alac", "wav", "aiff", "aif", "ape", "wv", "dsf", "dff", "tta", "shn"];
     let mut by: Vec<(String, Vec<&T>)> = Vec::new();
     for s in songs {
@@ -601,7 +614,7 @@ fn quality(songs: &[T]) -> (i32, String) {
         }
     }
     if by.is_empty() {
-        return (-1, String::new());
+        return (-1, String::new(), String::new());
     }
     by.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
     let mut tier = 2;
@@ -626,13 +639,26 @@ fn quality(songs: &[T]) -> (i32, String) {
                 if hi - lo <= 8 {
                     format!("{name} {hi} kbps")
                 } else {
-                    format!("{name} ~{} kbps", rates.iter().sum::<u32>() / rates.len() as u32)
+                    format!("{name} ~{} kbps", (rates.iter().sum::<u32>() as f64 / rates.len() as f64).round() as u32)
                 }
             });
         }
     }
     let label = if labels.len() == 1 { labels[0].clone() } else { format!("Mixed · {}", labels.iter().map(|l| l.split(' ').next().unwrap_or("")).collect::<Vec<_>>().join(" / ")) };
-    (tier, label)
+    let mut tip: Vec<String> = labels
+        .iter()
+        .zip(&by)
+        .map(|(l, (_, ss))| if by.len() > 1 { format!("{l} ({})", plural(ss.len(), "track", "tracks")) } else { l.clone() })
+        .collect();
+    tip.push(
+        match tier {
+            2 => "Hi-Res: more than CD quality (over 16-bit or 48 kHz)",
+            1 => "Lossless: CD quality, nothing thrown away",
+            _ => "Lossy: compressed, some detail thrown away",
+        }
+        .into(),
+    );
+    (tier, label, tip.join("\n"))
 }
 
 fn detail_start(kind: &str, id: &str) {
@@ -646,6 +672,7 @@ fn detail_start(kind: &str, id: &str) {
         d.set_albums(0);
         d.set_tracks(0);
         d.set_quality("".into());
+        d.set_quality_tip("".into());
         d.set_quality_tier(-1);
         d.set_info("".into());
         d.set_artist("".into());
@@ -688,9 +715,24 @@ fn detail_cover(id: &str, cover: &str) {
 fn blurred(img: &slint::Image) -> Option<slint::Image> {
     let buf = img.to_rgba8()?;
     let src = image::RgbaImage::from_raw(buf.width(), buf.height(), buf.as_bytes().to_vec())?;
-    let small = image::imageops::resize(&src, 48, 48, image::imageops::FilterType::Triangle);
-    let soft = image::imageops::blur(&small, 3.0);
-    let big = image::imageops::resize(&soft, 192, 192, image::imageops::FilterType::Triangle);
+    let mut small = image::imageops::resize(&src, 48, 48, image::imageops::FilterType::Triangle);
+    // saturate(1.3), as the old backdrop's filter.
+    for p in small.pixels_mut() {
+        let [r, g, b, _] = p.0.map(|v| v as f32);
+        let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        for (i, c) in [r, g, b].into_iter().enumerate() {
+            p.0[i] = (l + (c - l) * 1.3).clamp(0.0, 255.0) as u8;
+        }
+    }
+    let soft = image::imageops::blur(&small, 4.0);
+    let mut big = image::imageops::resize(&soft, 192, 192, image::imageops::FilterType::Triangle);
+    // Fading into the page towards the bottom (.hero::after: transparent → the page by 95%).
+    // The hero stretches this over its box and 40px past each edge; a hero is about 234px tall.
+    for (_, y, p) in big.enumerate_pixels_mut() {
+        let t = (((y as f32 + 0.5) / 192.0) * (234.0 + 80.0) - 40.0) / 234.0;
+        let a = (1.0 - t / 0.95).clamp(0.0, 1.0);
+        p.0[3] = (p.0[3] as f32 * a) as u8;
+    }
     let out = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(big.as_raw(), 192, 192);
     Some(slint::Image::from_rgba8(out))
 }
@@ -730,9 +772,10 @@ fn load_album(id: &str) {
                 d.set_artist(a.get("artist").and_then(Value::as_str).unwrap_or("").into());
                 d.set_artist_id(a.get("artistId").and_then(Value::as_str).unwrap_or("").into());
                 d.set_info([year, plural(songs.len(), "track", "tracks"), fmt_duration(dur)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ").into());
-                let (tier, label) = quality(&songs);
+                let (tier, label, tip) = quality(&songs);
                 d.set_quality_tier(tier);
                 d.set_quality(label.into());
+                d.set_quality_tip(tip.into());
                 d.set_starred(a.get("starred").is_some_and(|x| !x.is_null()));
                 d.set_tracks(songs.len() as i32);
                 let cover = a.get("coverArt").and_then(Value::as_str).unwrap_or("").to_string();
@@ -805,7 +848,6 @@ pub fn playlist_changed(id: &str) {
 
 #[derive(Default)]
 struct ArtistSt {
-    id: String,
     name: String,
     albums: Vec<Value>,
     full: Vec<(Value, Vec<T>)>,
@@ -855,7 +897,7 @@ fn load_artist(id: &str) {
         let cover = a.get("coverArt").and_then(Value::as_str).unwrap_or("").to_string();
         detail_cover(&idc, &cover);
         ARTIST.with(|s| {
-            *s.borrow_mut() = ArtistSt { id: idc.clone(), name: name.clone(), albums: albums.clone(), ..Default::default() };
+            *s.borrow_mut() = ArtistSt { name: name.clone(), albums: albums.clone(), ..Default::default() };
         });
         artist_info();
         artist_order();
@@ -1542,7 +1584,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
             let Some(li) = s.letters.iter().position(|x| x.as_str() == l.as_str()) else { return 0.0 };
             let mut seen = 0;
             for (ri, r) in s.rows.iter().enumerate() {
-                if matches!(r, ARow::Head(_)) {
+                if matches!(r, ARow::Head) {
                     if seen == li {
                         return s.ys[ri];
                     }
@@ -1552,13 +1594,14 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
             0.0
         })
     });
+    a.on_letter_index(|l, _| ART.with(|s| s.borrow().letters.iter().position(|x| x.as_str() == l.as_str()).map(|i| i as i32).unwrap_or(-1)));
     a.on_letter_at(|y, _| {
         ART.with(|s| {
             let s = s.borrow();
             let mut cur = s.letters.first().cloned().unwrap_or_default();
             let mut seen = 0;
             for (ri, r) in s.rows.iter().enumerate() {
-                if matches!(r, ARow::Head(_)) {
+                if matches!(r, ARow::Head) {
                     if s.ys[ri] <= y {
                         cur = s.letters.get(seen).cloned().unwrap_or_default();
                     } else {

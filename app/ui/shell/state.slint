@@ -12,6 +12,8 @@ export struct PanelSlot {
     y: length,
     w: length,
     h: length,
+    // Floating: stacking order (higher is in front).
+    z: int,
 }
 
 export struct NavItem {
@@ -57,6 +59,13 @@ export global Ui {
     in-out property <string> pdrag;
     in-out property <length> pdrag-x;
     in-out property <length> pdrag-y;
+    // Where in the panel the pointer took hold (a floating panel follows the pointer by it).
+    in-out property <length> pdrag-ox: 40px;
+    in-out property <length> pdrag-oy: 14px;
+    // The panel being dragged is a floating one (it moves itself; no preview).
+    in-out property <bool> pdrag-float;
+    // A floating panel was pressed: bring it to the front.
+    callback front-panel(string);
     // Set when the grip is released: the shell drops the panel where it is.
     in-out property <bool> pdrag-drop;
     // The docked panel under the pointer: its place, order to drop at, and preview rectangle.
@@ -97,9 +106,23 @@ export global Ui {
     in-out property <bool> shortcuts-open;
     // Fullscreen player / visualiser (drawn by player/fullscreen.slint).
     in-out property <bool> fullscreen;
+    // It stays on screen while it shrinks back after Ui.fullscreen goes false.
+    in-out property <bool> np-mounted;
+    // The cover it was opened from (window coordinates; w 0: none), to grow out of and back into.
+    in-out property <length> np-from-x;
+    in-out property <length> np-from-y;
+    in-out property <length> np-from-w;
+    in-out property <length> np-from-h;
     in-out property <bool> share-open;
     in-out property <bool> cast-open;
+    // Opened from a button at the top of the window (the full-screen player): the popover hangs
+    // under it, its right edge at cast-ax (window coordinates).
+    in-out property <bool> cast-down;
+    in-out property <length> cast-ax;
+    in-out property <length> cast-ay;
     in-out property <bool> key-wheel-open;
+    // Any key chip: show the key wheel (bridge/shell.rs works out what's on the decks).
+    callback open-key-wheel();
     in-out property <bool> logged-in: true;
     in-out property <bool> ready;
     // Keys the shell doesn't handle itself: text, ctrl, alt, shift. True = handled.

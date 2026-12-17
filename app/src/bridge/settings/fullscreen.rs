@@ -82,8 +82,11 @@ struct St {
     cfg: Cfg,
     np: viz::Viz,
     amb: viz::Viz,
+    /// The Now Playing panel's small spectrum under the cover.
+    npp: viz::Viz,
     np_surf: Surface,
     amb_surf: Surface,
+    npp_surf: Surface,
     amb_seen: bool,
     ambient: bool,
     spectrum: Option<(u32, Spectrum)>,
@@ -241,20 +244,25 @@ fn window_fullscreen() {
 
 // ---------------------------------------------------------------- the frame timer
 
-fn wanted() -> (bool, bool) {
+/// The full-screen player's, the ambient one's, and the Now Playing panel's spectrum.
+fn wanted3() -> (bool, bool, bool) {
     let ui = app().ui();
     let visible = ui.global::<Win>().get_visible();
-    let open = ui.global::<Ui>().get_fullscreen();
+    let u = ui.global::<Ui>();
+    let open = u.get_fullscreen();
+    let panel = u.get_np_open();
     with(|s| {
         let np = open && visible && s.np_surf.w > 1.0 && s.np_surf.h > 1.0;
         let amb = !open && visible && s.ambient && s.amb_seen && s.amb_surf.w > 1.0;
-        (np, amb)
+        let npp = !open && visible && panel && s.npp_surf.w > 1.0 && s.npp_surf.h > 1.0;
+        (np, amb, npp)
     })
 }
 
 /// Start the timer if a surface wants frames (or slow it / stop it).
 fn ensure_timer() {
-    let (np, amb) = wanted();
+    let (np, amb, npp) = wanted3();
+    let amb = amb || npp;
     let ui = app().ui();
     if !np && !amb {
         TIMER.with(|t| t.stop());
@@ -275,8 +283,8 @@ fn ensure_timer() {
 }
 
 fn tick() {
-    let (want_np, want_amb) = wanted();
-    if !want_np && !want_amb {
+    let (want_np, want_amb, want_npp) = wanted3();
+    if !want_np && !want_amb && !want_npp {
         ensure_timer();
         return;
     }
@@ -396,6 +404,35 @@ fn tick() {
                     v.set_ambient_frame(Image::from_rgba8_premultiplied(m));
                     v.set_ambient_has_frame(has);
                 }
+            }
+        }
+        if want_npp {
+            // The Now Playing panel's 32 bars (the old .np-viz), at the ambient one's pace.
+            let surf = s.npp_surf;
+            let cfg = viz::Cfg {
+                style: "bars".into(),
+                rainbow,
+                ca,
+                cb,
+                bg,
+                bands: 32,
+                sensitivity: c.sensitivity,
+                smoothing: c.smoothing,
+                peaks: c.peaks,
+                glow: false,
+                lamp: None,
+                inner: 0.3,
+                anchor: None,
+                fade_top: false,
+                opacity: 1.0,
+                budget: 0.06e6,
+            };
+            let f = s.npp.frame(&cfg, &inp, (surf.w * scale) as u32, (surf.h * scale) as u32, scale);
+            if let Some(m) = f.main {
+                drew = true;
+                let has = m.width() > 1;
+                v.set_np_panel_frame(Image::from_rgba8_premultiplied(m));
+                v.set_np_panel_has_frame(has);
             }
         }
         s.idle_frames = if drew || live { 0 } else { s.idle_frames.saturating_add(1) };
@@ -767,8 +804,10 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
             cfg: load_cfg(),
             np: viz::Viz::new(),
             amb: viz::Viz::new(),
+            npp: viz::Viz::new(),
             np_surf: Surface::default(),
             amb_surf: Surface::default(),
+            npp_surf: Surface::default(),
             amb_seen: false,
             ambient,
             spectrum: None,
@@ -876,7 +915,11 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     v.on_surface(|id, w, h, cx, cy, cw| {
         let same = with(|s| {
             let surf = Surface { w, h, cx, cy, cw };
-            let old = if id == "amb" { std::mem::replace(&mut s.amb_surf, surf) } else { std::mem::replace(&mut s.np_surf, surf) };
+            let old = match id.as_str() {
+                "amb" => std::mem::replace(&mut s.amb_surf, surf),
+                "npp" => std::mem::replace(&mut s.npp_surf, surf),
+                _ => std::mem::replace(&mut s.np_surf, surf),
+            };
             let same = (old.w, old.h, old.cx, old.cy, old.cw) == (w, h, cx, cy, cw);
             if !same {
                 s.idle_frames = 0;

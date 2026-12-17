@@ -18,7 +18,9 @@ export struct TrackRow {
     bpm-tagged: bool,
     // Close to what's playing.
     bpm-near: bool,
+    bpm-tip: string,
     key: string,
+    key-tip: string,
     key-color: color,
     key-fit: int,
     rating: int,
@@ -98,7 +100,18 @@ export global Albums {
     callback cf-play(int, bool);
     // The 3D shelf: a frame at this (fractional) position and physical size, and the album at
     // a physical point of the last frame (-1: none). The int is Lib.ver (covers arriving).
-    pure callback cf-frame(float, int, int, int) -> image;
+    // The shelf's motion and frames live in Rust (bridge/library/shelf.rs): the position
+    // (fractional while moving) and the latest frame come from there.
+    in-out property <float> cf-pos;
+    in-out property <image> cf-image;
+    callback cf-size(float, float);
+    // Pointer x in logical px of the shelf; release says whether it was a drag.
+    callback cf-press(float);
+    callback cf-move(float);
+    callback cf-release() -> bool;
+    callback cf-wheel(float, float);
+    callback cf-step(int);
+    callback cf-go(int);
     callback cf-hit(float, float) -> int;
 }
 
@@ -122,6 +135,9 @@ export struct ArtistRowData {
     letter: string,
     start: int,
     n: int,
+    // A row of artists: their letter (A–Z order) and the index of its first artist.
+    group: string,
+    first: int,
 }
 
 export struct ArtistItem {
@@ -160,6 +176,8 @@ export global Artists {
     pure callback item(int, int, int) -> ArtistItem;
     pure callback letter-y(string, int) -> length;
     pure callback letter-at(length, int) -> string;
+    // Where a letter is in `letters` (-1: not there).
+    pure callback letter-index(string, int) -> int;
     callback open(int);
     callback shuffle(int);
     callback menu(int, length, length);
@@ -177,6 +195,8 @@ export global Detail {
     in-out property <string> artist-id;
     in-out property <string> info;
     in-out property <string> quality;
+    // Its tip: each format (and track count when mixed), then what the tier means.
+    in-out property <string> quality-tip;
     // The quality badge's tier: -1 none, 0 lossy, 1 lossless, 2 hi-res (gold).
     in-out property <int> quality-tier: -1;
     in-out property <image> cover;
@@ -370,6 +390,8 @@ export global Eras {
     in-out property <int> rows;
     in-out property <string> browse-note;
     in-out property <string> focus-text;
+    // Bumped on each pick: the view scrolls the mix box into sight.
+    in-out property <int> reveal;
     callback set-hemi(int);
     callback refresh();
     // year, shift

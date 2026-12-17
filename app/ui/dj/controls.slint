@@ -21,6 +21,8 @@ export component Pill inherits Rectangle {
     in property <string> tip;
     in property <float> letter: 0;
     in property <TextHorizontalAlignment> align: center;
+    // Shrinks a little while pressed (not inside a segmented choice).
+    in property <bool> press-scale: true;
     out property <bool> hover: ta.has-hover;
     out property <bool> down: ta.pressed;
     callback clicked();
@@ -38,7 +40,9 @@ export component Pill inherits Rectangle {
     border-width: outline && !on ? 1px : 0;
     border-color: Theme.border;
     opacity: enabled ? 1 : 0.4;
-    animate background { duration: 90ms; }
+    transform-scale: root.press-scale && ta.pressed && root.enabled ? 0.96 : 1;
+    animate background { duration: 120ms; }
+    animate transform-scale { duration: 80ms; }
     label := Text {
         x: root.pad-x;
         width: parent.width - 2 * root.pad-x;
@@ -100,6 +104,7 @@ export component Seg inherits Rectangle {
                 on-fg: root.on-fg;
                 fill: transparent;
                 outline: false;
+                press-scale: false;
                 font-size: root.font-size;
                 pad-x: root.pad-x;
                 fg: root.faint[i] ? Theme.text-faint : Theme.text-dim;
@@ -126,7 +131,7 @@ export component Knob {
     in property <bool> bipolar;
     in property <float> default-value: 0.5;
     in property <length> size: 30px;
-    in property <string> tip;
+    in property <string> tip: root.label;
     callback moved(float);
     min-width: size;
     max-width: size;
@@ -209,6 +214,10 @@ export component Knob {
         }
         double-clicked => { root.moved(root.default-value); }
         scroll-event(e) => {
+            // A sideways swipe isn't a turn.
+            if e.delta-y == 0 {
+                return reject;
+            }
             root.moved(clamp(root.value + (e.delta-y > 0 ? 0.03 : -0.03), 0, 1));
             accept
         }
@@ -312,6 +321,9 @@ export component Fader {
         }
         double-clicked => { root.reset(); }
         scroll-event(e) => {
+            if e.delta-y == 0 {
+                return reject;
+            }
             root.moved(clamp(root.value + (e.delta-y > 0 ? root.wheel-step : -root.wheel-step), root.minimum, root.maximum));
             accept
         }

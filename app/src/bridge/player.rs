@@ -375,6 +375,12 @@ fn tick() {
             (Some(k), true) => {
                 pl.set_key(camelot(k.tonic, k.minor).into());
                 pl.set_key_color(key_color(k.tonic, k.minor));
+                let o = &snap.decks[1 - active.min(1)];
+                let fit = if o.loaded { key_fit((k.tonic, k.minor), o.key.as_ref().map(|k| (k.tonic, k.minor))) } else { 0 };
+                let tip = key_tip(k.tonic, k.minor, fit);
+                if pl.get_key_tip() != tip.as_str() {
+                    pl.set_key_tip(tip.into());
+                }
             }
             _ => pl.set_key("".into()),
         }
@@ -403,6 +409,7 @@ fn tick() {
                         m.key = camelot(k.tonic, k.minor).into();
                         m.key_color = key_color(k.tonic, k.minor);
                         m.key_fit = if o.loaded { key_fit((k.tonic, k.minor), o.key.as_ref().map(|k| (k.tonic, k.minor))) } else { 0 };
+                        m.key_tip = key_tip(k.tonic, k.minor, m.key_fit).into();
                     }
                     None => m.key = "".into(),
                 }
@@ -722,4 +729,16 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     // Keep the BPM distance helper linked for the queue's "far" marks.
     let _ = bpm_distance;
     let _ = key_name;
+}
+
+/// A key chip's tooltip (KeyChip.tsx): "Fm (4A) · mixes well with what's playing. Click for the
+/// key wheel."
+fn key_tip(tonic: u8, minor: bool, fit: i32) -> String {
+    let with = match fit {
+        3 => " · clashes with what's playing",
+        2 => " · same key as what's playing",
+        1 => " · mixes well with what's playing",
+        _ => "",
+    };
+    format!("{} ({}){with}. Click for the key wheel.", key_name(tonic, minor), camelot(tonic, minor))
 }

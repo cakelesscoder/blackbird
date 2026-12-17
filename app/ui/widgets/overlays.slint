@@ -15,8 +15,17 @@ component MenuRow inherits Rectangle {
     callback rate(int);
     callback hover();
     height: root.e.kind == "sep" ? 9px : 30px;
+    // What it needs to show its label whole (the menu widens to the longest, within reason).
+    preferred-width: root.e.kind == "sep" || root.e.kind == "rating" ? 0px : measure.preferred-width + 10px + 16px + 8px + 8px + (root.e.more ? 20px : 0px);
+    measure := Text {
+        visible: false;
+        text: root.e.label;
+        font-size: root.e.kind == "note" ? Theme.fs-small : Theme.fs;
+    }
     border-radius: 6px;
-    background: root.e.kind != "sep" && root.e.kind != "rating" && ta.has-hover ? Theme.accent-soft : transparent;
+    // "note": a line of information (free space), not something to click.
+    background: root.e.kind != "sep" && root.e.kind != "rating" && root.e.kind != "note" && ta.has-hover ? Theme.accent-soft : transparent;
+    animate background { duration: 80ms; }
     if root.e.kind == "sep": Rectangle {
         x: 2px;
         width: parent.width - 4px;
@@ -61,7 +70,8 @@ component MenuRow inherits Rectangle {
             text: root.e.label;
             vertical-alignment: center;
             overflow: elide;
-            color: root.e.danger ? Theme.danger : Theme.text;
+            color: root.e.danger ? Theme.danger : root.e.kind == "note" ? Theme.text-faint : Theme.text;
+            font-size: root.e.kind == "note" ? Theme.fs-small : Theme.fs;
             horizontal-stretch: 1;
         }
         if root.e.more: Icon {
@@ -71,7 +81,7 @@ component MenuRow inherits Rectangle {
         }
     }
     ta := TouchArea {
-        enabled: root.e.kind != "sep" && root.e.kind != "rating";
+        enabled: root.e.kind != "sep" && root.e.kind != "rating" && root.e.kind != "note";
         changed has-hover => {
             if self.has-hover {
                 root.hover();
@@ -96,7 +106,8 @@ component MenuBox inherits Rectangle {
 }
 
 export component MenuOverlay inherits Rectangle {
-    property <length> w: 240px;
+    // As wide as its longest line needs (within reason).
+    property <length> w: clamp(lay.preferred-width, 240px, 400px);
     property <length> sub-w: 230px;
     property <length> mx: clamp(Menu.x, 8px, root.width - root.w - 8px);
     property <length> my: clamp(Menu.y, 8px, max(8px, root.height - main.height - 8px));
@@ -115,11 +126,21 @@ export component MenuOverlay inherits Rectangle {
             accept
         }
     }
+    // Pops in: a quick fade and grow from the corner (.menu.ctx { animation: menuin .12s }).
+    property <bool> shown;
+    init => {
+        let warm = main.opacity + main.transform-scale;
+        self.shown = warm >= 0;
+    }
     main := MenuBox {
         x: root.mx;
         y: root.my;
         width: root.w;
         height: lay.preferred-height;
+        opacity: root.shown ? 1 : 0;
+        transform-scale: root.shown ? 1 : 0.97;
+        transform-origin: { x: 0, y: 0 };
+        animate opacity, transform-scale { duration: 120ms; easing: ease-out; }
         lay := VerticalLayout {
             padding: 4px;
             if Menu.title != "": Rectangle {
@@ -203,6 +224,19 @@ export component ToastStack inherits Rectangle {
         alignment: end;
         for t in Toasts.items: Rectangle {
             height: 34px;
+            min-width: tl.min-width;
+            preferred-width: tl.preferred-width;
+            // Slides up as it comes (.toast { animation: pop .2s }).
+            property <bool> shown;
+            init => {
+                let warm = inner.y / 1px + inner.opacity;
+                self.shown = warm > -1000;
+            }
+          inner := Rectangle {
+            y: parent.shown ? 0px : 6px;
+            opacity: parent.shown ? 1 : 0;
+            animate y, opacity { duration: 200ms; easing: ease; }
+            height: parent.height;
             border-radius: 17px;
             background: Theme.panel-solid;
             border-width: 1px;
@@ -210,7 +244,7 @@ export component ToastStack inherits Rectangle {
             drop-shadow-blur: 24px;
             drop-shadow-color: #00000066;
             drop-shadow-offset-y: 8px;
-            HorizontalLayout {
+            tl := HorizontalLayout {
                 padding-left: 14px;
                 padding-right: 14px;
                 spacing: 12px;
@@ -232,12 +266,20 @@ export component ToastStack inherits Rectangle {
                     }
                 }
             }
+          }
         }
     }
 }
 
 export component PromptDialog inherits Rectangle {
     background: #00000073;
+    property <bool> shown;
+    init => {
+        let warm = root.opacity;
+        self.shown = warm >= 0;
+    }
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 150ms; easing: ease; }
     TouchArea {
         clicked => { Prompt.done(false, ""); }
     }

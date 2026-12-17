@@ -4,6 +4,130 @@
 import { Theme } from "../theme.slint";
 import { Dj, DeckCtl } from "state.slint";
 import { Pill, Seg, Knob, Fader, Meter } from "controls.slint";
+import { IconButton, TextBtn, Slider, CheckBox } from "../widgets/controls.slint";
+import { Player } from "../player/state.slint";
+import { FocusChip } from "../player/playerbar.slint";
+
+// Transitions (the player bar's mix popover): crossfade length, beat-matching, radio.
+component TransitionsPop inherits Rectangle {
+    property <float> secs: Player.crossfade;
+    width: 290px;
+    height: lay.preferred-height;
+    background: Theme.panel-solid;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 36px;
+    drop-shadow-color: #00000077;
+    drop-shadow-offset-y: 12px;
+    TouchArea { }
+    lay := VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        Text {
+            text: "Transitions";
+            font-weight: 700;
+            color: Theme.text;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: root.secs < 0.5 ? "Crossfade: auto" : "Crossfade " + Math.round(root.secs) + "s";
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                Slider {
+                    width: 130px;
+                    minimum: 0;
+                    maximum: 16;
+                    step: 1;
+                    wheel-step: 1;
+                    value: root.secs;
+                    moved(v) => { root.secs = v; }
+                    released(v) => { Player.set-crossfade(v, Player.sync-mix); }
+                }
+            }
+        }
+        CheckBox {
+            text: "Beat-match crossfades (auto-DJ)";
+            checked: Player.sync-mix;
+            toggled(v) => { Player.set-crossfade(root.secs, v); }
+        }
+        CheckBox {
+            text: "Return to original tempo after mixing";
+            checked: Player.restore-tempo;
+            tip: "After a beat-matched mix, slowly bring the new track back to its own BPM";
+            toggled(v) => { Player.set-restore-tempo(v); }
+        }
+        CheckBox {
+            text: "Radio when the queue ends";
+            checked: Player.radio;
+            tip: "When the queue runs out, Auto DJ adds songs like the one playing";
+            toggled(v) => { Player.set-radio(v); }
+        }
+        Text {
+            text: Player.sync-mix
+                ? (root.secs < 0.5 ? "Auto DJ picks each mix's length (about 16 s, whole bars) and its in and out points from the tracks. " : "") + "The outgoing track eases to the next track's BPM, then it drops in on the beat (half/double time aware). Silence at the ends is trimmed."
+                : "Plain crossfade. Silence at the ends is trimmed.";
+            wrap: word-wrap;
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+        }
+    }
+}
+
+// Shuffle, repeat, radio and transitions (PlayModes in the player bar).
+component PlayModes inherits HorizontalLayout {
+    spacing: 2px;
+    IconButton {
+        size: 26px;
+        icon: "shuffle";
+        icon-size: 14px;
+        on: Player.shuffle;
+        tip: "Shuffle " + (Player.shuffle ? "on" : "off");
+        clicked => { Player.set-shuffle(!Player.shuffle); }
+    }
+    IconButton {
+        size: 26px;
+        icon: "repeat";
+        icon-size: 14px;
+        on: Player.repeat != "off";
+        badge: Player.repeat == "one" ? "1" : "";
+        tip: "Repeat: " + Player.repeat + " (click to change)";
+        clicked => { Player.cycle-repeat(); }
+    }
+    VerticalLayout {
+        alignment: center;
+        TextBtn {
+            text: Player.radio-blocked ? "Radio ⚠" : "Radio";
+            on: Player.radio && !Player.radio-blocked;
+            opacity: Player.radio ? 1 : 0.65;
+            tip: Player.radio-tip;
+            clicked => { Player.set-radio(!Player.radio); }
+        }
+    }
+    Rectangle {
+        width: 26px;
+        height: 26px;
+        IconButton {
+            size: 26px;
+            icon: "mix";
+            icon-size: 14px;
+            on: Player.mix-on || pop.is-open;
+            tip: "Transitions: crossfade length, beat-matching, radio";
+            clicked => { pop.show(); }
+        }
+        pop := PopupWindow {
+            x: 26px - 290px + 40px;
+            y: 32px;
+            close-policy: close-on-click-outside;
+            TransitionsPop { }
+        }
+    }
+}
 
 // A drop-down choice: the current label with ▾; click for the list.
 export component Choice inherits Rectangle {
@@ -99,7 +223,7 @@ component Channel inherits HorizontalLayout {
     VerticalLayout {
         spacing: 1px * root.mx;
         alignment: start;
-        Knob { size: 30px * root.mx; label: "GAIN"; value: root.ctl.gain; color: root.dcol; bipolar: true; moved(v) => { Dj.deck-set(root.deck, "gain", v); } }
+        Knob { size: 30px * root.mx; label: "GAIN"; value: root.ctl.gain; color: root.dcol; bipolar: true; tip: "Gain: trim this track's level to match the other deck (double-click to reset)"; moved(v) => { Dj.deck-set(root.deck, "gain", v); } }
         Knob { size: 30px * root.mx; label: "HI"; value: root.ctl.hi; color: root.dcol; bipolar: true; tip: "High EQ (turn all the way down to kill)"; moved(v) => { Dj.deck-set(root.deck, "high", v); } }
         Knob { size: 30px * root.mx; label: "MID"; value: root.ctl.mid; color: root.dcol; bipolar: true; moved(v) => { Dj.deck-set(root.deck, "mid", v); } }
         Knob { size: 30px * root.mx; label: "LOW"; value: root.ctl.low; color: root.dcol; bipolar: true; tip: "Low EQ (turn all the way down to kill the bass)"; moved(v) => { Dj.deck-set(root.deck, "low", v); } }
@@ -198,7 +322,8 @@ component Divider inherits Rectangle {
 export component Mixer inherits Rectangle {
     in property <float> mx: 1;
     in property <bool> compact;
-    property <bool> extra: !compact || Dj.mx-more;
+    // Open / closed as last set by hand; untouched, open unless the console is compact.
+    property <bool> extra: Dj.mx-more-set ? Dj.mx-more : !compact;
     background: Theme.glass-2;
     border-radius: Theme.radius-sm;
     VerticalLayout {
@@ -211,33 +336,44 @@ export component Mixer inherits Rectangle {
             Channel { deck: 0; mx: root.mx; }
             Channel { deck: 1; mx: root.mx; }
         }
-        if root.compact: HorizontalLayout {
+        // Closed: just the toggle. Open: it sits between the two decks' FX.
+        if !root.extra: HorizontalLayout {
             alignment: center;
             Pill {
                 height: 18px;
-                text: "FX & cue " + (Dj.mx-more ? "▴" : "▾");
+                text: "FX & cue ▾";
                 font-size: 9px;
                 weight: 800;
-                on: Dj.mx-more;
+                on: root.extra;
                 on-bg: Theme.panel-3;
                 on-fg: Theme.text;
                 fill: Theme.panel-3;
                 outline: false;
-                clicked => { Dj.set-mx-more(!Dj.mx-more); }
+                tip: "Show the effects and headphone cue";
+                clicked => { Dj.set-mx-more(true); }
             }
         }
         if root.extra: HorizontalLayout {
             spacing: 6px;
             Fx { deck: 0; mx: root.mx; }
-            Text {
-                text: "FX";
-                font-size: 8.5px;
-                font-weight: 800;
-                letter-spacing: 1px;
-                color: Theme.text-faint;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            VerticalLayout {
+                alignment: center;
                 horizontal-stretch: 1;
+                HorizontalLayout {
+                    alignment: center;
+                    Pill {
+                        height: 18px;
+                        pad-x: 6px;
+                        text: "FX ▴";
+                        font-size: 8.5px;
+                        weight: 800;
+                        fg: Theme.text-faint;
+                        fill: transparent;
+                        outline: false;
+                        tip: "Hide the effects and headphone cue";
+                        clicked => { Dj.set-mx-more(false); }
+                    }
+                }
             }
             Fx { deck: 1; mx: root.mx; }
         }
@@ -340,6 +476,7 @@ export component Mixer inherits Rectangle {
                     x: 0;
                     width: parent.width * Dj.mix-progress;
                     background: @linear-gradient(90deg, Theme.accent 0%, Theme.accent2 100%);
+                    animate width { duration: 100ms; easing: linear; }
                 }
             }
             Text {
@@ -440,9 +577,10 @@ export component Mixer inherits Rectangle {
         // Recording and Auto DJ.
         VerticalLayout {
             spacing: 4px;
-            HorizontalLayout {
+            FlexboxLayout {
                 alignment: center;
-                spacing: 8px;
+                cross-axis-alignment: center;
+                spacing: 6px;
                 Rectangle {
                     height: 24px;
                     preferred-width: rec.preferred-width + 30px;
@@ -481,13 +619,8 @@ export component Mixer inherits Rectangle {
                     tip: "Auto DJ: the queue mixes itself using the crossfade settings. Loading a deck by hand turns it off.";
                     clicked => { Dj.set-auto(!Dj.auto); }
                 }
-                if Dj.focus-label != "": Pill {
-                    text: Dj.focus-label + "  ✕";
-                    font-size: Theme.fs-tiny;
-                    max-width: 120px;
-                    tip: "Auto DJ's radio keeps to this mix. Click to go back to everything.";
-                    clicked => { Dj.clear-focus(); }
-                }
+                if Player.focus-kind != "": FocusChip { }
+                PlayModes { }
             }
             if Dj.auto: Text {
                 text: Dj.auto-what;

@@ -19,6 +19,8 @@ export struct MiniDeck {
     key-color: color,
     // vs the other deck: 0 none, 1 good, 2 same, 3 clash.
     key-fit: int,
+    // "Fm (4A) · mixes well with what's playing. Click for the key wheel."
+    key-tip: string,
     synced: bool,
     can-sync: bool,
     // 0..1 of the track.
@@ -57,6 +59,7 @@ export global Player {
     in-out property <bool> bpm-provisional;
     in-out property <string> key;
     in-out property <color> key-color;
+    in-out property <string> key-tip;
     // ---- transport ----
     in-out property <bool> playing;
     in-out property <bool> buffering;
@@ -137,4 +140,16 @@ export global Player {
     callback open-dac();
     // The bar is on screen (timers only run while something shows them).
     callback visible-changed(bool);
+}
+
+// Times as the player shows them (m:ss, h:mm:ss).
+export global Fmt {
+    pure public function time(secs: float) -> string {
+        let t = Math.max(0, Math.floor(secs));
+        let h = Math.floor(t / 3600);
+        let m = Math.floor(Math.mod(t, 3600) / 60);
+        let s = Math.mod(t, 60);
+        return h > 0 ? h + ":" + (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s
+            : m + ":" + (s < 10 ? "0" : "") + s;
+    }
 }

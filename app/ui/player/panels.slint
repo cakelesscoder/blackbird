@@ -7,6 +7,8 @@ import { IconButton, TextBtn, Switch, CheckBox, Select, VFader, Link, ScrollArea
 import { Cover } from "../widgets/media.slint";
 import { Player } from "state.slint";
 import { HoverTip } from "../widgets/controls.slint";
+import { MiniSpectrum } from "../viz/viz.slint";
+import { Ui } from "../shell/state.slint";
 
 export component NowPlayingPanel inherits Rectangle {
     sa := ScrollArea {
@@ -30,10 +32,18 @@ export component NowPlayingPanel inherits Rectangle {
                         }
                     }
                     mouse-cursor: pointer;
-                    clicked => { Player.open-fullscreen(); }
+                    clicked => {
+                        Tip.hide("Now playing (V)");
+                        Ui.np-from-x = self.absolute-position.x;
+                        Ui.np-from-y = self.absolute-position.y;
+                        Ui.np-from-w = self.width;
+                        Ui.np-from-h = self.height;
+                        Player.open-fullscreen();
+                    }
                 }
             }
-            Rectangle { height: 8px; }
+            // A small spectrum under the cover (.np-viz: 46px, pulled up 4px).
+            MiniSpectrum { height: 46px; }
             Text {
                 text: Player.title;
                 font-size: Theme.fs-h2;
@@ -107,36 +117,41 @@ export component NowPlayingPanel inherits Rectangle {
     }
 }
 
-component Band inherits VerticalLayout {
+component Band inherits Rectangle {
     in property <string> label;
     in property <float> value;
     in property <bool> pre;
     callback moved(float);
-    spacing: 4px;
     min-width: 26px;
     horizontal-stretch: 1;
-    Text {
-        height: 14px;
-        text: (root.value > 0 ? "+" : "") + (Math.round(root.value * 2) / 2);
-        font-size: Theme.fs-tiny;
-        color: Theme.text-dim;
-        horizontal-alignment: center;
-    }
-    HorizontalLayout {
-        alignment: center;
-        vertical-stretch: 1;
-        VFader {
-            value: root.value;
-            fill: root.pre ? Theme.accent2 : Theme.accent;
-            moved(v) => { root.moved(v); }
-            reset => { root.moved(0); }
+    HoverTip {
+        text: "Drag or scroll; double-click to reset";
+        VerticalLayout {
+            spacing: 4px;
+            Text {
+                height: 14px;
+                text: (root.value > 0 ? "+" : "") + (Math.round(root.value * 2) / 2);
+                font-size: Theme.fs-tiny;
+                color: Theme.text-dim;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                vertical-stretch: 1;
+                VFader {
+                    value: root.value;
+                    fill: root.pre ? Theme.accent2 : Theme.accent;
+                    moved(v) => { root.moved(v); }
+                    reset => { root.moved(0); }
+                }
+            }
+            Text {
+                text: root.label;
+                font-size: Theme.fs-tiny;
+                color: Theme.text-faint;
+                horizontal-alignment: center;
+            }
         }
-    }
-    Text {
-        text: root.label;
-        font-size: Theme.fs-tiny;
-        color: Theme.text-faint;
-        horizontal-alignment: center;
     }
 }
 

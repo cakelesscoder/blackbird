@@ -8,12 +8,15 @@ import { Btn, IconButton, TextBtn, Input, Seg, Slider, ScrollArea, Note, CheckBo
 import { Cover } from "../widgets/media.slint";
 import { Lib, Genres, GenreChip, GenreFamily, Eras, EraBar, EraMonth } from "state.slint";
 import { TrackTable } from "tracktable.slint";
-import { PageTitle, SectionTitle, Dim } from "common.slint";
+import { PageTitle, SectionTitle, Dim, Glide } from "common.slint";
 
 export component GenreChipView inherits Rectangle {
     in property <GenreChip> c;
     in property <bool> enabled: true;
     callback clicked();
+    // Clicked, with Shift held or not.
+    callback picked(bool);
+    property <bool> shift;
     property <bool> filled: root.c.on || root.c.d == 0;
     height: 28px;
     width: lay.preferred-width;
@@ -50,7 +53,15 @@ export component GenreChipView inherits Rectangle {
         }
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.shift = e.modifiers.shift;
+            }
+        }
+        clicked => {
+            root.clicked();
+            root.picked(root.shift);
+        }
     }
 }
 
@@ -318,6 +329,12 @@ export component GenresView inherits Rectangle {
 }
 
 export component ErasView inherits Rectangle {
+    // The last Eras.reveal the mix box has been scrolled into view for.
+    property <int> revealed: Eras.reveal;
+    init => { self.revealed = Eras.reveal; }
+    glide := Glide {
+        step(y) => { sa.scroll-to(y); }
+    }
     sa := ScrollArea {
         viewport-height: lay.preferred-height;
         lay := VerticalLayout {
@@ -384,6 +401,9 @@ export component ErasView inherits Rectangle {
                     width: parent.width - 28px;
                     height: 110px;
                     property <length> bw: self.width / max(1, Eras.bars.length);
+                    // One touch area for the whole timeline (outside the bars, which change as a
+                    // drag widens the pick): the bar is the one under the pointer's x.
+                    property <int> hover-i: bta.has-hover || bta.pressed ? clamp(Math.floor(bta.mouse-x / self.bw), 0, Eras.bars.length - 1) : -1;
                     for b[i] in Eras.bars: Rectangle {
                         x: i * bars.bw;
                         width: bars.bw;
@@ -391,7 +411,7 @@ export component ErasView inherits Rectangle {
                             x: 1px;
                             width: max(1px, parent.width - 2px);
                             border-radius: 3px;
-                            background: bta.has-hover ? Theme.text.with-alpha(0.06) : transparent;
+                            background: i == bars.hover-i ? Theme.text.with-alpha(0.06) : transparent;
                         }
                         Rectangle {
                             x: 1px;
@@ -400,36 +420,36 @@ export component ErasView inherits Rectangle {
                             height: parent.height * b.h;
                             border-top-left-radius: 3px;
                             border-top-right-radius: 3px;
-                            background: b.on ? Theme.accent : bta.has-hover ? Theme.accent.with-alpha(0.6) : Theme.text.with-alpha(0.28);
+                            background: b.on ? Theme.accent : i == bars.hover-i ? Theme.accent.with-alpha(0.6) : Theme.text.with-alpha(0.28);
+                            animate background { duration: 120ms; }
                         }
                         if b.focus: Rectangle {
                             y: parent.height - 2px;
                             height: 2px;
                             background: Theme.text;
                         }
-                        bta := TouchArea {
-                            changed has-hover => {
-                                if self.has-hover {
-                                    Tip.show(b.tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
-                                } else {
-                                    Tip.hide(b.tip);
-                                }
+                    }
+                    property <string> hover-tip: self.hover-i >= 0 && !bta.pressed ? Eras.bars[self.hover-i].tip : "";
+                    property <string> shown-tip;
+                    changed hover-tip => {
+                        Tip.hide(self.shown-tip);
+                        self.shown-tip = self.hover-tip;
+                        if self.hover-tip != "" {
+                            Tip.show(self.hover-tip, self.absolute-position.x + self.hover-i * self.bw, self.absolute-position.y, self.bw, self.height);
+                        }
+                    }
+                    bta := TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(e) => {
+                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                                Eras.bar-down(Eras.bars[clamp(Math.floor(self.mouse-x / bars.bw), 0, Eras.bars.length - 1)].year, e.modifiers.shift);
+                            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                                Eras.bar-up();
                             }
-                            mouse-cursor: pointer;
-                            pointer-event(e) => {
-                                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                                    Eras.bar-down(b.year, e.modifiers.shift);
-                                } else if e.kind == PointerEventKind.up {
-                                    Eras.bar-up();
-                                }
-                            }
-                            moved => {
-                                if self.pressed {
-                                    let j = Math.floor((parent.x + self.mouse-x) / bars.bw);
-                                    if j >= 0 && j < Eras.bars.length {
-                                        Eras.bar-enter(Eras.bars[j].year);
-                                    }
-                                }
+                        }
+                        moved => {
+                            if self.pressed {
+                                Eras.bar-enter(Eras.bars[clamp(Math.floor(self.mouse-x / bars.bw), 0, Eras.bars.length - 1)].year);
                             }
                         }
                     }
@@ -499,7 +519,7 @@ export component ErasView inherits Rectangle {
                     for c[i] in Eras.seasons: GenreChipView {
                         c: c;
                         enabled: c.count != "0";
-                        clicked => { Eras.season(i, false); }
+                        picked(shift) => { Eras.season(i, shift); }
                     }
                 }
                 HorizontalLayout {
@@ -545,7 +565,23 @@ export component ErasView inherits Rectangle {
                     }
                 }
             }
-            if Eras.has-range: MixerBox {
+            if Eras.has-range: mixer := MixerBox {
+                // A new pick: bring the box into view (nearest edge, 8px margin), once it's laid out.
+                Timer {
+                    interval: 20ms;
+                    running: root.revealed != Eras.reveal;
+                    triggered => {
+                        root.revealed = Eras.reveal;
+                        let top = -sa.viewport-y;
+                        let y0 = mixer.y - 8px;
+                        let y1 = mixer.y + mixer.height + 8px;
+                        if y0 < top || y1 - y0 > sa.visible-height {
+                            glide.go(top, y0);
+                        } else if y1 > top + sa.visible-height {
+                            glide.go(top, y1 - sa.visible-height);
+                        }
+                    }
+                }
                 HorizontalLayout {
                     spacing: 10px;
                     SectionTitle {

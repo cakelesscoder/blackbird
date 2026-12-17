@@ -6,33 +6,45 @@ import { Theme } from "../theme.slint";
 import { Icon } from "../widgets/icons.slint";
 import { IconButton, Btn, TextBtn, Slider, CheckBox, Link, DeckChip, TipBox } from "../widgets/controls.slint";
 import { Cover, KeyChip, Stars, DropZone } from "../widgets/media.slint";
-import { Player, MiniDeck } from "state.slint";
+import { Player, MiniDeck, Fmt } from "state.slint";
+import { Share } from "../share/state.slint";
 import { Ui } from "../shell/state.slint";
 import { Win } from "../globals.slint";
 import { HoverTip } from "../widgets/controls.slint";
 import { AmbientViz } from "../viz/viz.slint";
 
-component Volume inherits HorizontalLayout {
+// The mute button and the volume slider; the wheel anywhere over them sets the volume.
+component Volume inherits TouchArea {
     in property <length> slider-w: 90px;
     // Tight bars: just the mute button (the wheel over it still sets the volume).
     in property <bool> slider: true;
-    spacing: 4px;
-    VerticalLayout {
-        alignment: center;
-        IconButton {
-            icon: Player.volume <= 0 ? "mute" : "volume";
-            tip: "Mute (M)";
-            clicked => { Player.toggle-mute(); }
+    width: vl.preferred-width;
+    scroll-event(e) => {
+        if e.delta-y != 0 {
+            Player.set-volume(clamp(Player.volume + (e.delta-y > 0 ? 0.05 : -0.05), 0, 1));
+            return accept;
         }
+        reject
     }
-    if root.slider: VerticalLayout {
-        alignment: center;
-        Slider {
-            width: root.slider-w;
-            value: Player.volume;
-            wheel-step: 0.05;
-            tip: "Volume";
-            moved(v) => { Player.set-volume(v); }
+    vl := HorizontalLayout {
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Player.volume <= 0 ? "mute" : "volume";
+                tip: "Mute (M)";
+                clicked => { Player.toggle-mute(); }
+            }
+        }
+        if root.slider: VerticalLayout {
+            alignment: center;
+            Slider {
+                width: root.slider-w;
+                value: Player.volume;
+                wheel-step: 0.05;
+                tip: "Volume";
+                moved(v) => { Player.set-volume(v); }
+            }
         }
     }
 }
@@ -137,8 +149,13 @@ component CastShare inherits HorizontalLayout {
     IconButton {
         icon: "cast";
         on: Player.casting;
-        tip: Player.casting ? "Casting" : "Cast to a speaker";
-        clicked => { Ui.cast-open = !Ui.cast-open; }
+        tip: Player.casting ? "Casting to " + Share.active-name : "Cast to a speaker";
+        // Pulses while it connects (.icon-btn.pulsing).
+        opacity: Share.state == "connecting" ? 0.7 + 0.3 * Math.cos(mod(animation-tick(), 1200ms) / 1200ms * 360deg) : 1;
+        clicked => {
+            Ui.cast-down = false;
+            Ui.cast-open = !Ui.cast-open;
+        }
     }
     IconButton {
         icon: "share";
@@ -154,8 +171,9 @@ component SeekBar inherits Rectangle {
     in property <bool> enabled;
     callback seek(float);
     height: 14px;
-    property <float> drag: -1;
-    property <float> shown: root.drag >= 0 ? root.drag : root.pos;
+    // While scrubbed: where (the time labels show it).
+    out property <float> drag: -1;
+    out property <float> shown: root.drag >= 0 ? root.drag : root.pos;
     Rectangle {
         y: 5px;
         height: 4px;
@@ -221,8 +239,11 @@ export component ListenBar inherits Rectangle {
             Cover {
                 source: Player.cover;
                 has: Player.has-cover;
+                transform-scale: cta.has-hover ? 1.06 : 1;
+                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                animate transform-scale { duration: 150ms; }
             }
-            TouchArea {
+            cta := TouchArea {
                 changed has-hover => {
                     if self.has-hover {
                         Tip.show("Now playing: lyrics and visualiser (V)", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
@@ -231,7 +252,14 @@ export component ListenBar inherits Rectangle {
                     }
                 }
                 mouse-cursor: pointer;
-                clicked => { Player.open-fullscreen(); }
+                clicked => {
+                    Tip.hide("Now playing: lyrics and visualiser (V)");
+                    Ui.np-from-x = self.absolute-position.x;
+                    Ui.np-from-y = self.absolute-position.y;
+                    Ui.np-from-w = self.width;
+                    Ui.np-from-h = self.height;
+                    Player.open-fullscreen();
+                }
             }
         }
         VerticalLayout {
@@ -261,11 +289,13 @@ export component ListenBar inherits Rectangle {
                     KeyChip {
                         text: Player.key;
                         chip-color: Player.key-color;
+                        tip: Player.key-tip;
                     }
                 }
                 if Player.can-rate: VerticalLayout {
                     alignment: center;
                     Stars {
+                        faint: true;
                         rating: Player.rating;
                         rate(n) => { Player.rate(n); }
                     }
@@ -322,7 +352,8 @@ export component ListenBar inherits Rectangle {
                 height: 34px;
                 border-radius: 17px;
                 background: Theme.text;
-                opacity: Player.buffering ? 0.6 : 1;
+                // Pulses while it buffers (.play-btn.buffering).
+                opacity: Player.buffering ? 0.775 + 0.225 * Math.cos(mod(animation-tick(), 1000ms) / 1000ms * 360deg) : 1;
                 transform-scale: pta.has-hover ? 1.06 : 1;
                 animate transform-scale { duration: 100ms; }
                 Icon {
@@ -360,13 +391,13 @@ export component ListenBar inherits Rectangle {
             spacing: 8px;
             Text {
                 min-width: 38px;
-                text: Player.time;
+                text: sb.drag >= 0 ? Fmt.time(sb.drag * Player.duration) : Player.time;
                 font-size: Theme.fs-tiny;
                 color: Theme.text-faint;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            SeekBar {
+            sb := SeekBar {
                 horizontal-stretch: 1;
                 pos: Player.pos;
                 buf: Player.buf;
@@ -375,7 +406,7 @@ export component ListenBar inherits Rectangle {
             }
             Text {
                 min-width: 38px;
-                text: Player.remain;
+                text: sb.drag >= 0 ? "-" + Fmt.time((1 - sb.drag) * Player.duration) : Player.remain;
                 font-size: Theme.fs-tiny;
                 color: Theme.text-faint;
                 horizontal-alignment: center;
@@ -429,7 +460,7 @@ component MiniDeckView inherits Rectangle {
                 height: 30px;
                 border-radius: 15px;
                 background: root.d.playing ? Theme.accent : Theme.glass-3;
-                opacity: !root.d.loaded ? 0.4 : root.d.buffering ? 0.6 : 1;
+                opacity: !root.d.loaded ? 0.4 : root.d.buffering ? 0.775 + 0.225 * Math.cos(mod(animation-tick(), 1000ms) / 1000ms * 360deg) : 1;
                 Icon {
                     name: root.d.playing ? "pause" : "play";
                     size: 14px;
@@ -463,7 +494,13 @@ component MiniDeckView inherits Rectangle {
                 TouchArea {
                     enabled: root.d.has-cover;
                     mouse-cursor: pointer;
-                    clicked => { Player.open-fullscreen(); }
+                    clicked => {
+                        Ui.np-from-x = self.absolute-position.x;
+                        Ui.np-from-y = self.absolute-position.y;
+                        Ui.np-from-w = self.width;
+                        Ui.np-from-h = self.height;
+                        Player.open-fullscreen();
+                    }
                 }
             }
         }
@@ -507,6 +544,7 @@ component MiniDeckView inherits Rectangle {
                         text: root.d.key;
                         chip-color: root.d.key-color;
                         fit: root.d.key-fit;
+                        tip: root.d.key-tip;
                     }
                 }
                 if root.b && root.d.bpm != "": Text {
@@ -541,6 +579,7 @@ component MiniDeckView inherits Rectangle {
                         text: root.d.key;
                         chip-color: root.d.key-color;
                         fit: root.d.key-fit;
+                        tip: root.d.key-tip;
                     }
                 }
                 if !root.b: Rectangle {
@@ -648,7 +687,13 @@ component MiniDeckView inherits Rectangle {
                 TouchArea {
                     enabled: root.d.has-cover;
                     mouse-cursor: pointer;
-                    clicked => { Player.open-fullscreen(); }
+                    clicked => {
+                        Ui.np-from-x = self.absolute-position.x;
+                        Ui.np-from-y = self.absolute-position.y;
+                        Ui.np-from-w = self.width;
+                        Ui.np-from-h = self.height;
+                        Player.open-fullscreen();
+                    }
                 }
             }
         }
@@ -659,7 +704,7 @@ component MiniDeckView inherits Rectangle {
                 height: 30px;
                 border-radius: 15px;
                 background: root.d.playing ? Theme.accent2 : Theme.glass-3;
-                opacity: !root.d.loaded ? 0.4 : root.d.buffering ? 0.6 : 1;
+                opacity: !root.d.loaded ? 0.4 : root.d.buffering ? 0.775 + 0.225 * Math.cos(mod(animation-tick(), 1000ms) / 1000ms * 360deg) : 1;
                 Icon {
                     name: root.d.playing ? "pause" : "play";
                     size: 14px;
