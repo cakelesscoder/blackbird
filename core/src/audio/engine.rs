@@ -1003,10 +1003,10 @@ impl Engine {
             let flung = throw * d.src_rate() / out_rate;
             if throw.abs() > 0.25 && throw.is_finite() {
                 let flung = flung.clamp(-8.0 * d.src_rate() / out_rate, 8.0 * d.src_rate() / out_rate);
-                // The motor pulls a playing record back to speed in about a third of a second; a
+                // The motor pulls a playing record back to speed in under a quarter of a second; a
                 // free one just slows on its friction (about 1.2x normal speed lost per second).
                 let unit = d.src_rate() / out_rate / out_rate;
-                d.coast = Some(if sc.resume { (flung, normal, 1.0 / (0.35 * out_rate), 0.3 * unit) } else { (flung, 0.0, 0.0, 1.2 * unit) });
+                d.coast = Some(if sc.resume { (flung, normal, 1.0 / (0.23 * out_rate), 0.3 * unit) } else { (flung, 0.0, 0.0, 1.2 * unit) });
             } else if sc.resume {
                 d.spin_up = Some((sc.vel, 0.0));
             } else {
@@ -1909,7 +1909,7 @@ impl Engine {
                     }
                     v
                 } else if let Some((v0, t)) = d.spin_up.as_mut() {
-                    *t += 1.0 / (0.08 * out_rate);
+                    *t += 1.0 / (0.053 * out_rate);
                     if *t >= 1.0 {
                         let v = normal;
                         d.spin_up = None;
