@@ -7,6 +7,7 @@ import { ColorWell } from "../widgets/colorpicker.slint";
 import { Ui } from "../shell/state.slint";
 import { SetCard, SetRow, SetCheck, SetSlider, SetNote, Callout } from "parts.slint";
 import { Settings, PresetSwatch } from "state.slint";
+import { Viz } from "../viz/state.slint";
 
 component Swatch inherits Rectangle {
     in property <PresetSwatch> p;
@@ -311,10 +312,90 @@ export component AppearanceCard inherits SetCard {
     }
 
     SetCheck {
-        text: "Ambient visualiser behind the player bar";
-        hint: "A quiet spectrum glows behind the controls while music plays.";
+        text: "Visualiser behind the player bar";
+        hint: "Moves behind the controls while music plays. It has its own look, separate from the full-screen visualiser's.";
         checked: Settings.ambient;
         toggled(v) => { Settings.set-bool("ambient", v); }
+    }
+    if Settings.ambient: VerticalLayout {
+        padding-left: 26px;
+        spacing: 12px;
+        SetRow {
+            label: "Style";
+            Seg {
+                options: [{ label: "Bars" }, { label: "Mirror" }, { label: "Curve" }, { label: "Scope" }];
+                current: Viz.bar-style == "mirror" ? 1 : Viz.bar-style == "line" ? 2 : Viz.bar-style == "wave" ? 3 : 0;
+                picked(i) => { Viz.set-bar-str("style", ["bars", "mirror", "line", "wave"][i]); }
+            }
+            Rectangle { }
+        }
+        SetRow {
+            label: "Colours";
+            Seg {
+                options: [{ label: "Theme" }, { label: "Album art" }, { label: "Rainbow" }, { label: "Custom" }];
+                current: Viz.bar-palette == "art" ? 1 : Viz.bar-palette == "rainbow" ? 2 : Viz.bar-palette == "custom" ? 3 : 0;
+                picked(i) => { Viz.set-bar-str("palette", ["theme", "art", "rainbow", "custom"][i]); }
+            }
+            if Viz.bar-palette == "custom": VerticalLayout {
+                alignment: center;
+                ColorWell { value: Viz.bar-c1; tip: "First colour"; picked(c) => { Viz.set-bar-color("c1", c); } }
+            }
+            if Viz.bar-palette == "custom": VerticalLayout {
+                alignment: center;
+                ColorWell { value: Viz.bar-c2; tip: "Second colour"; picked(c) => { Viz.set-bar-color("c2", c); } }
+            }
+            Rectangle { }
+        }
+        SetSlider {
+            label: "Strength";
+            minimum: 0.05;
+            maximum: 1;
+            step: 0.05;
+            value: Viz.bar-opacity;
+            shown: pct(Viz.bar-opacity);
+            moved(v) => { Viz.set-bar-num("opacity", v); }
+        }
+        SetSlider {
+            label: "Sensitivity";
+            minimum: 0.4;
+            maximum: 2.5;
+            step: 0.05;
+            value: Viz.bar-sensitivity;
+            shown: pct(Viz.bar-sensitivity);
+            moved(v) => { Viz.set-bar-num("sensitivity", v); }
+        }
+        if Viz.bar-style != "wave": SetSlider {
+            label: "Smoothing";
+            minimum: 0;
+            maximum: 1;
+            step: 0.05;
+            value: Viz.bar-smoothing;
+            shown: pct(Viz.bar-smoothing);
+            moved(v) => { Viz.set-bar-num("smoothing", v); }
+        }
+        if Viz.bar-style != "wave": SetSlider {
+            label: "Detail";
+            minimum: 16;
+            maximum: 128;
+            step: 4;
+            value: Viz.bar-bands;
+            shown: Viz.bar-bands;
+            moved(v) => { Viz.set-bar-num("bands", v); }
+        }
+        if Viz.bar-style == "bars": SetCheck {
+            text: "Peak caps";
+            checked: Viz.bar-peaks;
+            toggled(v) => { Viz.set-bar-bool("peaks", v); }
+        }
+        if Viz.bar-style == "bars" || Viz.bar-style == "line": SetCheck {
+            text: "Fade out towards the top";
+            checked: Viz.bar-fade;
+            toggled(v) => { Viz.set-bar-bool("fade", v); }
+        }
+        HorizontalLayout {
+            alignment: start;
+            TextBtn { text: "Reset player bar visualiser"; clicked => { Viz.reset-bar(); } }
+        }
     }
     SetSlider {
         label: "Panel gaps";

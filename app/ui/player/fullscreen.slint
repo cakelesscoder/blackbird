@@ -137,7 +137,7 @@ component VizPop inherits Rectangle {
     pure function wrap-h(n: int, per: int) -> length { return Math.ceil(n / per) * 32px - 6px; }
     Flickable {
         interactive: false;
-        viewport-height: lay.preferred-height;
+        content-height: lay.preferred-height;
         lay := VerticalLayout {
             width: root.width;
             padding: 14px;

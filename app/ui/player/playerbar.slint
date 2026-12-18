@@ -964,7 +964,7 @@ export component PlayerBar inherits Rectangle {
     changed win-visible => { Player.visible-changed(self.win-visible); }
     min-height: Player.dj-mode || root.width >= 640px ? 66px : 150px;
     preferred-height: self.min-height;
-    // Settings → Appearance → Ambient visualiser: a quiet spectrum behind the controls.
+    // Settings → Appearance: a quiet spectrum behind the controls.
     AmbientViz {
         width: parent.width;
         height: parent.height;
