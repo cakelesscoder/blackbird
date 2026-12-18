@@ -8,10 +8,11 @@ with your own library: beat and bar sync, an Auto DJ that mixes your queue on th
 stem separation that runs on your own machine, a sampler, MIDI controllers, and a phone
 remote for the people around you.
 
-It runs on Linux, Windows and macOS (Apple Silicon). The audio engine is native Rust; the
-interface is React in a Tauri webview.
+It runs on Linux and macOS (Apple Silicon). Everything is native Rust: the audio engine, and
+an interface drawn with [Slint](https://slint.dev). There's no web browser inside, so it
+starts fast and stays light on memory.
 
-![The library view](docs/images/library.webp)
+![Two decks in DJ mode](docs/images/dj.webp)
 
 ## Features
 
@@ -23,7 +24,11 @@ interface is React in a Tauri webview.
   server and your local folders.
 - Offline downloads: originals are saved under `~/Music/Blackbird/Artist/Album/` and played
   from disk afterwards.
-- Lyrics, synced where possible, in a full-screen player with a visualiser.
+- Lyrics, synced where possible, in a full-screen player with visualisers: round and bar
+  styles around the cover, and classic full-screen ones (aurora, synthwave, tunnel,
+  starfield, kaleidoscope and more) that cycle on their own if you like.
+- A 3D album shelf to flick through your records, and quality badges (Hi-Res, bit depth and
+  sample rate) on every album and track.
 - Media keys and desktop now-playing widgets (MPRIS on Linux, System Media Transport Controls
   on Windows). On Linux it can pause or duck other players, pause them when it starts, keep
   the screen awake while music plays, and pause before the system suspends.
@@ -40,10 +45,15 @@ interface is React in a Tauri webview.
 
 ### DJ mode
 
-![DJ mode with two decks](docs/images/dj.webp)
-
-- Two decks with colour waveforms, jog wheels (grab to scratch, Ctrl+drag scrubs both decks),
-  cue, 8 hot cues per song, beat loops (halve/double), pitch bend, and key lock.
+- Two decks with colour waveforms, jog wheels (grab or scroll on them to scratch, Ctrl+drag
+  scrubs both decks), cue, 8 hot cues per song, beat loops (halve/double), a tempo fader with
+  a spring-loaded pitch bend fader beside it, and key lock.
+- RESET FX (or R with the pointer over a deck) drops every effect, loop, EQ cut and muted stem
+  on that deck at once, so you can build something up and then drop it out.
+- New music never cuts off a live mix: playing an album, a playlist, a shuffle or a radio
+  station while a deck is playing queues it after the current track instead.
+- Next (media keys, Ctrl+→, the deck's skip button) mixes into the track waiting on the other
+  deck, beat-matched over 8 bars.
 - BPM, beat grid and musical key detection, done once per song and cached. The grid can be
   nudged, reset, and given a downbeat ("make this bar 1").
 - SYNC with beat and bar lock, a beat-match meter, bar.beat and phrase counters, and a key
@@ -53,13 +63,14 @@ interface is React in a Tauri webview.
   of earphones: master in the left ear, cued decks in the right).
 - "Mix A ▸ / Mix B ▸" blends across over a chosen number of bars, starting on the bar.
 - A simple mixer view for transitions and mashups, as an alternative to the full decks.
+
+![The simple mixer](docs/images/simple.webp)
+
 - Coach mode: live tips while you learn to mix.
 - Record the master output to WAV (saved in a `Blackbird Recordings` folder next to your
   music folder).
 - MIDI controllers: hot-plugged, with built-in presets for the Pioneer DDJ-FLX4 and the
   Hercules DJControl Inpulse 200, and MIDI Learn for anything else.
-
-![The mixer](docs/images/mixer.webp)
 
 ### Auto DJ
 
@@ -69,7 +80,8 @@ interface is React in a Tauri webview.
 - Optionally blends on separated stems when both tracks have them, eases the new track back
   to its own tempo after the mix, and can skip live recordings.
 - Move its mix-in and mix-out points by dragging them on the waveform, or stop a mix where
-  it is. Hand blends you start yourself are finished by Auto DJ.
+  it is. Hand blends you start yourself are finished by Auto DJ, and pressing Mix early
+  still brings the next track in at the point Auto DJ chose.
 - Shuffles, random mixes and radio starts are put in a mixable running order: each step is
   close in tempo (half and double time count), harmonically compatible, and not the same
   artist twice in a row. "Replan" re-orders the rest of the queue the same way.
@@ -80,13 +92,11 @@ interface is React in a Tauri webview.
   ONNX Runtime, on your own computer. Nothing is uploaded.
 - Mute or solo each stem on a deck. Separations are cached on disk; they can run
   automatically for every track that lands on a deck, and several at once when there's
-  enough memory.
+  enough memory. It uses the GPU where it can, with a faster, lighter model to choose from.
 - The model is a one-time download of about 166 MB (see [Privacy](#privacy-and-network-use)),
   fetched only when you first ask for stems. It's checked against a SHA-256 hash.
 
 ### Sampler
-
-![The sampler](docs/images/sampler.webp)
 
 - 4 banks of pads, each one-shot, hold or toggle, with built-in sounds on bank 1.
 - Capture the last 4, 8 or 16 beats (or the active loop) from a deck: captured loops start on
@@ -109,13 +119,16 @@ interface is React in a Tauri webview.
 
 ### Library, genres, eras and radio
 
+![Genres](docs/images/genres.webp)
+
 - **Genres**: a genre family tree that cleans up messy tags, with a Focus to Wide slider so
   a mix can stay inside one subgenre or wander to its relatives.
 - **Eras**: browse by decade, year and season (northern or southern), and keep Auto DJ to an
   era.
-- **Radio**: when Auto DJ reaches the end of the queue it keeps going with songs that fit:
-  the same and similar artists (from the server's similar-artist lists), shared genres,
-  tempo and era. Album radio and artist radio start from the context menu.
+- **Radio**: when the queue runs out it keeps going with songs that fit: tracks the server
+  lists as similar, the same and similar artists, shared genres, tempo and era, without
+  the same artist over and over. Album and artist radio are built around the whole album or
+  artist, not just the first song.
 - BPM and key results are shared between your computers through your own server, so a
   library is only analysed once (see below).
 
@@ -141,9 +154,9 @@ interface is React in a Tauri webview.
 
 | | |
 |---|---|
-| ![Library](docs/images/library.webp) | ![DJ mode](docs/images/dj.webp) |
-| ![Mixer](docs/images/mixer.webp) | ![Sampler](docs/images/sampler.webp) |
-| ![Settings](docs/images/settings.webp) | ![Phone remote](docs/images/remote.webp) |
+| ![An album, with its Hi-Res badge](docs/images/album.webp) | ![Artists](docs/images/artists.webp) |
+| ![Eras: browse by decade, year and season](docs/images/eras.webp) | ![The aurora visualiser](docs/images/visualiser.webp) |
+| ![DJ mode](docs/images/dj.webp) | ![The simple mixer](docs/images/simple.webp) |
 
 ## Install
 
@@ -152,20 +165,18 @@ None of the builds are signed.
 
 **Linux (x86_64):** `blackbird-X.Y.Z-linux-x86_64.tar.gz`
 
-Needs WebKitGTK 4.1 (`webkit2gtk-4.1`, or `libwebkit2gtk-4.1-0` on Debian and Ubuntu) and
-ALSA or PipeWire. Unpack it and run `./install.sh` (installs to `~/Programs/Blackbird` and adds
-a launcher entry), or just run `./blackbird`.
-
-**Windows (x64):** `Blackbird_X.Y.Z_x64_en-US.msi`
-
-Needs the [Microsoft Visual C++ 2015-2022 Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
-(x64) and WebView2, which Windows 10 and 11 normally already have. Windows SmartScreen may
-warn about an unknown publisher.
+Needs ALSA or PipeWire, D-Bus and fontconfig, which desktop Linux almost always has. Unpack it
+and run `./install.sh` (installs to `~/Programs/Blackbird` and adds a launcher entry), or just
+run `./blackbird`. If you used it under its old names (Deckify, Skylark), your settings,
+login, downloads and recordings move over on first start.
 
 **macOS (Apple Silicon):** `Blackbird_X.Y.Z_aarch64.dmg`
 
 The app isn't signed or notarised. On first launch, right-click it and choose Open, or run
 `xattr -dr com.apple.quarantine /Applications/Blackbird.app`.
+
+**Windows:** there's no build of the native app yet. The last Windows release is the older
+webview version, [Deckify 0.3.50](https://github.com/cakelesscoder/blackbird/releases/tag/v0.3.50).
 
 ## Requirements
 
@@ -177,42 +188,34 @@ The app isn't signed or notarised. On first launch, right-click it and choose Op
 
 ## Building from source
 
-You need Node.js (22 is what CI uses), a stable Rust toolchain, and the
-[Tauri 2 prerequisites](https://tauri.app/start/prerequisites/) for your platform (on Linux:
-WebKitGTK 4.1 development files, plus ALSA and D-Bus development files).
+You need a stable Rust toolchain. On Linux, also the ALSA, D-Bus and fontconfig development
+files (`alsa-lib`, `dbus`, `fontconfig` on Arch; `libasound2-dev`, `libdbus-1-dev`,
+`libfontconfig-dev` on Debian and Ubuntu).
 
 ```sh
-npm install
-npm run tauri dev        # run with hot reload
-npm run tauri build      # release build and installers
-cd src-tauri && cargo test --lib
+cargo build --release -p blackbird     # target/release/blackbird-native
+cargo test -p blackbird-core
+scripts/package-linux.sh               # strips it and makes the release tarball in target/dist
 ```
 
-The `ort` crate downloads a prebuilt ONNX Runtime during the first build.
-
-Packaging notes:
-
-- **Linux:** `npm run tauri build -- --no-bundle`, then `scripts/install-linux.sh` installs the
-  build to `~/Programs/Blackbird` with a desktop entry and icons.
-- **Windows:** cross-compiled from Linux with `cargo-xwin`; the MSI is built with `wixl`. See
-  [scripts/windows/README.md](scripts/windows/README.md).
-- **macOS:** Macs can't be cross-built from Linux, so
-  [.github/workflows/macos.yml](.github/workflows/macos.yml) builds the `.dmg` on a GitHub
-  runner when a release is published and attaches it to the release.
+The `ort` crate downloads a prebuilt ONNX Runtime during the first build. On macOS,
+[.github/workflows/macos.yml](.github/workflows/macos.yml) builds the `.dmg` on a GitHub
+runner when a release is published and attaches it to the release.
 
 Development tooling:
 
-- `BLACKBIRD_CTL=<file>`: each line appended to the file is run as JavaScript in the page (only
-  when the page is served by the dev server).
-- `src-tauri/examples/`: `probe.rs` (decode and analyse one file or URL), `bench.rs` (BPM
-  analysis over a directory), `stemtest.rs`, and others.
-- `scripts/uitest/`: a harness that runs an isolated copy of the app on a virtual display with
-  its audio on a silent sink, for screenshots and frame-rate checks.
+- `BLACKBIRD_APP_ID=<id>` runs a separate copy with its own settings and data, next to the
+  one you're listening with.
+- `--shot "size:1600x1000;route:albums;wait:3;shot:/tmp/a.png"` draws the real interface
+  without a window and saves screenshots; it can click, type, load decks and open the
+  visualiser too (see `app/src/shot.rs`). The README screenshots are made this way.
+- `core/examples/`: `probe.rs` (decode and analyse one file or URL), `bench.rs` (BPM analysis
+  over a directory), `stemtest.rs`, and others.
 
 ## Architecture
 
 ```
-src-tauri/src/
+core/src/         the engine, with no UI
   audio/          the realtime engine: two decks, mixer, crossfader, transitions (engine.rs),
                   DSP and FX, decoding (symphonia), output (cpal), tempo/key/structure
                   analysis, loudness, stems (ONNX Runtime), sampler, recorder
@@ -226,12 +229,14 @@ src-tauri/src/
   updater.rs      release check, download, checksum and install
   peq.rs          USB DAC hardware EQ over HID (hidraw on Linux, hidapi elsewhere)
   midi.rs, media.rs, mediabus.rs, lyrics.rs, downloads.rs, config.rs
-src/              React + TypeScript UI (Vite, zustand); views/ and components/
+app/ui/           the interface in Slint: shell, library, player, queue, DJ, settings
+app/src/          the window, the bridge between the interface and the core, the
+                  visualisers (viz/) and the screenshot tool (shot.rs)
+shelf3d/          software 3D for the album shelf
 ```
 
-The webview never touches audio. The Rust engine runs the mix sample by sample, so
-transitions land exactly on the beat however busy the interface is. The UI talks to it
-through Tauri commands and events.
+The interface never touches audio. The engine runs the mix sample by sample on its own
+thread, so transitions land exactly on the beat however busy the interface is.
 
 ## Privacy and network use
 
@@ -244,7 +249,7 @@ Blackbird has no accounts, analytics or telemetry. Here is every network connect
   (`~/.config/blackbird` on Linux).
 - **BPM and key sync.** So a library is only analysed once, Blackbird stores song ids with
   their BPM, beat offset and key in the comment of one private playlist on your own server
-  (`deckify-trackinfo`, hidden in the app). Nothing else is put there.
+  ("Blackbird · BPM & key data", hidden in the app). Nothing else is put there.
 - **LRCLIB.** When a song has no lyrics locally or on your server, Blackbird looks them up on
   [lrclib.net](https://lrclib.net) by artist, title, album and duration. This is on by
   default; untick the online lookup in the lyrics view to turn it off. Results are cached.
@@ -271,3 +276,7 @@ Blackbird is free. If it's become part of how you listen or mix, you can
 
 TODO: no license has been chosen yet. Until there is a LICENSE file, the code is not licensed
 for reuse. The bundled stem model, HTDemucs, is MIT-licensed.
+
+The interface is built with [Slint](https://slint.dev), used under its royalty-free licence.
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
