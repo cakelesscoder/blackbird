@@ -16,12 +16,34 @@ pub enum Msg {
     Stopped,
 }
 
+/// The main window's handle on Windows, set once the window exists (the toolkit only makes it
+/// when the event loop runs, after the backend has started).
+#[cfg(windows)]
+pub static WINDOW: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
 /// Start the media-controls thread. `hwnd` is the main window handle (Windows only).
 pub fn spawn(core: Arc<Core>, hwnd: Option<usize>) -> Sender<Msg> {
     let (tx, rx) = channel::<Msg>();
     std::thread::Builder::new()
         .name("media-controls".into())
         .spawn(move || {
+            // Without a window there are no media keys on Windows: wait for it (updates queue up).
+            #[cfg(windows)]
+            let hwnd = {
+                let mut h = hwnd;
+                for _ in 0..600 {
+                    h = h.or_else(|| WINDOW.get().copied());
+                    if h.is_some() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if h.is_none() {
+                    eprintln!("media controls unavailable: no window");
+                    return;
+                }
+                h
+            };
             let config = PlatformConfig {
                 dbus_name: crate::config::app_id(),
                 display_name: "Blackbird",

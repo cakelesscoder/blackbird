@@ -1,5 +1,8 @@
 //! Blackbird's native interface (Slint). The backend is `blackbird-core`; this crate draws it.
 
+// No console window beside the app on Windows.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod bridge;
 mod covers;
 mod prefs;
@@ -49,6 +52,22 @@ fn main() {
         window::install(&ui, &ctx);
     }
     bridge::install(&ui, &ctx);
+    // Hand the media keys their window as soon as there is one.
+    #[cfg(windows)]
+    let window_wait = std::rc::Rc::new(slint::Timer::default());
+    #[cfg(windows)]
+    if shot.is_none() && hwnd.is_none() {
+        let weak = ui.as_weak();
+        let timer = std::rc::Rc::downgrade(&window_wait);
+        window_wait.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
+            if let Some(h) = weak.upgrade().and_then(|ui| window::hwnd(&ui)) {
+                let _ = blackbird_core::media::WINDOW.set(h);
+                if let Some(t) = timer.upgrade() {
+                    t.stop();
+                }
+            }
+        });
+    }
 
     match shot {
         Some(s) => shot::run(&ui, &ctx, s),

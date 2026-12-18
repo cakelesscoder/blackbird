@@ -20,7 +20,7 @@ pub mod updater;
 mod radio;
 mod sendspin;
 mod share;
-mod media;
+pub mod media;
 mod midi;
 pub mod peq;
 pub mod gpu;
