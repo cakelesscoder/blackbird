@@ -8,7 +8,7 @@ with your own library: beat and bar sync, an Auto DJ that mixes your queue on th
 stem separation that runs on your own machine, a sampler, MIDI controllers, and a phone
 remote for the people around you.
 
-It runs on Linux and macOS (Apple Silicon). Everything is native Rust: the audio engine, and
+It runs on Linux, Windows and macOS (Apple Silicon). Everything is native Rust: the audio engine, and
 an interface drawn with [Slint](https://slint.dev). There's no web browser inside, so it
 starts fast and stays light on memory.
 
@@ -175,8 +175,11 @@ login, downloads and recordings move over on first start.
 The app isn't signed or notarised. On first launch, right-click it and choose Open, or run
 `xattr -dr com.apple.quarantine /Applications/Blackbird.app`.
 
-**Windows:** there's no build of the native app yet. The last Windows release is the older
-webview version, [Deckify 0.3.50](https://github.com/cakelesscoder/blackbird/releases/tag/v0.3.50).
+**Windows (x64):** `Blackbird_X.Y.Z_x64_en-US.msi`
+
+Needs the [Microsoft Visual C++ 2015-2022 Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
+(x64). It's cross-built on Linux and gets little testing on real Windows, so please report
+problems. SmartScreen may warn about an unknown publisher.
 
 ## Requirements
 
@@ -201,6 +204,9 @@ scripts/package-linux.sh               # strips it and makes the release tarball
 The `ort` crate downloads a prebuilt ONNX Runtime during the first build. On macOS,
 [.github/workflows/macos.yml](.github/workflows/macos.yml) builds the `.dmg` on a GitHub
 runner when a release is published and attaches it to the release.
+
+The Windows installer is cross-built on Linux with `scripts/build-windows.sh`; see
+[scripts/windows/README.md](scripts/windows/README.md).
 
 Development tooling:
 
