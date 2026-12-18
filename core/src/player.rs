@@ -3542,7 +3542,16 @@ impl Core {
                 p.auto_keylock[d] = true;
             }
         }
-        e.mix_to(to, bars, style)
+        // Auto DJ already chose where the cued track comes in (past its intro, on the beat-in or a
+        // drop): a mix forced early comes in there too, unless you've moved that deck yourself.
+        let d = &e.decks[to];
+        let planned = p
+            .plan
+            .as_ref()
+            .filter(|(lid, _)| p.auto && *lid == d.load_id && !d.playing && d.cue <= 0.0 && d.pos_secs() < 0.5)
+            .map(|(_, m)| m.start_secs)
+            .filter(|s| *s > 0.0);
+        e.mix_to_on(to, bars, style, None, planned)
     }
 
     /// Seconds until the Auto DJ's planned transition begins on the playing deck, if one is set up.
