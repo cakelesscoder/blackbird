@@ -1,9 +1,10 @@
 //! The visualiser's drawing (a port of components/Visualizer.tsx): spectrum and scope styles,
-//! the classic full-screen ones and the lava lamp, drawn with tiny-skia into a picture at most a
+//! the classic full-screen ones, the VU meters and the lava lamp, drawn with tiny-skia into a picture at most a
 //! pixel budget big (Slint stretches it smooth over the surface). Only runs while a surface is
 //! on screen; see bridge/settings/fullscreen.rs for the timer that drives it.
 
 mod lava;
+pub mod vu;
 
 use std::f32::consts::{PI, TAU};
 
@@ -16,7 +17,8 @@ use tiny_skia::{
 pub type Rgb = [f32; 3];
 
 pub const STYLES: [(&str, &str); 7] = [("radial", "Radial"), ("bars", "Bars"), ("mirror", "Mirror"), ("line", "Curve"), ("wave", "Scope"), ("rings", "Rings"), ("particles", "Particles")];
-pub const CLASSIC: [(&str, &str); 11] = [
+pub const CLASSIC: [(&str, &str); 12] = [
+    ("vu", "VU meters"),
     ("trails", "Trails"),
     ("tunnel", "Tunnel"),
     ("stars", "Starfield"),
@@ -96,6 +98,7 @@ pub struct Cfg {
     pub peaks: bool,
     pub glow: bool,
     pub lamp: Option<(Rgb, Rgb)>,
+    pub vu: vu::Look,
     /// Radial / rings: inner radius as a fraction of the smaller side.
     pub inner: f32,
     /// Centre the round styles here (fractions of the surface) with this diameter (fraction of
@@ -112,6 +115,8 @@ pub struct Cfg {
 pub struct Input<'a> {
     pub spec: &'a [u8],
     pub wave: &'a [i8],
+    /// Left and right: (mean of |sample|, peak), for the VU meters.
+    pub levels: [(f32, f32); 2],
     pub live: bool,
     pub now: f32,
     pub dt: f32,
@@ -166,6 +171,7 @@ pub struct Viz {
     ridge: Vec<f32>,
     ridge_at: usize,
     ridge_t: f32,
+    vu: vu::Vu,
     lava: lava::LavaLamp,
     lava_px: Vec<u8>,
     canvas: Option<Pixmap>,
@@ -206,6 +212,7 @@ impl Viz {
             ridge: vec![0.0; RROWS * RPTS],
             ridge_at: 0,
             ridge_t: 0.0,
+            vu: vu::Vu::default(),
             lava: lava::LavaLamp::new(),
             lava_px: Vec::new(),
             canvas: None,
@@ -254,6 +261,7 @@ impl Viz {
                 p.fill(Color::TRANSPARENT);
             }
             self.drew = true;
+            self.vu.invalidate();
         }
         let bands = cfg.bands.clamp(8, 160);
         if self.level.len() != bands {
@@ -285,6 +293,15 @@ impl Viz {
         self.quiet = if any { 0.0 } else { self.quiet + dt };
         self.hue_t = (self.hue_t + dt * 25.0) % 360.0;
         let bass = self.bass();
+
+        // The meters stay lit in the quiet; their needles come to rest on their own.
+        if style == "vu" {
+            let k = (cfg.budget * 1.6 / (w as f32 * h as f32).max(1.0)).sqrt().min(1.0);
+            let (cw, ch) = (((w as f32 * k) as u32).max(16), ((h as f32 * k) as u32).max(16));
+            let levels = if inp.live { inp.levels } else { [(0.0, 0.0); 2] };
+            self.drew = true;
+            return Frame { main: self.vu.frame(&cfg.vu, levels, sens, dt, cw, ch), glow: None, lava: None, bass };
+        }
 
         let stateful = feedback(style) || matches!(style, "spectrogram" | "stars" | "tunnel" | "ridges" | "aurora" | "synthwave" | "lava") || self.pn > 0;
         // A lava lamp stays lit in the quiet (paused, or a soft passage): it just cools down.
