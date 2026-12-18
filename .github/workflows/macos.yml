@@ -59,5 +59,8 @@ jobs:
           codesign --force --deep --sign - "$app"
           ln -s /Applications dist/Applications
           out="Blackbird_${ver}_aarch64.dmg"
-          hdiutil create -volname Blackbird -srcfolder dist -ov -format UDZO "$out"
+          # hdiutil's own size guess is sometimes too small ("No space left on device"): give it
+          # room to spare. The finished image is compressed, so the spare space costs nothing.
+          mb=$(( $(du -sm "$app" | cut -f1) * 3 / 2 + 64 ))
+          hdiutil create -volname Blackbird -srcfolder dist -fs HFS+ -size "${mb}m" -ov -format UDZO "$out"
           gh release upload "$TAG" "$out" --clobber
