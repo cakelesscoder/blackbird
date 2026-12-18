@@ -989,6 +989,79 @@ component DeckBtn inherits Rectangle {
     }
 }
 
+// Pitch bend on a spring: drag the knob left to slow the deck, right to speed it up (further is
+// more, up to 8%); let go and it springs back to the middle.
+component BendSlider inherits Rectangle {
+    in property <int> deck;
+    in property <float> mx: 1;
+    in property <color> tint;
+    in property <bool> enabled: true;
+    // -1 (full slow) to 1 (full fast).
+    property <float> v;
+    property <bool> held;
+    property <length> knob: 20px * root.mx;
+    property <string> tip: "Pitch bend: drag left to slow down, right to speed up; it springs back when you let go";
+    border-radius: Theme.radius-sm;
+    background: Theme.glass-3;
+    border-width: 1px;
+    border-color: root.held ? root.tint.with-alpha(0.6) : Theme.border;
+    opacity: root.enabled ? 1 : 0.4;
+    clip: true;
+    // How far it's bent, filled from the middle.
+    Rectangle {
+        x: root.v < 0 ? knob-r.x + knob-r.width / 2 : root.width / 2;
+        width: abs(knob-r.x + knob-r.width / 2 - root.width / 2);
+        height: root.height;
+        background: root.tint.with-alpha(0.22);
+    }
+    Rectangle { width: 1px; height: root.height * 0.5; background: Theme.border; }
+    Text { x: 5px * root.mx; text: "‹"; color: Theme.text-faint; font-size: Theme.fs-small; font-weight: 800; }
+    Text { x: root.width - self.width - 5px * root.mx; text: "›"; color: Theme.text-faint; font-size: Theme.fs-small; font-weight: 800; }
+    knob-r := Rectangle {
+        width: root.knob;
+        height: root.height - 6px;
+        y: 3px;
+        x: (root.width - self.width) / 2 + root.v * (root.width - self.width) / 2;
+        animate x { duration: root.held ? 0ms : 220ms; easing: ease-out-back; }
+        border-radius: Theme.radius-sm * 0.7;
+        background: root.held ? root.tint : Theme.text-dim;
+        animate background { duration: 90ms; }
+    }
+    function bend(px: length) {
+        root.v = clamp((px - root.width / 2) / max(1px, (root.width - root.knob) / 2), -1, 1);
+        Dj.deck-nudge(root.deck, root.v * 0.08);
+    }
+    function release() {
+        if root.held {
+            root.held = false;
+            root.v = 0;
+            Dj.deck-nudge(root.deck, 0);
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.held ? MouseCursor.grabbing : MouseCursor.ew-resize;
+        changed has-hover => { Dj.hint(self.has-hover && !root.held, root.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        pointer-event(e) => {
+            if e.button != PointerEventButton.left {
+                return;
+            }
+            if e.kind == PointerEventKind.down {
+                Dj.hint(false, root.tip, 0, 0);
+                root.held = true;
+                root.bend(self.mouse-x);
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                root.release();
+            }
+        }
+        moved => {
+            if root.held {
+                root.bend(self.mouse-x);
+            }
+        }
+    }
+}
+
 component JogWheel inherits Rectangle {
     in property <int> deck;
     property <DeckInfo> info: Dj.info[deck];
@@ -1093,7 +1166,7 @@ component JogWheel inherits Rectangle {
         }
     }
     ta := TouchArea {
-        changed has-hover => { Dj.hint(self.has-hover, "Grab and turn to scratch. Hold still to stop the record; let go and it spins back up. Flick and let go to throw it.", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
+        changed has-hover => { Dj.hint(self.has-hover, "Grab and turn, or scroll, to scratch. Hold still to stop the record; let go and it spins back up. Flick and let go to throw it.", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
         mouse-cursor: root.info.loaded ? (self.pressed ? grabbing : grab) : default;
         pointer-event(e) => {
             if !root.info.loaded || e.button != PointerEventButton.left {
@@ -1107,6 +1180,33 @@ component JogWheel inherits Rectangle {
             }
         }
         moved => { root.turn(); }
+        // Scrolling (wheel or two fingers) scratches too: the record is held while you scroll
+        // and spins back up a moment after you stop.
+        scroll-event(e) => {
+            if !root.info.loaded || self.pressed {
+                return reject;
+            }
+            if !root.wheel {
+                root.wheel = true;
+                Dj.scratch-start(root.deck, Dj.scrub-link || e.modifiers.control || e.modifiers.meta);
+            }
+            root.wheel-idle = 0;
+            Dj.scratch-move(root.deck, (e.delta-y + e.delta-x) / 1px * 0.003);
+            accept
+        }
+    }
+    property <bool> wheel;
+    property <int> wheel-idle;
+    Timer {
+        interval: 40ms;
+        running: root.wheel;
+        triggered => {
+            root.wheel-idle += 1;
+            if root.wheel-idle >= 4 {
+                root.wheel = false;
+                Dj.scratch-end(root.deck);
+            }
+        }
     }
     function turn() {
         if ta.pressed && root.info.loaded {
@@ -1238,7 +1338,7 @@ component TempoControl inherits VerticalLayout {
     }
 }
 
-// CUE, play, SYNC, skip, pitch bend and RESET: the buttons beside a deck's jog wheel.
+// CUE, play, SYNC, skip, the pitch bend slider and RESET: the controls beside a deck's jog wheel.
 component DeckTransport inherits VerticalLayout {
     in property <int> deck;
     in property <float> mx: 1;
@@ -1300,59 +1400,13 @@ component DeckTransport inherits VerticalLayout {
             }
         }
         Row {
-            DeckBtn {
+            BendSlider {
+                colspan: 2;
                 height: 26px * root.mx;
-                text: "‹‹";
-                fg: Theme.text-dim;
+                deck: root.deck;
+                mx: root.mx;
+                tint: root.dcol;
                 enabled: root.info.loaded;
-                tip: "Hold to slow down briefly (pitch bend)";
-                // Bends while held; ends on release or when the pointer leaves the button.
-                property <bool> bend;
-                press(e) => {
-                    if e.button != PointerEventButton.left {
-                        return;
-                    }
-                    if e.kind == PointerEventKind.down {
-                        self.bend = true;
-                        Dj.deck-nudge(root.deck, -0.04);
-                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && self.bend {
-                        self.bend = false;
-                        Dj.deck-nudge(root.deck, 0);
-                    }
-                }
-                changed inside => {
-                    if !self.inside && self.bend {
-                        self.bend = false;
-                        Dj.deck-nudge(root.deck, 0);
-                    }
-                }
-            }
-            DeckBtn {
-                height: 26px * root.mx;
-                text: "››";
-                fg: Theme.text-dim;
-                enabled: root.info.loaded;
-                tip: "Hold to speed up briefly (pitch bend)";
-                // Bends while held; ends on release or when the pointer leaves the button.
-                property <bool> bend;
-                press(e) => {
-                    if e.button != PointerEventButton.left {
-                        return;
-                    }
-                    if e.kind == PointerEventKind.down {
-                        self.bend = true;
-                        Dj.deck-nudge(root.deck, 0.04);
-                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && self.bend {
-                        self.bend = false;
-                        Dj.deck-nudge(root.deck, 0);
-                    }
-                }
-                changed inside => {
-                    if !self.inside && self.bend {
-                        self.bend = false;
-                        Dj.deck-nudge(root.deck, 0);
-                    }
-                }
             }
         }
         Row {

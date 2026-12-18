@@ -1697,6 +1697,27 @@ impl Core {
         p.era_focus = None;
         p.radio_anchor.clear();
         p.radio_target = RADIO_START;
+        // DJ mode with a track playing: never cut it off mid-mix. It stays on and the new music
+        // becomes the queue after it, ready to mix into.
+        let playing = p.settings.dj_mode && !songs.is_empty() && {
+            let e = self.engine.lock();
+            e.decks[p.active].playing || e.transition.is_some()
+        };
+        if let Some(cur) = p.index.and_then(|i| p.queue.get(i).cloned()).filter(|_| playing) {
+            let mut q = vec![cur];
+            q.extend(songs.into_iter().skip(index));
+            p.queue = q;
+            p.index = Some(0);
+            p.shuffle = false;
+            p.unshuffled = None;
+            p.ordered = ordered;
+            p.bad.clear();
+            self.revalidate_next(&mut p);
+            drop(p);
+            self.toast("Queued after the playing track");
+            self.emit_player();
+            return;
+        }
         p.queue = songs;
         if p.queue.is_empty() {
             p.index = None;

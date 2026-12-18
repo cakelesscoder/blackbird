@@ -1417,7 +1417,7 @@ fn coach_tips(s: &St, snap: &EngineSnapshot, pos: [f64; 2]) -> Vec<(String, &'st
     } else if ms.abs() > 12.0 {
         tips.insert(
             0,
-            (format!("Beats are {:.0} ms apart ({n} {}). Hold {} on {n} briefly to nudge it into line.", ms.abs(), if ms > 0.0 { "ahead" } else { "behind" }, if ms > 0.0 { "‹‹" } else { "››" }), "warn"),
+            (format!("Beats are {:.0} ms apart ({n} {}). Pull {n}'s bend slider {} briefly to nudge it into line.", ms.abs(), if ms > 0.0 { "ahead" } else { "behind" }, if ms > 0.0 { "left" } else { "right" }), "warn"),
         );
     } else {
         let x = snap.crossfader as f64;
