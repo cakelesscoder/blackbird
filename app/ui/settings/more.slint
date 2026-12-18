@@ -279,7 +279,8 @@ export component DesktopCard inherits SetCard {
         toggled(v) => { Settings.set-bool("pause-others", v); }
     }
     SetCheck {
-        text: "Keep the screen awake while music plays";
+        text: "Keep the computer awake while music plays";
+        hint: "On battery and power saver too. The screen can still turn off, and closing the lid still sleeps.";
         checked: Settings.inhibit-idle;
         toggled(v) => { Settings.set-bool("inhibit-idle", v); }
     }

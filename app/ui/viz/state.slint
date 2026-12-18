@@ -77,6 +77,24 @@ export global Viz {
     callback step-style(int);
     callback reset();
 
+    // ---- the player bar's visualiser (its own settings, saved as "blackbird-bar-viz") ----
+    // "bars", "mirror", "line" or "wave".
+    in property <string> bar-style: "bars";
+    in property <string> bar-palette: "theme";
+    in property <color> bar-c1;
+    in property <color> bar-c2;
+    in property <int> bar-bands: 64;
+    in property <float> bar-sensitivity: 1;
+    in property <float> bar-smoothing: 0.5;
+    in property <float> bar-opacity: 0.35;
+    in property <bool> bar-peaks;
+    in property <bool> bar-fade: true;
+    callback set-bar-str(string, string);
+    callback set-bar-num(string, float);
+    callback set-bar-bool(string, bool);
+    callback set-bar-color(string, color);
+    callback reset-bar();
+
     // ---- frames ----
     in property <image> frame;
     in property <image> glow-frame;

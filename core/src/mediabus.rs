@@ -1,7 +1,8 @@
 //! Linux desktop media etiquette over D-Bus:
 //!  - watch other MPRIS players: pause (or duck) when they start playing,
 //!    and pause them when Blackbird starts;
-//!  - hold a logind idle inhibitor while music plays;
+//!  - keep the computer from sleeping while music plays (the screen may still turn off), on
+//!    battery too, until the battery is nearly flat;
 //!  - keep the screen on while the sound goes out through a display (HDMI / DisplayPort audio
 //!    on a monitor or TV): when that screen powers off, its speakers go with it;
 //!  - pause before the system suspends.
@@ -165,9 +166,6 @@ fn run(core: Arc<Core>, rx: Receiver<BusCmd>) -> Result<(), dbus::Error> {
                                 let _ = session.with_proxy(p.name.as_str(), PATH, TIMEOUT).method_call::<(), _, _, _>(PLAYER_IFACE, "Pause", ());
                             }
                         }
-                        if s.inhibit_idle && inhibitor.is_none() {
-                            inhibitor = take_inhibitor(system.as_ref());
-                        }
                     } else {
                         inhibitor = None; // dropping the fd releases it
                     }
@@ -180,7 +178,14 @@ fn run(core: Arc<Core>, rx: Receiver<BusCmd>) -> Result<(), dbus::Error> {
         // output can be switched while playing).
         if screen_checked.elapsed() > Duration::from_secs(5) {
             screen_checked = Instant::now();
-            let want = we_playing && core.player.lock().settings.inhibit_idle && plays_through_display();
+            let awake = we_playing && core.player.lock().settings.inhibit_idle;
+            // Nearly flat: let go, so the system can still sleep or hibernate to save itself.
+            if !awake || battery_nearly_flat() {
+                inhibitor = None;
+            } else if inhibitor.is_none() {
+                inhibitor = take_inhibitor(system.as_ref());
+            }
+            let want = awake && plays_through_display();
             let saver = || session.with_proxy("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", TIMEOUT);
             match (want, screen_cookie) {
                 (true, None) => match saver().method_call::<(u32,), _, _, _>("org.freedesktop.ScreenSaver", "Inhibit", ("Blackbird", "Playing music through this display")) {
@@ -350,13 +355,25 @@ fn sink_is_display(s: &serde_json::Value) -> bool {
     p["device.icon_name"].as_str() == Some("video-display") || text.contains("hdmi") || text.contains("displayport")
 }
 
+/// Running on a battery with 5 % or less left.
+fn battery_nearly_flat() -> bool {
+    let Ok(dir) = std::fs::read_dir("/sys/class/power_supply") else { return false };
+    dir.flatten().any(|d| {
+        let read = |f: &str| std::fs::read_to_string(d.path().join(f)).unwrap_or_default().trim().to_string();
+        // ("scope" is "Device" for a mouse's or headset's own battery.)
+        read("type") == "Battery" && read("scope") != "Device" && read("status") == "Discharging" && read("capacity").parse::<u32>().is_ok_and(|c| c <= 5)
+    })
+}
+
+/// "sleep" as well as "idle": idle daemons (swayidle) just run `systemctl suspend`, which an
+/// idle lock alone doesn't stop. Closing the lid still sleeps (logind ignores the lock for it).
 fn take_inhibitor(system: Option<&Connection>) -> Option<OwnedFd> {
     let sys = system?;
     let p = sys.with_proxy("org.freedesktop.login1", "/org/freedesktop/login1", TIMEOUT);
-    match p.method_call::<(OwnedFd,), _, _, _>("org.freedesktop.login1.Manager", "Inhibit", ("idle", "Blackbird", "Playing music", "block")) {
+    match p.method_call::<(OwnedFd,), _, _, _>("org.freedesktop.login1.Manager", "Inhibit", ("sleep:idle", "Blackbird", "Playing music", "block")) {
         Ok((fd,)) => Some(fd),
         Err(e) => {
-            eprintln!("idle inhibit failed: {e}");
+            eprintln!("sleep inhibit failed: {e}");
             None
         }
     }

@@ -52,7 +52,7 @@ export component VizSurface inherits Rectangle {
     }
 }
 
-// A quiet spectrum behind the player bar (Settings → Appearance → Ambient visualiser). Place it
+// A quiet spectrum behind the player bar (Settings → Appearance). Place it
 // behind the bar's content; it draws nothing while the setting is off.
 export component AmbientViz inherits Rectangle {
     property <string> key: self.width / 1px + "x" + self.height / 1px + (Win.visible ? "v" : "h") + (Viz.ambient ? "a" : "");
@@ -66,7 +66,7 @@ export component AmbientViz inherits Rectangle {
         height: parent.height;
         source: Viz.ambient-frame;
         image-fit: fill;
-        opacity: 0.35;
+        opacity: Viz.bar-opacity;
     }
 }
 

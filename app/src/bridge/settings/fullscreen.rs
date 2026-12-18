@@ -88,6 +88,44 @@ impl Default for Cfg {
     }
 }
 
+/// The player bar's visualiser, saved as "blackbird-bar-viz": its own settings, so nothing picked
+/// for the full-screen one shows up behind the controls. (The Now Playing panel's small spectrum
+/// takes its colours and response from here too.)
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(default)]
+struct BarCfg {
+    style: String,
+    palette: String,
+    c1: String,
+    c2: String,
+    bands: u32,
+    sensitivity: f32,
+    smoothing: f32,
+    opacity: f32,
+    peaks: bool,
+    fade: bool,
+}
+
+impl Default for BarCfg {
+    fn default() -> Self {
+        Self {
+            style: "bars".into(),
+            palette: "theme".into(),
+            c1: "#8b7cff".into(),
+            c2: "#4fd1c5".into(),
+            bands: 64,
+            sensitivity: 1.0,
+            smoothing: 0.5,
+            opacity: 0.35,
+            peaks: false,
+            fade: true,
+        }
+    }
+}
+
+/// The styles that suit a wide, low strip.
+const BAR_STYLES: [&str; 4] = ["bars", "mirror", "line", "wave"];
+
 #[derive(Default, Clone, Copy)]
 struct Surface {
     w: f32,
@@ -99,6 +137,7 @@ struct Surface {
 
 struct St {
     cfg: Cfg,
+    bar: BarCfg,
     np: viz::Viz,
     amb: viz::Viz,
     /// The Now Playing panel's small spectrum under the cover.
@@ -199,14 +238,53 @@ fn col(c: [f32; 3]) -> slint::Color {
 
 /// The two colours in use.
 fn colors() -> ([f32; 3], [f32; 3]) {
+    let (p, c1, c2) = with(|s| (s.cfg.palette.clone(), s.cfg.c1.clone(), s.cfg.c2.clone()));
+    palette_colors(&p, &c1, &c2)
+}
+
+/// The player bar's two colours.
+fn bar_colors() -> ([f32; 3], [f32; 3]) {
+    let (p, c1, c2) = with(|s| (s.bar.palette.clone(), s.bar.c1.clone(), s.bar.c2.clone()));
+    palette_colors(&p, &c1, &c2)
+}
+
+fn palette_colors(palette: &str, c1: &str, c2: &str) -> ([f32; 3], [f32; 3]) {
     let ui = app().ui();
     let t = ui.global::<Theme>();
     let theme = (rgb(t.get_accent()), rgb(t.get_accent2()));
-    with(|s| match s.cfg.palette.as_str() {
-        "custom" => (viz::hex(&s.cfg.c1), viz::hex(&s.cfg.c2)),
-        "art" => s.art_colors.unwrap_or(theme),
+    match palette {
+        "custom" => (viz::hex(c1), viz::hex(c2)),
+        "art" => with(|s| s.art_colors).unwrap_or(theme),
         _ => theme,
-    })
+    }
+}
+
+/// Change a player bar visualiser setting: save it, show it.
+fn set_bar(f: impl FnOnce(&mut BarCfg)) {
+    let c = with(|s| {
+        f(&mut s.bar);
+        s.idle_frames = 0;
+        s.bar.clone()
+    });
+    crate::prefs::set_json("blackbird-bar-viz", &serde_json::to_value(&c).unwrap_or(Value::Null));
+    show_bar();
+    ensure_timer();
+}
+
+fn show_bar() {
+    let c = with(|s| s.bar.clone());
+    let ui = app().ui();
+    let v = ui.global::<Viz>();
+    v.set_bar_style(c.style.as_str().into());
+    v.set_bar_palette(c.palette.as_str().into());
+    v.set_bar_c1(super::util::color(&c.c1).unwrap_or_default());
+    v.set_bar_c2(super::util::color(&c.c2).unwrap_or_default());
+    v.set_bar_bands(c.bands as i32);
+    v.set_bar_sensitivity(c.sensitivity);
+    v.set_bar_smoothing(c.smoothing);
+    v.set_bar_opacity(c.opacity);
+    v.set_bar_peaks(c.peaks);
+    v.set_bar_fade(c.fade);
 }
 
 fn show_cfg() {
@@ -368,6 +446,7 @@ fn tick() {
     };
     let bg = rgb(ui.global::<Theme>().get_bg());
     let (ca, cb) = colors();
+    let (bar_a, bar_b) = bar_colors();
     let v = ui.global::<Viz>();
     let drew = with(|s| {
         let now = Instant::now();
@@ -385,6 +464,7 @@ fn tick() {
         };
         let inp = viz::Input { spec: &spec, wave: &wave, levels, live, now: t, dt };
         let c = &s.cfg;
+        let bar = &s.bar;
         let rainbow = c.palette == "rainbow";
         let vu = vu_look(c, ca);
         let lamp = viz::LAMPS.iter().find(|l| l.0 == c.lamp).map(|l| (viz::hex(l.1), viz::hex(l.2)));
@@ -449,21 +529,22 @@ fn tick() {
             if s.amb_skip || !want_np {
                 let surf = s.amb_surf;
                 let cfg = viz::Cfg {
-                    style: "bars".into(),
-                    rainbow,
-                    ca,
-                    cb,
+                    style: if BAR_STYLES.contains(&bar.style.as_str()) { bar.style.clone() } else { "bars".into() },
+                    rainbow: bar.palette == "rainbow",
+                    ca: bar_a,
+                    cb: bar_b,
                     bg,
-                    bands: 64,
-                    sensitivity: c.sensitivity,
-                    smoothing: c.smoothing.max(0.5),
-                    peaks: false,
+                    bands: bar.bands as usize,
+                    sensitivity: bar.sensitivity,
+                    smoothing: bar.smoothing,
+                    peaks: bar.peaks,
                     glow: false,
                     lamp: None,
                     vu,
                     inner: 0.3,
                     anchor: None,
-                    fade_top: true,
+                    // (Only for the styles that stand on the bottom edge.)
+                    fade_top: bar.fade && matches!(bar.style.as_str(), "bars" | "line"),
                     opacity: 1.0,
                     budget: 0.12e6,
                 };
@@ -481,14 +562,14 @@ fn tick() {
             let surf = s.npp_surf;
             let cfg = viz::Cfg {
                 style: "bars".into(),
-                rainbow,
-                ca,
-                cb,
+                rainbow: bar.palette == "rainbow",
+                ca: bar_a,
+                cb: bar_b,
                 bg,
                 bands: 32,
-                sensitivity: c.sensitivity,
-                smoothing: c.smoothing,
-                peaks: c.peaks,
+                sensitivity: bar.sensitivity,
+                smoothing: bar.smoothing,
+                peaks: true,
                 glow: false,
                 lamp: None,
                 vu,
@@ -873,6 +954,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     ST.with(|s| {
         *s.borrow_mut() = Some(St {
             cfg: load_cfg(),
+            bar: crate::prefs::get_json("blackbird-bar-viz").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(),
             np: viz::Viz::new(),
             amb: viz::Viz::new(),
             npp: viz::Viz::new(),
@@ -912,6 +994,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     v.set_vu_needles(swatches(&viz::vu::NEEDLES));
     v.set_side(crate::prefs::get("blackbird-np-side").unwrap_or_else(|| "lyrics".into()).into());
     show_cfg();
+    show_bar();
 
     let first = serde_json::to_value(ctx.core.player_view()).unwrap_or(Value::Null);
     song_changed(&first);
@@ -982,6 +1065,33 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         save_cfg();
         show_cfg();
     });
+    v.on_set_bar_str(|k, val| {
+        set_bar(|b| match k.as_str() {
+            "style" => b.style = val.to_string(),
+            "palette" => b.palette = val.to_string(),
+            _ => {}
+        });
+    });
+    v.on_set_bar_num(|k, val| {
+        set_bar(|b| match k.as_str() {
+            "bands" => b.bands = val.round().clamp(16.0, 128.0) as u32,
+            "sensitivity" => b.sensitivity = val.clamp(0.4, 2.5),
+            "smoothing" => b.smoothing = val.clamp(0.0, 1.0),
+            "opacity" => b.opacity = val.clamp(0.05, 1.0),
+            _ => {}
+        });
+    });
+    v.on_set_bar_bool(|k, val| {
+        set_bar(|b| match k.as_str() {
+            "peaks" => b.peaks = val,
+            "fade" => b.fade = val,
+            _ => {}
+        });
+    });
+    v.on_set_bar_color(|k, c| {
+        set_bar(|b| if k == "c2" { b.c2 = hex(c) } else { b.c1 = hex(c) });
+    });
+    v.on_reset_bar(|| set_bar(|b| *b = BarCfg::default()));
     v.on_step_style(|d| {
         with(|s| {
             let lava = s.cfg.lava;
