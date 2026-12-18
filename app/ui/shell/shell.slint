@@ -495,6 +495,8 @@ component ShortcutsDialog inherits Rectangle {
                 ["Ctrl + → / ←", "Next / previous track (DJ mode: mix into the next)"],
                 ["V", "Full-screen player and visualiser"],
                 ["M", "Mute / unmute"],
+                ["R over a deck", "Reset its effects and loops (DJ)"],
+                ["Scroll on a jog wheel", "Scratch (DJ)"],
                 ["Ctrl + F", "Search"],
                 ["Alt + ← / →", "Back / forward"],
                 ["?", "This list"],
@@ -681,6 +683,7 @@ export component Shell inherits Rectangle {
         // A tooltip whose element the page change took away.
         Tip.clear();
         Dj.hover-on = false;
+        Dj.hover-deck = -1;
         Ui.route-changed(Nav.route, Nav.param);
     }
     init => { Ui.route-changed(Nav.route, Nav.param); }

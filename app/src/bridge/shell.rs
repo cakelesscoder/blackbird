@@ -892,6 +892,15 @@ fn key(text: &str, ctrl: bool, alt: bool, _shift: bool) -> bool {
             super::player::toggle_mute();
             true
         }
+        // R over a deck: reset its effects and loops (as its RESET FX button).
+        "r" | "R" => {
+            let d = ui.global::<crate::Dj>().get_hover_deck();
+            if d < 0 || ui.global::<Nav>().get_route() != "dj" {
+                return false;
+            }
+            let _ = cmd::deck_reset(&core, d as usize);
+            true
+        }
         _ if is(Key::Delete) || is(Key::Backspace) => super::queue::remove_selected_key(),
         _ if is(Key::Escape) => {
             let u = ui.global::<Ui>();

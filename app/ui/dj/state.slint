@@ -345,6 +345,8 @@ export global Dj {
     in-out property <length> hover-x;
     in-out property <length> hover-y;
     in-out property <bool> hover-on;
+    // The deck under the pointer (-1: none).
+    in-out property <int> hover-deck: -1;
     in-out property <duration> hover-at;
     public function hint(on: bool, text: string, x: length, y: length) {
         if on && text != "" {

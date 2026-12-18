@@ -989,19 +989,19 @@ component DeckBtn inherits Rectangle {
     }
 }
 
-// Pitch bend on a spring: drag the knob left to slow the deck, right to speed it up (further is
-// more, up to 8%); let go and it springs back to the middle.
+// Pitch bend on a spring, beside the tempo fader: push the knob up to speed the deck up, down
+// to slow it (further is more, up to 8%); let go and it springs back to the middle.
 component BendSlider inherits Rectangle {
     in property <int> deck;
-    in property <float> mx: 1;
     in property <color> tint;
     in property <bool> enabled: true;
     // -1 (full slow) to 1 (full fast).
     property <float> v;
     property <bool> held;
-    property <length> knob: 20px * root.mx;
-    property <string> tip: "Pitch bend: drag left to slow down, right to speed up; it springs back when you let go";
-    border-radius: Theme.radius-sm;
+    property <length> knob: 14px;
+    property <length> travel: (root.height - root.knob) / 2;
+    property <string> tip: "Pitch bend: push up to speed up, pull down to slow down, briefly; it springs back to the middle when you let go";
+    border-radius: 5px;
     background: Theme.glass-3;
     border-width: 1px;
     border-color: root.held ? root.tint.with-alpha(0.6) : Theme.border;
@@ -1009,26 +1009,26 @@ component BendSlider inherits Rectangle {
     clip: true;
     // How far it's bent, filled from the middle.
     Rectangle {
-        x: root.v < 0 ? knob-r.x + knob-r.width / 2 : root.width / 2;
-        width: abs(knob-r.x + knob-r.width / 2 - root.width / 2);
-        height: root.height;
-        background: root.tint.with-alpha(0.22);
+        y: min(knob-r.y + knob-r.height / 2, root.height / 2);
+        height: abs(knob-r.y + knob-r.height / 2 - root.height / 2);
+        width: root.width;
+        background: root.tint.with-alpha(0.25);
     }
-    Rectangle { width: 1px; height: root.height * 0.5; background: Theme.border; }
-    Text { x: 5px * root.mx; text: "‹"; color: Theme.text-faint; font-size: Theme.fs-small; font-weight: 800; }
-    Text { x: root.width - self.width - 5px * root.mx; text: "›"; color: Theme.text-faint; font-size: Theme.fs-small; font-weight: 800; }
+    Rectangle { height: 1px; width: root.width * 0.5; background: Theme.border; }
+    Text { y: 2px; text: "+"; color: Theme.text-faint; font-size: Theme.fs-tiny; font-weight: 800; }
+    Text { y: root.height - self.height - 2px; text: "−"; color: Theme.text-faint; font-size: Theme.fs-tiny; font-weight: 800; }
     knob-r := Rectangle {
-        width: root.knob;
-        height: root.height - 6px;
-        y: 3px;
-        x: (root.width - self.width) / 2 + root.v * (root.width - self.width) / 2;
-        animate x { duration: root.held ? 0ms : 220ms; easing: ease-out-back; }
-        border-radius: Theme.radius-sm * 0.7;
+        width: root.width - 6px;
+        height: root.knob;
+        x: 3px;
+        y: root.travel - root.v * root.travel;
+        animate y { duration: root.held ? 0ms : 220ms; easing: ease-out-back; }
+        border-radius: 3px;
         background: root.held ? root.tint : Theme.text-dim;
         animate background { duration: 90ms; }
     }
-    function bend(px: length) {
-        root.v = clamp((px - root.width / 2) / max(1px, (root.width - root.knob) / 2), -1, 1);
+    function bend(py: length) {
+        root.v = clamp((root.height / 2 - py) / max(1px, root.travel), -1, 1);
         Dj.deck-nudge(root.deck, root.v * 0.08);
     }
     function release() {
@@ -1040,7 +1040,7 @@ component BendSlider inherits Rectangle {
     }
     ta := TouchArea {
         enabled: root.enabled;
-        mouse-cursor: root.held ? MouseCursor.grabbing : MouseCursor.ew-resize;
+        mouse-cursor: root.held ? MouseCursor.grabbing : MouseCursor.ns-resize;
         changed has-hover => { Dj.hint(self.has-hover && !root.held, root.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
         pointer-event(e) => {
             if e.button != PointerEventButton.left {
@@ -1049,14 +1049,14 @@ component BendSlider inherits Rectangle {
             if e.kind == PointerEventKind.down {
                 Dj.hint(false, root.tip, 0, 0);
                 root.held = true;
-                root.bend(self.mouse-x);
+                root.bend(self.mouse-y);
             } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
                 root.release();
             }
         }
         moved => {
             if root.held {
-                root.bend(self.mouse-x);
+                root.bend(self.mouse-y);
             }
         }
     }
@@ -1239,7 +1239,7 @@ component TempoControl inherits VerticalLayout {
     }
     alignment: center;
     spacing: 3px;
-    width: 52px;
+    width: 84px;
     hold := Timer {
         interval: 400ms;
         running: false;
@@ -1257,53 +1257,72 @@ component TempoControl inherits VerticalLayout {
             changed has-hover => { Dj.hint(self.has-hover, root.ctl.tempo-tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height); }
         }
     }
-    Pill {
-        width: 22px;
-        height: 14px;
-        pad-x: 0;
-        radius: 4px;
-        text: "▲";
-        font-size: 7px;
-        fill: Theme.panel-3;
-        outline: false;
-        tip: "+0.05%";
-        x: (parent.width - self.width) / 2;
-        clicked => { root.set(clamp((root.holding ? root.local : root.ctl.tempo-target) + 0.0005, 0.5, 1.5)); }
-    }
     HorizontalLayout {
         alignment: center;
-        Fader {
-            vertical: true;
-            center: true;
-            width: 22px;
-            height: root.fader-len;
-            minimum: -root.range;
-            maximum: root.range;
-            value: clamp(root.value, -root.range, root.range);
-            marker: clamp(root.ctl.tempo - 1, -root.range, root.range);
-            show-marker: true;
-            color: root.dcol;
-            wheel-step: 0.0005;
-            tip: "Tempo: drag (Shift = fine), scroll for 0.05% steps, double-click to ease back to 0%";
-            moved(v) => { root.set(1 + v); }
-            reset => {
-                root.holding = false;
-                Dj.tempo-reset(root.deck);
+        spacing: 6px;
+        VerticalLayout {
+            spacing: 3px;
+            Text { text: "TEMPO"; font-size: Theme.fs-tiny; font-weight: 800; letter-spacing: 0.8px; color: Theme.text-dim; horizontal-alignment: center; }
+            Pill {
+                width: 22px;
+                height: 14px;
+                pad-x: 0;
+                radius: 4px;
+                text: "▲";
+                font-size: 7px;
+                fill: Theme.panel-3;
+                outline: false;
+                tip: "+0.05%";
+                x: (parent.width - self.width) / 2;
+                clicked => { root.set(clamp((root.holding ? root.local : root.ctl.tempo-target) + 0.0005, 0.5, 1.5)); }
+            }
+            HorizontalLayout {
+                alignment: center;
+                Fader {
+                    vertical: true;
+                    center: true;
+                    width: 22px;
+                    height: root.fader-len;
+                    minimum: -root.range;
+                    maximum: root.range;
+                    value: clamp(root.value, -root.range, root.range);
+                    marker: clamp(root.ctl.tempo - 1, -root.range, root.range);
+                    show-marker: true;
+                    color: root.dcol;
+                    wheel-step: 0.0005;
+                    tip: "Tempo: drag (Shift = fine), scroll for 0.05% steps, double-click to ease back to 0%";
+                    moved(v) => { root.set(1 + v); }
+                    reset => {
+                        root.holding = false;
+                        Dj.tempo-reset(root.deck);
+                    }
+                }
+            }
+            Pill {
+                width: 22px;
+                height: 14px;
+                pad-x: 0;
+                radius: 4px;
+                text: "▼";
+                font-size: 7px;
+                fill: Theme.panel-3;
+                outline: false;
+                tip: "−0.05%";
+                x: (parent.width - self.width) / 2;
+                clicked => { root.set(clamp((root.holding ? root.local : root.ctl.tempo-target) - 0.0005, 0.5, 1.5)); }
             }
         }
-    }
-    Pill {
-        width: 22px;
-        height: 14px;
-        pad-x: 0;
-        radius: 4px;
-        text: "▼";
-        font-size: 7px;
-        fill: Theme.panel-3;
-        outline: false;
-        tip: "−0.05%";
-        x: (parent.width - self.width) / 2;
-        clicked => { root.set(clamp((root.holding ? root.local : root.ctl.tempo-target) - 0.0005, 0.5, 1.5)); }
+        VerticalLayout {
+            spacing: 3px;
+            Text { text: "BEND"; font-size: Theme.fs-tiny; font-weight: 800; letter-spacing: 0.8px; color: Theme.text-dim; horizontal-alignment: center; }
+            BendSlider {
+                width: 22px;
+                height: root.fader-len + 34px;
+                deck: root.deck;
+                tint: root.dcol;
+                enabled: Dj.info[root.deck].loaded;
+            }
+        }
     }
     Pill {
         height: 14px;
@@ -1338,7 +1357,7 @@ component TempoControl inherits VerticalLayout {
     }
 }
 
-// CUE, play, SYNC, skip, the pitch bend slider and RESET: the controls beside a deck's jog wheel.
+// CUE, play, SYNC, skip and RESET: the buttons beside a deck's jog wheel.
 component DeckTransport inherits VerticalLayout {
     in property <int> deck;
     in property <float> mx: 1;
@@ -1400,16 +1419,6 @@ component DeckTransport inherits VerticalLayout {
             }
         }
         Row {
-            BendSlider {
-                colspan: 2;
-                height: 26px * root.mx;
-                deck: root.deck;
-                mx: root.mx;
-                tint: root.dcol;
-                enabled: root.info.loaded;
-            }
-        }
-        Row {
             DeckBtn {
                 colspan: 2;
                 height: 22px * root.mx;
@@ -1454,115 +1463,125 @@ export component DeckPanel inherits Rectangle {
         height: 3px;
         background: root.dcol;
     }
-    VerticalLayout {
-        padding: 10px * root.mx;
-        padding-top: 10px * root.mx + 3px;
-        spacing: 6px * root.mx;
-        // Header.
-        HorizontalLayout {
-            spacing: 10px;
-            Rectangle {
-                width: 42px * root.mx;
-                height: self.width;
-                border-radius: 6px;
-                background: Theme.panel-3;
-                clip: true;
-                if root.info.has-cover: Image {
-                    width: parent.width;
-                    height: parent.height;
-                    source: root.info.cover;
-                    image-fit: cover;
-                }
-                if !root.info.has-cover: Text {
-                    text: root.deck == 0 ? "A" : "B";
-                    font-weight: 800;
-                    color: Theme.text-faint;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
-                min-width: 40px;
-                Text {
-                    text: root.info.loaded ? root.info.title : "Empty deck";
-                    font-weight: 650;
-                    font-size: Theme.fs * 0.95;
-                    color: root.info.loaded ? Theme.text : Theme.text-dim;
-                    overflow: elide;
-                }
-                if !root.info.loaded: Text {
-                    text: "Drag a track here from the list below";
-                    font-size: Theme.fs-small;
-                    color: Theme.text-dim;
-                    overflow: elide;
-                }
-                if root.info.loaded: HorizontalLayout {
-                    Link {
-                        text: root.info.artist;
-                        font-size: Theme.fs-small;
-                        enabled: root.info.artist-id != "";
-                        clicked => { Lib.open-artist(root.info.artist-id); }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                spacing: 1px;
-                BpmReadout { deck: root.deck; big: Theme.fs * 1.35 * (1 + (root.mx - 1) * 0.7); }
-                HorizontalLayout {
-                    alignment: end;
-                    KeyChip { deck: root.deck; }
-                }
+    // Which deck the pointer is over (R resets its effects).
+    hov := TouchArea {
+        changed has-hover => {
+            if self.has-hover {
+                Dj.hover-deck = root.deck;
+            } else if Dj.hover-deck == root.deck {
+                Dj.hover-deck = -1;
             }
         }
-        Overview {
-            deck: root.deck;
-            height: 34px * root.mx;
-        }
-        HorizontalLayout {
-            Text { text: Dj.times[root.deck]; font-size: Theme.fs-small * 0.95; color: Theme.text-dim; }
-            if root.info.buffering: Text {
-                text: "buffering";
-                font-size: Theme.fs-tiny;
-                color: Theme.accent;
-                // Pulses (keyframes pulse: 50% → .55).
-                opacity: 1 - 0.45 * (1 - abs(Math.mod(animation-tick() / 1ms, 1000) / 500 - 1));
-                horizontal-alignment: center;
-                horizontal-stretch: 1;
-            }
-            Rectangle { horizontal-stretch: 1; }
-            Text { text: Dj.remain[root.deck]; font-size: Theme.fs-small * 0.95; color: Theme.text-dim; }
-        }
-        PadSection { deck: root.deck; }
-        StemStrip { deck: root.deck; }
-        // Transport, jog and tempo take all the height left over, the jog wheel as big as fits.
-        // Mirrored on deck B: the tempo fader sits by the mixer on both decks, buttons outside.
-        HorizontalLayout {
-            vertical-stretch: 1;
-            spacing: 12px * root.mx;
-            padding-top: 4px;
-            if root.deck == 1: TempoControl {
-                deck: root.deck;
-                fader-len: clamp(root.width * 0.2, 78px * root.mx, 150px * root.mx);
-            }
-            if root.deck == 0: DeckTransport { deck: root.deck; mx: root.mx; }
-            jogbox := Rectangle {
-                horizontal-stretch: 1;
-                min-width: root.compact ? 0 : 92px * root.mx;
-                min-height: root.compact ? 0 : 92px * root.mx;
-                if !root.compact: JogWheel {
-                    deck: root.deck;
-                    width: root.jog-size;
+        VerticalLayout {
+            padding: 10px * root.mx;
+            padding-top: 10px * root.mx + 3px;
+            spacing: 6px * root.mx;
+            // Header.
+            HorizontalLayout {
+                spacing: 10px;
+                Rectangle {
+                    width: 42px * root.mx;
                     height: self.width;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    border-radius: 6px;
+                    background: Theme.panel-3;
+                    clip: true;
+                    if root.info.has-cover: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.info.cover;
+                        image-fit: cover;
+                    }
+                    if !root.info.has-cover: Text {
+                        text: root.deck == 0 ? "A" : "B";
+                        font-weight: 800;
+                        color: Theme.text-faint;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                    Text {
+                        text: root.info.loaded ? root.info.title : "Empty deck";
+                        font-weight: 650;
+                        font-size: Theme.fs * 0.95;
+                        color: root.info.loaded ? Theme.text : Theme.text-dim;
+                        overflow: elide;
+                    }
+                    if !root.info.loaded: Text {
+                        text: "Drag a track here from the list below";
+                        font-size: Theme.fs-small;
+                        color: Theme.text-dim;
+                        overflow: elide;
+                    }
+                    if root.info.loaded: HorizontalLayout {
+                        Link {
+                            text: root.info.artist;
+                            font-size: Theme.fs-small;
+                            enabled: root.info.artist-id != "";
+                            clicked => { Lib.open-artist(root.info.artist-id); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    BpmReadout { deck: root.deck; big: Theme.fs * 1.35 * (1 + (root.mx - 1) * 0.7); }
+                    HorizontalLayout {
+                        alignment: end;
+                        KeyChip { deck: root.deck; }
+                    }
                 }
             }
-            if root.deck == 1: DeckTransport { deck: root.deck; mx: root.mx; }
-            if root.deck == 0: TempoControl {
+            Overview {
                 deck: root.deck;
-                fader-len: clamp(root.width * 0.2, 78px * root.mx, 150px * root.mx);
+                height: 34px * root.mx;
+            }
+            HorizontalLayout {
+                Text { text: Dj.times[root.deck]; font-size: Theme.fs-small * 0.95; color: Theme.text-dim; }
+                if root.info.buffering: Text {
+                    text: "buffering";
+                    font-size: Theme.fs-tiny;
+                    color: Theme.accent;
+                    // Pulses (keyframes pulse: 50% → .55).
+                    opacity: 1 - 0.45 * (1 - abs(Math.mod(animation-tick() / 1ms, 1000) / 500 - 1));
+                    horizontal-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: Dj.remain[root.deck]; font-size: Theme.fs-small * 0.95; color: Theme.text-dim; }
+            }
+            PadSection { deck: root.deck; }
+            StemStrip { deck: root.deck; }
+            // Transport, jog and tempo take all the height left over, the jog wheel as big as fits.
+            // Mirrored on deck B: the tempo fader sits by the mixer on both decks, buttons outside.
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 12px * root.mx;
+                padding-top: 4px;
+                if root.deck == 1: TempoControl {
+                    deck: root.deck;
+                    fader-len: clamp(root.width * 0.2, 78px * root.mx, 150px * root.mx);
+                }
+                if root.deck == 0: DeckTransport { deck: root.deck; mx: root.mx; }
+                jogbox := Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: root.compact ? 0 : 92px * root.mx;
+                    min-height: root.compact ? 0 : 92px * root.mx;
+                    if !root.compact: JogWheel {
+                        deck: root.deck;
+                        width: root.jog-size;
+                        height: self.width;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+                if root.deck == 1: DeckTransport { deck: root.deck; mx: root.mx; }
+                if root.deck == 0: TempoControl {
+                    deck: root.deck;
+                    fader-len: clamp(root.width * 0.2, 78px * root.mx, 150px * root.mx);
+                }
             }
         }
     }
