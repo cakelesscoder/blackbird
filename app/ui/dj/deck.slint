@@ -998,9 +998,12 @@ component BendSlider inherits Rectangle {
     // -1 (full slow) to 1 (full fast).
     property <float> v;
     property <bool> held;
+    // Being bent by scrolling, and how long since the last of it (40 ms ticks).
+    property <bool> wheel;
+    property <int> wheel-idle;
     property <length> knob: 14px;
     property <length> travel: (root.height - root.knob) / 2;
-    property <string> tip: "Pitch bend: push up to speed up, pull down to slow down, briefly; it springs back to the middle when you let go";
+    property <string> tip: "Pitch bend: push (or scroll) up to speed up, down to slow down, briefly; it springs back to the middle when you let go. Bends the pitch even with KEY on";
     border-radius: 5px;
     background: Theme.glass-3;
     border-width: 1px;
@@ -1032,6 +1035,7 @@ component BendSlider inherits Rectangle {
         Dj.deck-nudge(root.deck, root.v * 0.08);
     }
     function release() {
+        root.wheel = false;
         if root.held {
             root.held = false;
             root.v = 0;
@@ -1048,6 +1052,7 @@ component BendSlider inherits Rectangle {
             }
             if e.kind == PointerEventKind.down {
                 Dj.hint(false, root.tip, 0, 0);
+                root.wheel = false;
                 root.held = true;
                 root.bend(self.mouse-y);
             } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
@@ -1055,8 +1060,30 @@ component BendSlider inherits Rectangle {
             }
         }
         moved => {
-            if root.held {
+            if root.held && !root.wheel {
                 root.bend(self.mouse-y);
+            }
+        }
+        // Scrolling pushes the knob the way your fingers go; it springs back once you stop.
+        scroll-event(e) => {
+            if !root.enabled || self.pressed || e.delta-y == 0 {
+                return reject;
+            }
+            root.wheel = true;
+            root.held = true;
+            root.wheel-idle = 0;
+            root.v = clamp(root.v - e.delta-y / 120px, -1, 1);
+            Dj.deck-nudge(root.deck, root.v * 0.08);
+            accept
+        }
+    }
+    Timer {
+        interval: 40ms;
+        running: root.wheel;
+        triggered => {
+            root.wheel-idle += 1;
+            if root.wheel-idle >= 5 {
+                root.release();
             }
         }
     }
@@ -1289,7 +1316,8 @@ component TempoControl inherits VerticalLayout {
                     marker: clamp(root.ctl.tempo - 1, -root.range, root.range);
                     show-marker: true;
                     color: root.dcol;
-                    wheel-step: 0.0005;
+                    // Negative: the fader goes the way your fingers do (natural scrolling).
+                    wheel-step: -0.0005;
                     tip: "Tempo: drag (Shift = fine), scroll for 0.05% steps, double-click to ease back to 0%";
                     moved(v) => { root.set(1 + v); }
                     reset => {

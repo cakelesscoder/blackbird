@@ -67,6 +67,23 @@ component Tick inherits Rectangle {
     }
 }
 
+// A round colour to pick (VU meter lamps and needles). `follow`: an "A" instead of a colour.
+component Swatch inherits Rectangle {
+    in property <color> tint;
+    in property <bool> on;
+    in property <bool> follow;
+    in property <string> tip;
+    callback clicked();
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.follow ? Theme.glass-2 : root.tint;
+    border-width: 2px;
+    border-color: root.on ? Theme.text : Theme.border;
+    if root.follow: Text { text: "A"; color: Theme.text-dim; font-size: Theme.fs-tiny; font-weight: 700; }
+    TipArea { text: root.tip; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 component PopSlider inherits VerticalLayout {
     in property <string> label;
     in property <string> shown;
@@ -105,7 +122,10 @@ component VizPop inherits Rectangle {
     in property <bool> full;
     callback toggle-full();
     width: 340px;
-    height: lay.preferred-height;
+    // The room there is; taller settings scroll.
+    in property <length> max-height-here;
+    height: min(lay.preferred-height, root.max-height-here);
+    clip: true;
     background: Theme.panel-solid;
     border-radius: Theme.radius;
     border-width: 1px;
@@ -115,140 +135,206 @@ component VizPop inherits Rectangle {
     drop-shadow-offset-y: 10px;
     TouchArea { }
     pure function wrap-h(n: int, per: int) -> length { return Math.ceil(n / per) * 32px - 6px; }
-    lay := VerticalLayout {
-        padding: 14px;
-        spacing: 9px;
-        Text { text: "Visualiser"; font-weight: 700; color: Theme.text; }
-        Rectangle {
-            height: root.wrap-h(Viz.styles.length, 4);
-            for s[i] in Viz.styles: Chip {
-                x: mod(i, 4) * 78px;
-                y: Math.floor(i / 4) * 32px;
-                text: s.name;
-                acc: root.acc;
-                on: Viz.style == s.id;
-                clicked => { Viz.set-str("style", s.id); }
-            }
-        }
-        Sub { text: "CLASSIC (FULL SCREEN)"; }
-        Rectangle {
-            height: root.wrap-h(Viz.classic.length, 3);
-            for s[i] in Viz.classic: Chip {
-                x: mod(i, 3) * 104px;
-                y: Math.floor(i / 3) * 32px;
-                text: s.name;
-                acc: root.acc;
-                on: Viz.style == s.id;
-                clicked => { Viz.set-str("style", s.id); }
-            }
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            Btn {
-                small: true;
-                accent: root.full;
-                text: root.full ? "Exit full screen" : "Full screen";
-                tip: "F";
-                clicked => { root.toggle-full(); }
-            }
-            Text { text: "Cycle"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; horizontal-stretch: 1; horizontal-alignment: right; }
-            Seg {
-                mini: true;
-                options: [{ label: "Off" }, { label: "20 s" }, { label: "45 s" }, { label: "90 s" }];
-                current: Viz.cycle == 20 ? 1 : Viz.cycle == 45 ? 2 : Viz.cycle == 90 ? 3 : 0;
-                picked(i) => { Viz.set-num("cycle", [0, 20, 45, 90][i]); }
-            }
-        }
-        Text { text: "F: full screen · [ and ]: change style · Esc: back"; color: Theme.text-faint; font-size: Theme.fs-tiny; }
-        Sub { text: "COLOURS"; }
-        Seg {
-            mini: true;
-            options: [{ label: "Album art" }, { label: "Theme" }, { label: "Rainbow" }, { label: "Custom" }];
-            current: Viz.palette == "theme" ? 1 : Viz.palette == "rainbow" ? 2 : Viz.palette == "custom" ? 3 : 0;
-            picked(i) => { Viz.set-str("palette", ["art", "theme", "rainbow", "custom"][i]); }
-        }
-        if Viz.palette == "custom": HorizontalLayout {
-            spacing: 8px;
-            ColorWell { value: Viz.c1; picked(c) => { Viz.set-color("c1", c); } }
-            ColorWell { value: Viz.c2; picked(c) => { Viz.set-color("c2", c); } }
-            Rectangle { }
-        }
-        if Viz.style == "lava": Sub { text: "LAMP"; }
-        if Viz.style == "lava": HorizontalLayout {
-            spacing: 5px;
+    Flickable {
+        interactive: false;
+        viewport-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: root.width;
+            padding: 14px;
+            spacing: 9px;
+            Text { text: "Visualiser"; font-weight: 700; color: Theme.text; }
             Rectangle {
-                width: 26px;
-                height: 34px;
-                border-radius: 7px;
-                background: Theme.glass-2;
-                border-width: 2px;
-                border-color: Viz.lamp == "" ? Theme.text : Theme.border;
-                Text { text: "Aa"; color: Theme.text-dim; font-size: Theme.fs-tiny; }
-                TipArea { text: "Follow the colours above"; mouse-cursor: pointer; clicked => { Viz.set-str("lamp", ""); } }
+                height: root.wrap-h(Viz.styles.length, 4);
+                for s[i] in Viz.styles: Chip {
+                    x: mod(i, 4) * 78px;
+                    y: Math.floor(i / 4) * 32px;
+                    text: s.name;
+                    acc: root.acc;
+                    on: Viz.style == s.id;
+                    clicked => { Viz.set-str("style", s.id); }
+                }
             }
-            for l in Viz.lamps: Rectangle {
-                width: 26px;
-                height: 34px;
-                border-radius: 7px;
-                background: @linear-gradient(180deg, l.liquid.transparentize(0.47) 0%, l.liquid 100%);
-                border-width: 2px;
-                border-color: Viz.lamp == l.name ? Theme.text : Theme.border;
-                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: l.wax; }
-                TipArea { text: l.name + " (wax / liquid)"; mouse-cursor: pointer; clicked => { Viz.set-str("lamp", l.name); } }
+            Sub { text: "CLASSIC (FULL SCREEN)"; }
+            Rectangle {
+                height: root.wrap-h(Viz.classic.length, 3);
+                for s[i] in Viz.classic: Chip {
+                    x: mod(i, 3) * 104px;
+                    y: Math.floor(i / 3) * 32px;
+                    text: s.name;
+                    acc: root.acc;
+                    on: Viz.style == s.id;
+                    clicked => { Viz.set-str("style", s.id); }
+                }
             }
-        }
-        PopSlider {
-            label: "Sensitivity";
-            shown: Math.round(Viz.sensitivity * 100) + "%";
-            value: Viz.sensitivity;
-            minimum: 0.4;
-            maximum: 2.5;
-            step: 0.05;
-            acc: root.acc;
-            moved(v) => { Viz.set-num("sensitivity", v); }
-        }
-        PopSlider {
-            label: "Smoothing";
-            shown: Math.round(Viz.smoothing * 100) + "%";
-            value: Viz.smoothing;
-            minimum: 0;
-            maximum: 1;
-            step: 0.05;
-            acc: root.acc;
-            moved(v) => { Viz.set-num("smoothing", v); }
-        }
-        PopSlider {
-            label: "Detail";
-            shown: Viz.bands;
-            value: Viz.bands;
-            minimum: 16;
-            maximum: 128;
-            step: 4;
-            acc: root.acc;
-            moved(v) => { Viz.set-num("bands", v); }
-        }
-        HorizontalLayout {
-            spacing: 14px;
-            Tick { text: "Glow"; acc: root.acc; checked: Viz.glow; toggled(v) => { Viz.set-bool("glow", v); } }
-            Tick { text: "Peak caps"; acc: root.acc; checked: Viz.peaks; toggled(v) => { Viz.set-bool("peaks", v); } }
-            Rectangle { }
-        }
-        HorizontalLayout {
-            spacing: 14px;
-            Tick { text: "Cover pulses"; acc: root.acc; checked: Viz.pulse; toggled(v) => { Viz.set-bool("pulse", v); } }
-            Tick { text: "Spin record"; acc: root.acc; checked: Viz.spin; toggled(v) => { Viz.set-bool("spin", v); } }
-            Rectangle { }
-        }
-        Tick { text: "Lava lamp (experimental)"; acc: root.acc; checked: Viz.lava-on; toggled(v) => { Viz.set-bool("lava", v); } }
-        if Viz.lava-on: Text {
-            text: "Not very good yet: it can look jittery and flat. Adds Lava lamp to the classic styles.";
-            color: Theme.text-faint;
-            font-size: Theme.fs-tiny;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            alignment: start;
-            Btn { small: true; text: "Reset"; clicked => { Viz.reset(); } }
+            HorizontalLayout {
+                spacing: 8px;
+                Btn {
+                    small: true;
+                    accent: root.full;
+                    text: root.full ? "Exit full screen" : "Full screen";
+                    tip: "F";
+                    clicked => { root.toggle-full(); }
+                }
+                Text { text: "Cycle"; color: Theme.text-dim; font-size: Theme.fs-small; vertical-alignment: center; horizontal-stretch: 1; horizontal-alignment: right; }
+                Seg {
+                    mini: true;
+                    options: [{ label: "Off" }, { label: "20 s" }, { label: "45 s" }, { label: "90 s" }];
+                    current: Viz.cycle == 20 ? 1 : Viz.cycle == 45 ? 2 : Viz.cycle == 90 ? 3 : 0;
+                    picked(i) => { Viz.set-num("cycle", [0, 20, 45, 90][i]); }
+                }
+            }
+            Text { text: "F: full screen · [ and ]: change style · Esc: back"; color: Theme.text-faint; font-size: Theme.fs-tiny; }
+            if Viz.style == "vu": VerticalLayout {
+                spacing: 9px;
+                Sub { text: "GAUGE FACE"; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    for f in Viz.vu-faces: Rectangle {
+                        width: 39px;
+                        height: 28px;
+                        border-radius: 5px;
+                        background: f.col;
+                        border-width: 2px;
+                        border-color: Viz.vu-face == f.id ? Theme.text : Theme.border;
+                        Text { text: "VU"; color: f.ink; font-size: Theme.fs-tiny; font-weight: 700; }
+                        TipArea { text: f.name; mouse-cursor: pointer; clicked => { Viz.set-str("vu-face", f.id); } }
+                    }
+                }
+                Sub { text: "LIGHT"; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 7px;
+                    ColorWell { value: Viz.vu-light-col; tip: "Your own light"; picked(c) => { Viz.set-color("vu-light", c); } }
+                    Swatch { follow: true; on: Viz.vu-light == ""; tip: "Follow the colours below"; clicked => { Viz.set-str("vu-light", ""); } }
+                    for l in Viz.vu-lights: Swatch { tint: l.col; on: Viz.vu-light == l.id; tip: l.name; clicked => { Viz.set-str("vu-light", l.id); } }
+                }
+                PopSlider {
+                    label: "Brightness";
+                    shown: Math.round(Viz.vu-bright * 100) + "%";
+                    value: Viz.vu-bright;
+                    minimum: 0.3;
+                    maximum: 1.6;
+                    step: 0.05;
+                    acc: root.acc;
+                    moved(v) => { Viz.set-num("vu-bright", v); }
+                }
+                Sub { text: "NEEDLE"; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 7px;
+                    ColorWell { value: Viz.vu-needle-col; tip: "Your own needle"; picked(c) => { Viz.set-color("vu-needle", c); } }
+                    Swatch { follow: true; on: Viz.vu-needle == ""; tip: "Suits the face"; clicked => { Viz.set-str("vu-needle", ""); } }
+                    for n in Viz.vu-needles: Swatch { tint: n.col; on: Viz.vu-needle == n.id; tip: n.name; clicked => { Viz.set-str("vu-needle", n.id); } }
+                }
+                Seg {
+                    mini: true;
+                    options: [{ label: "Slim" }, { label: "Tapered" }, { label: "Spear" }];
+                    current: Viz.vu-shape == "taper" ? 1 : Viz.vu-shape == "spear" ? 2 : 0;
+                    picked(i) => { Viz.set-str("vu-shape", ["slim", "taper", "spear"][i]); }
+                }
+                PopSlider {
+                    label: "Bounce";
+                    shown: Math.round(Viz.vu-bounce * 100) + "%";
+                    value: Viz.vu-bounce;
+                    minimum: 0;
+                    maximum: 1;
+                    step: 0.05;
+                    acc: root.acc;
+                    moved(v) => { Viz.set-num("vu-bounce", v); }
+                }
+                Tick { text: "Peak lamp"; acc: root.acc; checked: Viz.vu-peak; toggled(v) => { Viz.set-bool("vu-peak", v); } }
+            }
+            if Viz.style != "vu" || Viz.vu-light == "": Sub { text: "COLOURS"; }
+            if Viz.style != "vu" || Viz.vu-light == "": Seg {
+                mini: true;
+                options: [{ label: "Album art" }, { label: "Theme" }, { label: "Rainbow" }, { label: "Custom" }];
+                current: Viz.palette == "theme" ? 1 : Viz.palette == "rainbow" ? 2 : Viz.palette == "custom" ? 3 : 0;
+                picked(i) => { Viz.set-str("palette", ["art", "theme", "rainbow", "custom"][i]); }
+            }
+            if Viz.palette == "custom" && (Viz.style != "vu" || Viz.vu-light == ""): HorizontalLayout {
+                spacing: 8px;
+                ColorWell { value: Viz.c1; picked(c) => { Viz.set-color("c1", c); } }
+                ColorWell { value: Viz.c2; picked(c) => { Viz.set-color("c2", c); } }
+                Rectangle { }
+            }
+            if Viz.style == "lava": Sub { text: "LAMP"; }
+            if Viz.style == "lava": HorizontalLayout {
+                spacing: 5px;
+                Rectangle {
+                    width: 26px;
+                    height: 34px;
+                    border-radius: 7px;
+                    background: Theme.glass-2;
+                    border-width: 2px;
+                    border-color: Viz.lamp == "" ? Theme.text : Theme.border;
+                    Text { text: "Aa"; color: Theme.text-dim; font-size: Theme.fs-tiny; }
+                    TipArea { text: "Follow the colours above"; mouse-cursor: pointer; clicked => { Viz.set-str("lamp", ""); } }
+                }
+                for l in Viz.lamps: Rectangle {
+                    width: 26px;
+                    height: 34px;
+                    border-radius: 7px;
+                    background: @linear-gradient(180deg, l.liquid.transparentize(0.47) 0%, l.liquid 100%);
+                    border-width: 2px;
+                    border-color: Viz.lamp == l.name ? Theme.text : Theme.border;
+                    Rectangle { width: 10px; height: 10px; border-radius: 5px; background: l.wax; }
+                    TipArea { text: l.name + " (wax / liquid)"; mouse-cursor: pointer; clicked => { Viz.set-str("lamp", l.name); } }
+                }
+            }
+            PopSlider {
+                label: "Sensitivity";
+                shown: Math.round(Viz.sensitivity * 100) + "%";
+                value: Viz.sensitivity;
+                minimum: 0.4;
+                maximum: 2.5;
+                step: 0.05;
+                acc: root.acc;
+                moved(v) => { Viz.set-num("sensitivity", v); }
+            }
+            if Viz.style != "vu": PopSlider {
+                label: "Smoothing";
+                shown: Math.round(Viz.smoothing * 100) + "%";
+                value: Viz.smoothing;
+                minimum: 0;
+                maximum: 1;
+                step: 0.05;
+                acc: root.acc;
+                moved(v) => { Viz.set-num("smoothing", v); }
+            }
+            if Viz.style != "vu": PopSlider {
+                label: "Detail";
+                shown: Viz.bands;
+                value: Viz.bands;
+                minimum: 16;
+                maximum: 128;
+                step: 4;
+                acc: root.acc;
+                moved(v) => { Viz.set-num("bands", v); }
+            }
+            if Viz.style != "vu": HorizontalLayout {
+                spacing: 14px;
+                Tick { text: "Glow"; acc: root.acc; checked: Viz.glow; toggled(v) => { Viz.set-bool("glow", v); } }
+                Tick { text: "Peak caps"; acc: root.acc; checked: Viz.peaks; toggled(v) => { Viz.set-bool("peaks", v); } }
+                Rectangle { }
+            }
+            if Viz.style != "vu": HorizontalLayout {
+                spacing: 14px;
+                Tick { text: "Cover pulses"; acc: root.acc; checked: Viz.pulse; toggled(v) => { Viz.set-bool("pulse", v); } }
+                Tick { text: "Spin record"; acc: root.acc; checked: Viz.spin; toggled(v) => { Viz.set-bool("spin", v); } }
+                Rectangle { }
+            }
+            Tick { text: "Lava lamp (experimental)"; acc: root.acc; checked: Viz.lava-on; toggled(v) => { Viz.set-bool("lava", v); } }
+            if Viz.lava-on: Text {
+                text: "Not very good yet: it can look jittery and flat. Adds Lava lamp to the classic styles.";
+                color: Theme.text-faint;
+                font-size: Theme.fs-tiny;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Btn { small: true; text: "Reset"; clicked => { Viz.reset(); } }
+            }
         }
     }
 }
@@ -1141,6 +1227,7 @@ export component FullscreenPlayer inherits Rectangle {
     if root.pop-open: VizPop {
         x: root.width - self.width - 18px;
         y: 60px;
+        max-height-here: root.height - 76px;
         acc: root.acc;
         full: root.full;
         toggle-full => { root.toggle-full(); }

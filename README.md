@@ -25,7 +25,7 @@ starts fast and stays light on memory.
 - Offline downloads: originals are saved under `~/Music/Blackbird/Artist/Album/` and played
   from disk afterwards.
 - Lyrics, synced where possible, in a full-screen player with visualisers: round and bar
-  styles around the cover, and classic full-screen ones (aurora, synthwave, tunnel,
+  styles around the cover, and classic full-screen ones (vintage VU meters, aurora, synthwave, tunnel,
   starfield, kaleidoscope and more) that cycle on their own if you like.
 - A 3D album shelf to flick through your records, and quality badges (Hi-Res, bit depth and
   sample rate) on every album and track.

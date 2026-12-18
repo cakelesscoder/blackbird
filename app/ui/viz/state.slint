@@ -13,6 +13,14 @@ export struct LampItem {
     liquid: color,
 }
 
+// A VU meter face, lamp or needle colour.
+export struct VuOption {
+    id: string,
+    name: string,
+    col: color,
+    ink: color,
+}
+
 export struct LyLine {
     text: string,
     // A pause between sung lines (drawn as dots).
@@ -39,6 +47,20 @@ export global Viz {
     in property <[VizStyleItem]> styles;
     in property <[VizStyleItem]> classic;
     in property <[LampItem]> lamps;
+    // VU meters: the face's id; colours as "#rrggbb" (light "": the colours in use, needle "":
+    // suits the face) and the colour that comes to; the needle's shape ("slim", "taper", "spear").
+    in property <[VuOption]> vu-faces;
+    in property <[VuOption]> vu-lights;
+    in property <[VuOption]> vu-needles;
+    in property <string> vu-face;
+    in property <string> vu-light;
+    in property <color> vu-light-col;
+    in property <string> vu-needle;
+    in property <color> vu-needle-col;
+    in property <string> vu-shape;
+    in property <float> vu-bright: 1;
+    in property <float> vu-bounce: 0.5;
+    in property <bool> vu-peak;
     // A classic style (always full screen).
     in property <bool> is-classic;
     // Round styles centred on the cover.

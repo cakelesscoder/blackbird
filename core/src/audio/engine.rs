@@ -243,13 +243,15 @@ impl Deck {
         self.ks_frac = 0.0;
     }
 
-    /// One key-locked output frame: read source at native pitch, stretch to tempo.
+    /// One key-locked output frame: read source at native pitch, stretch to tempo. A pitch bend
+    /// isn't locked: the source is read that much faster or slower, so it's heard in the pitch.
     #[inline(always)]
     fn keylock_frame(&mut self, out_rate: f64) -> (f32, f32) {
         if self.ks_pos >= self.ks_len {
             let rate = self.rate();
-            let native = self.src_rate() / out_rate;
-            let want = KS_BLOCK as f64 * rate + self.ks_frac;
+            let bend = if self.nudge == 0.0 { 1.0 } else { ((self.tempo + self.nudge) / self.tempo.max(0.01)).clamp(0.5, 2.0) };
+            let native = self.src_rate() / out_rate * bend;
+            let want = KS_BLOCK as f64 * rate / bend + self.ks_frac;
             let n_in = (want.floor() as usize).min(self.ks_in.len() / 2 - 1).max(1);
             self.ks_frac = want - n_in as f64;
             for k in 0..n_in {
@@ -547,8 +549,8 @@ pub struct Engine {
     pub local_mute: bool,
     pub rec_frames: u64,
     pub rec_dropped: u64,
-    /// Recent master output (mono) for the visualiser.
-    viz: Box<[f32; VIZ_N]>,
+    /// Recent master output (left, right) for the visualiser.
+    viz: Box<[(f32, f32); VIZ_N]>,
     viz_pos: usize,
     smooth_k: f32,
     meter_decay: f32,
@@ -615,7 +617,7 @@ impl Engine {
             local_mute: false,
             rec_frames: 0,
             rec_dropped: 0,
-            viz: Box::new([0.0; VIZ_N]),
+            viz: Box::new([(0.0, 0.0); VIZ_N]),
             viz_pos: 0,
             smooth_k: 1.0 - (-1.0 / (0.008 * fs)).exp(),
             meter_decay: (-1.0 / (0.25 * fs)).exp(),
@@ -1986,7 +1988,7 @@ impl Engine {
             let mix = if self.master_eq.active() { self.master_eq.process(mix.0, mix.1) } else { mix };
             let mix = self.limiter.process(mix.0, mix.1);
             // Visualiser taps the mix before master volume, so it moves even when you're quiet.
-            self.viz[self.viz_pos] = (mix.0 + mix.1) * 0.5;
+            self.viz[self.viz_pos] = mix;
             self.viz_pos = (self.viz_pos + 1) % VIZ_N;
             if let Some(bc) = self.broadcast.as_mut() {
                 if bc.slots() >= 2 {
@@ -2027,11 +2029,24 @@ impl Engine {
         }
     }
 
-    /// The last VIZ_N output samples, oldest first.
+    /// The last VIZ_N output samples in mono, oldest first.
     pub fn viz_samples(&self, out: &mut [f32; VIZ_N]) {
         let (a, b) = self.viz.split_at(self.viz_pos);
-        out[..b.len()].copy_from_slice(b);
-        out[b.len()..].copy_from_slice(a);
+        for (o, (l, r)) in out.iter_mut().zip(b.iter().chain(a)) {
+            *o = (l + r) * 0.5;
+        }
+    }
+
+    /// Each channel's level over the last VIZ_N output samples: (mean of |sample|, peak).
+    pub fn viz_levels(&self) -> [(f32, f32); 2] {
+        let mut out = [(0f32, 0f32); 2];
+        for &(l, r) in self.viz.iter() {
+            for (o, x) in out.iter_mut().zip([l.abs(), r.abs()]) {
+                o.0 += x;
+                o.1 = o.1.max(x);
+            }
+        }
+        out.map(|(sum, peak)| (sum / VIZ_N as f32, peak))
     }
 
     pub fn snapshot(&self) -> EngineSnapshot {
@@ -2861,6 +2876,28 @@ mod tests {
         let lag = ((d.ks_latency + d.ks_len - d.ks_pos) as f64 * 1.1 - d.ks_frac) / sr as f64;
         let p = e.decks[0].pos_secs();
         assert!((p - (read - lag)).abs() < 1e-9 && lag > 0.0 && lag < 0.25, "audible {p}, lag {lag}");
+    }
+
+    #[test]
+    fn bend_moves_the_pitch_with_key_lock_on() {
+        // 440 Hz, key lock on, bent 5 % up: about 462 Hz, and 5 % faster through the track.
+        let sr = 48000u32;
+        let n = 20 * sr as usize;
+        let tb = TrackBuffer::new(sr, n, n, Arc::new(AtomicBool::new(false)));
+        let v: Vec<i16> = (0..n).flat_map(|i| { let s = ((i as f64 * std::f64::consts::TAU * 440.0 / sr as f64).sin() * 12000.0) as i16; [s, s] }).collect();
+        tb.push(&v);
+        tb.finish();
+        let mut e = Engine::new(sr);
+        e.load(0, Arc::new(tb), 1);
+        e.set_keylock(0, Some(Box::new(signalsmith_stretch::Stretch::preset_default(2, sr))));
+        e.play(0);
+        e.set_param(0, "nudge", 0.05);
+        let out = run(&mut e, 3.0);
+        let tail: Vec<f32> = out.chunks(2).skip(2 * sr as usize).map(|f| f[0]).collect();
+        let crossings = tail.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
+        assert!((crossings as f64 - 462.0).abs() < 8.0, "pitch: {crossings} Hz");
+        let read = e.decks[0].pos / sr as f64;
+        assert!((read - 3.15).abs() < 0.03, "tempo: read {read}s after 3 s");
     }
 
     #[test]

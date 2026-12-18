@@ -26,7 +26,7 @@ use blackbird_core::commands as cmd;
 use super::util::{hex, model, s};
 use crate::bridge::shell::{app, cover_then, spawn};
 use crate::ctx::Ctx;
-use crate::{AppWindow, LampItem, LyLine, Theme, Ui, Viz, VizStyleItem, Win};
+use crate::{AppWindow, LampItem, LyLine, Theme, Ui, Viz, VizStyleItem, VuOption, Win};
 
 /// The visualiser settings, saved as "blackbird-viz-cfg" (the old interface's key and shape).
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -48,6 +48,15 @@ struct Cfg {
     lamp: String,
     /// The lava lamp is offered (an experiment, off unless ticked).
     lava: bool,
+    // VU meters: the face's id, colours as "#rrggbb" (light "": the colours in use; needle "":
+    // whatever suits the face), and the needle's shape ("slim", "taper", "spear").
+    vu_face: String,
+    vu_light: String,
+    vu_needle: String,
+    vu_shape: String,
+    vu_bright: f32,
+    vu_bounce: f32,
+    vu_peak: bool,
 }
 
 impl Default for Cfg {
@@ -68,6 +77,13 @@ impl Default for Cfg {
             cycle: 0,
             lamp: String::new(),
             lava: false,
+            vu_face: "cream".into(),
+            vu_light: "#ffb45e".into(),
+            vu_needle: String::new(),
+            vu_shape: "slim".into(),
+            vu_bright: 1.0,
+            vu_bounce: 0.5,
+            vu_peak: true,
         }
     }
 }
@@ -152,6 +168,27 @@ fn load_cfg() -> Cfg {
     c
 }
 
+/// The VU meters as set up.
+fn vu_look(c: &Cfg, ca: [f32; 3]) -> viz::vu::Look {
+    let f = viz::vu::FACES.iter().find(|f| f.0 == c.vu_face).unwrap_or(&viz::vu::FACES[0]);
+    let ink = viz::hex(f.3);
+    viz::vu::Look {
+        paper: viz::hex(f.2),
+        ink,
+        red: viz::hex(f.4),
+        light: if c.vu_light.is_empty() { ca } else { viz::hex(&c.vu_light) },
+        bright: c.vu_bright.clamp(0.3, 1.6),
+        needle: if c.vu_needle.is_empty() { ink } else { viz::hex(&c.vu_needle) },
+        shape: match c.vu_shape.as_str() {
+            "taper" => 1,
+            "spear" => 2,
+            _ => 0,
+        },
+        bounce: c.vu_bounce,
+        peak_lamp: c.vu_peak,
+    }
+}
+
 fn rgb(c: slint::Color) -> [f32; 3] {
     [c.red() as f32, c.green() as f32, c.blue() as f32]
 }
@@ -202,6 +239,15 @@ fn show_cfg() {
     }
     v.set_lava(c.style == "lava");
     v.set_lava_on(c.lava);
+    v.set_vu_face(c.vu_face.as_str().into());
+    v.set_vu_light(c.vu_light.as_str().into());
+    v.set_vu_light_col(if c.vu_light.is_empty() { col(a) } else { super::util::color(&c.vu_light).unwrap_or_default() });
+    v.set_vu_needle(c.vu_needle.as_str().into());
+    v.set_vu_needle_col(col(vu_look(&c, a).needle));
+    v.set_vu_shape(c.vu_shape.as_str().into());
+    v.set_vu_bright(c.vu_bright);
+    v.set_vu_bounce(c.vu_bounce);
+    v.set_vu_peak(c.vu_peak);
     v.set_classic(model(viz::CLASSIC.iter().filter(|(id, _)| c.lava || *id != "lava").map(|(id, n)| VizStyleItem { id: (*id).into(), name: (*n).into() }).collect()));
     apply_accent();
     window_fullscreen();
@@ -301,16 +347,24 @@ fn tick() {
     let ui = a.ui();
     let scale = ui.window().scale_factor();
     // The sound: the last samples of the master output, read straight from the engine.
-    let (live, rate) = if DEMO.with(|d| d.get()) {
-        with(|s| demo_signal(&mut s.buf, (Instant::now() - s.start).as_secs_f32()));
-        (true, 48000)
+    let (live, rate, levels) = if DEMO.with(|d| d.get()) {
+        let levels = with(|s| {
+            let t = (Instant::now() - s.start).as_secs_f32();
+            demo_signal(&mut s.buf, t);
+            let mean = s.buf.iter().map(|x| x.abs()).sum::<f32>() / VIZ_N as f32;
+            let peak = s.buf.iter().fold(0f32, |m, x| m.max(x.abs()));
+            // The right channel a little different, as in a real mix.
+            let k = 0.85 + 0.2 * (t * 1.7).sin();
+            [(mean, peak), (mean * k, peak * k)]
+        });
+        (true, 48000, levels)
     } else {
         let e = a.core().engine.lock();
         let live = e.decks.iter().any(|d| d.playing && d.track.is_some());
         if live {
             with(|s| e.viz_samples(&mut s.buf));
         }
-        (live, e.out_rate)
+        (live, e.out_rate, if live { e.viz_levels() } else { [(0.0, 0.0); 2] })
     };
     let bg = rgb(ui.global::<Theme>().get_bg());
     let (ca, cb) = colors();
@@ -329,9 +383,10 @@ fn tick() {
         } else {
             (Vec::new(), Vec::new())
         };
-        let inp = viz::Input { spec: &spec, wave: &wave, live, now: t, dt };
+        let inp = viz::Input { spec: &spec, wave: &wave, levels, live, now: t, dt };
         let c = &s.cfg;
         let rainbow = c.palette == "rainbow";
+        let vu = vu_look(c, ca);
         let lamp = viz::LAMPS.iter().find(|l| l.0 == c.lamp).map(|l| (viz::hex(l.1), viz::hex(l.2)));
         let mut drew = false;
         if want_np {
@@ -358,6 +413,7 @@ fn tick() {
                 peaks: c.peaks,
                 glow: c.glow,
                 lamp,
+                vu,
                 inner: if full { 0.16 } else if centred { 0.27 } else { 0.32 },
                 anchor,
                 fade_top: !full && !centred,
@@ -404,6 +460,7 @@ fn tick() {
                     peaks: false,
                     glow: false,
                     lamp: None,
+                    vu,
                     inner: 0.3,
                     anchor: None,
                     fade_top: true,
@@ -434,6 +491,7 @@ fn tick() {
                 peaks: c.peaks,
                 glow: false,
                 lamp: None,
+                vu,
                 inner: 0.3,
                 anchor: None,
                 fade_top: false,
@@ -848,6 +906,10 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     v.set_lamps(model(
         viz::LAMPS.iter().map(|(n, w, l)| LampItem { name: (*n).into(), wax: super::util::color(w).unwrap_or_default(), liquid: super::util::color(l).unwrap_or_default() }).collect(),
     ));
+    v.set_vu_faces(model(viz::vu::FACES.iter().map(|f| VuOption { id: f.0.into(), name: f.1.into(), col: super::util::color(f.2).unwrap_or_default(), ink: super::util::color(f.3).unwrap_or_default() }).collect()));
+    let swatches = |l: &[(&str, &str)]| model(l.iter().map(|(c, n)| VuOption { id: (*c).into(), name: (*n).into(), col: super::util::color(c).unwrap_or_default(), ink: Default::default() }).collect());
+    v.set_vu_lights(swatches(&viz::vu::LIGHTS));
+    v.set_vu_needles(swatches(&viz::vu::NEEDLES));
     v.set_side(crate::prefs::get("blackbird-np-side").unwrap_or_else(|| "lyrics".into()).into());
     show_cfg();
 
@@ -867,6 +929,10 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
             }
             "palette" => s.cfg.palette = val.to_string(),
             "lamp" => s.cfg.lamp = val.to_string(),
+            "vu-face" => s.cfg.vu_face = val.to_string(),
+            "vu-light" => s.cfg.vu_light = val.to_string(),
+            "vu-needle" => s.cfg.vu_needle = val.to_string(),
+            "vu-shape" => s.cfg.vu_shape = val.to_string(),
             _ => {}
         });
         save_cfg();
@@ -878,6 +944,8 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
             "cycle" => s.cfg.cycle = val.round().max(0.0) as u32,
             "sensitivity" => s.cfg.sensitivity = val.clamp(0.4, 2.5),
             "smoothing" => s.cfg.smoothing = val.clamp(0.0, 1.0),
+            "vu-bright" => s.cfg.vu_bright = val.clamp(0.3, 1.6),
+            "vu-bounce" => s.cfg.vu_bounce = val.clamp(0.0, 1.0),
             _ => {}
         });
         save_cfg();
@@ -890,6 +958,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
             "pulse" => s.cfg.pulse = val,
             "spin" => s.cfg.spin = val,
             "full" => s.cfg.full = val,
+            "vu-peak" => s.cfg.vu_peak = val,
             "lava" => {
                 s.cfg.lava = val;
                 if !val && s.cfg.style == "lava" {
@@ -903,10 +972,11 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     });
     v.on_set_color(|k, c| {
         with(|s| {
-            if k == "c2" {
-                s.cfg.c2 = hex(c);
-            } else {
-                s.cfg.c1 = hex(c);
+            match k.as_str() {
+                "c2" => s.cfg.c2 = hex(c),
+                "vu-light" => s.cfg.vu_light = hex(c),
+                "vu-needle" => s.cfg.vu_needle = hex(c),
+                _ => s.cfg.c1 = hex(c),
             }
         });
         save_cfg();
