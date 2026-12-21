@@ -982,6 +982,7 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
             ly_loading: false,
         })
     });
+    install_cast_painter();
     let v = ui.global::<Viz>();
     v.set_ambient(ambient);
     v.set_styles(model(viz::STYLES.iter().map(|(id, n)| VizStyleItem { id: (*id).into(), name: (*n).into() }).collect()));
@@ -1198,4 +1199,115 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         lyrics_load(true);
     });
     v.on_ly_reload(|| lyrics_load(true));
+}
+
+// ---------------- the visualiser on TVs ----------------
+
+/// The TV's visualiser settings: the full-screen visualiser's, taken on the UI thread (where
+/// they live) and refreshed twice a second while casting.
+static CAST_CFG: std::sync::Mutex<Option<viz::Cfg>> = std::sync::Mutex::new(None);
+
+fn publish_cast_cfg() {
+    let ui = app().ui();
+    let bg = rgb(ui.global::<Theme>().get_bg());
+    let (ca, cb) = colors();
+    let c = with(|s| s.cfg.clone());
+    let classic = viz::is_classic(&c.style);
+    let cfg = viz::Cfg {
+        style: c.style.clone(),
+        rainbow: c.palette == "rainbow",
+        ca,
+        cb,
+        bg,
+        bands: (if classic { c.bands } else { (c.bands as f32 * 1.5).round() as u32 }) as usize,
+        sensitivity: c.sensitivity,
+        smoothing: c.smoothing,
+        peaks: c.peaks,
+        glow: c.glow,
+        lamp: viz::LAMPS.iter().find(|l| l.0 == c.lamp).map(|l| (viz::hex(l.1), viz::hex(l.2))),
+        vu: vu_look(&c, ca),
+        inner: 0.16,
+        anchor: None,
+        fade_top: false,
+        opacity: 1.0,
+        // Stretched a little onto the 1280 × 720 picture: the encoder runs alongside.
+        budget: 0.5e6,
+    };
+    *CAST_CFG.lock().unwrap() = Some(cfg);
+}
+
+fn to_pixmap(b: SharedPixelBuffer<Rgba8Pixel>) -> Option<tiny_skia::Pixmap> {
+    if b.width() <= 1 {
+        return None;
+    }
+    tiny_skia::Pixmap::from_vec(b.as_bytes().to_vec(), tiny_skia::IntSize::from_wh(b.width(), b.height())?)
+}
+
+/// Draws the visualiser into the cast video's frames (on the cast thread).
+struct CastPainter {
+    viz: viz::Viz,
+    main: Option<tiny_skia::Pixmap>,
+    glow: Option<tiny_skia::Pixmap>,
+    lava: Option<viz::LavaBg>,
+    asked: Option<Instant>,
+    start: Instant,
+}
+
+impl blackbird_core::castvideo::Painter for CastPainter {
+    fn paint(&mut self, rgba: &mut [u8], w: u32, h: u32, s: &blackbird_core::castvideo::Sound) -> bool {
+        use tiny_skia::{FilterQuality, GradientStop, LinearGradient, Paint, PixmapPaint, Point, RadialGradient, Rect, SpreadMode, Transform};
+        if self.asked.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+            self.asked = Some(Instant::now());
+            let _ = slint::invoke_from_event_loop(publish_cast_cfg);
+        }
+        let Some(cfg) = CAST_CFG.lock().unwrap().clone() else { return false };
+        let wave = scope(s.samples);
+        let inp = viz::Input { spec: s.spec, wave: &wave, levels: s.levels, live: s.live, now: self.start.elapsed().as_secs_f32(), dt: s.dt };
+        let f = self.viz.frame(&cfg, &inp, w, h, 1.0);
+        // As on screen: a frame that drew replaces the last (and its glow); None keeps it.
+        if f.main.is_some() || f.lava.is_some() {
+            self.glow = f.glow.and_then(to_pixmap);
+            self.lava = f.lava;
+        }
+        if let Some(m) = f.main {
+            self.main = to_pixmap(m);
+        }
+        let Some(mut px) = tiny_skia::PixmapMut::from_bytes(rgba, w, h) else { return false };
+        let (fw, fh) = (w as f32, h as f32);
+        let c = |c: [f32; 3], a: f32| tiny_skia::Color::from_rgba8(c[0] as u8, c[1] as u8, c[2] as u8, (a * 255.0) as u8);
+        if let Some(l) = &self.lava {
+            let stops = vec![GradientStop::new(0.0, c(l.top, 1.0)), GradientStop::new(0.6, c(l.mid, 1.0)), GradientStop::new(1.0, c(l.bottom, 1.0))];
+            if let (Some(g), Some(r)) = (LinearGradient::new(Point::from_xy(0.0, 0.0), Point::from_xy(0.0, fh), stops, SpreadMode::Pad, Transform::identity()), Rect::from_xywh(0.0, 0.0, fw, fh)) {
+                px.fill_rect(r, &Paint { shader: g, ..Default::default() }, Transform::identity(), None);
+            }
+            let bulb = [l.bulb[0], l.bulb[1], l.bulb[2]];
+            let rad = fh * (1.4 + self.viz.bass() * 0.4) / 2.0;
+            let (cx, cy) = (fw / 2.0, fh * 1.05);
+            if let (Some(g), Some(r)) = (
+                RadialGradient::new(Point::from_xy(cx, cy), Point::from_xy(cx, cy), rad * 0.7, vec![GradientStop::new(0.0, c(bulb, l.bulb[3])), GradientStop::new(1.0, c(bulb, 0.0))], SpreadMode::Pad, Transform::identity()),
+                Rect::from_xywh(0.0, 0.0, fw, fh),
+            ) {
+                px.fill_rect(r, &Paint { shader: g, ..Default::default() }, Transform::identity(), None);
+            }
+        }
+        let mut layer = |p: &tiny_skia::Pixmap, opacity: f32| {
+            let t = Transform::from_scale(fw / p.width() as f32, fh / p.height() as f32);
+            px.draw_pixmap(0, 0, p.as_ref(), &PixmapPaint { opacity, quality: FilterQuality::Bilinear, ..Default::default() }, t, None);
+        };
+        if cfg.glow && self.lava.is_none() {
+            if let Some(g) = &self.glow {
+                layer(g, 0.9);
+            }
+        }
+        if let Some(m) = &self.main {
+            layer(m, 1.0);
+        }
+        true
+    }
+}
+
+/// TVs can show the visualiser (Sharing → "On TVs: Visualiser").
+fn install_cast_painter() {
+    // The settings arrive with its first frame (taken on the UI thread).
+    blackbird_core::castvideo::set_painter(|| Box::new(CastPainter { viz: viz::Viz::new(), main: None, glow: None, lava: None, asked: None, start: Instant::now() }));
 }

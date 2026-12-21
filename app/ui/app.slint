@@ -15,9 +15,9 @@ import { Ui, Login, PanelSlot, NavItem, NavPlaylist } from "shell/state.slint";
 import { Player, MiniDeck } from "player/state.slint";
 import { Queue, QueueRow, ArtistCount } from "queue/state.slint";
 import { Lib, TrackRow, Home, Albums, Songs, Artists, ArtistRowData, ArtistItem, Detail, Disco, DiscoBlock, Playlists, Favorites, Search, Genres, GenreChip, GenreFamily, Eras, EraBar, EraDecade, EraMonth, EraCover, Local } from "library/state.slint";
-import { Menu, MenuEntry, Toasts, ToastData, Prompt, Dnd, KeyFocus } from "widgets/services.slint";
+import { Menu, MenuEntry, Toasts, ToastData, Prompt, Dnd, KeyFocus, Typing } from "widgets/services.slint";
 import { CardData } from "widgets/media.slint";
-export { Ui, Login, PanelSlot, NavItem, NavPlaylist, Player, MiniDeck, Queue, QueueRow, ArtistCount, Lib, TrackRow, Home, Albums, Songs, Artists, ArtistRowData, ArtistItem, Detail, Disco, DiscoBlock, Playlists, Favorites, Search, Genres, GenreChip, GenreFamily, Eras, EraBar, EraDecade, EraMonth, EraCover, Local, Menu, MenuEntry, Toasts, ToastData, Prompt, Dnd, KeyFocus, CardData }
+export { Ui, Login, PanelSlot, NavItem, NavPlaylist, Player, MiniDeck, Queue, QueueRow, ArtistCount, Lib, TrackRow, Home, Albums, Songs, Artists, ArtistRowData, ArtistItem, Detail, Disco, DiscoBlock, Playlists, Favorites, Search, Genres, GenreChip, GenreFamily, Eras, EraBar, EraDecade, EraMonth, EraCover, Local, Menu, MenuEntry, Toasts, ToastData, Prompt, Dnd, KeyFocus, Typing, CardData }
 import { Settings, StemModelRow, UndoRow, NoteLine, PresetSwatch } from "settings/state.slint";
 import { Midi, MidiDevice, MidiRow } from "midi/midi.slint";
 import { Integ } from "integrations/integrations.slint";
@@ -41,5 +41,8 @@ export component AppWindow inherits Window {
     background: Theme.window-bg;
     default-font-family: "Noto Sans";
     default-font-size: Theme.fs;
-    Shell {}
+    shell := Shell {}
+    public function release-keys() {
+        shell.release-keys();
+    }
 }

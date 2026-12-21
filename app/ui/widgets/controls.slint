@@ -4,7 +4,7 @@
 
 import { Theme } from "../theme.slint";
 import { Icon } from "icons.slint";
-import { Tip } from "services.slint";
+import { Tip, Typing } from "services.slint";
 
 // Content of a tooltip (`Tooltip { TipBox { text: …; } }`): nothing shows when the text is empty.
 export component TipBox inherits Rectangle {
@@ -606,6 +606,9 @@ export component Input inherits Rectangle {
     changed has-focus => {
         if self.has-focus {
             root.focused();
+            Typing.took(ti.absolute-position.x, ti.absolute-position.y, ti.width, ti.height);
+        } else {
+            Typing.left(ti.absolute-position.x, ti.absolute-position.y);
         }
     }
     HorizontalLayout {

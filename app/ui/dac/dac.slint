@@ -5,6 +5,7 @@ import { Icon } from "../widgets/icons.slint";
 import { Btn, TextBtn, Input, Select, ScrollArea, Note, Spinner, TipArea } from "../widgets/controls.slint";
 import { SetCard, SetRow, SetNote, Callout, CodeLine, Clipboard } from "../settings/parts.slint";
 import { Dac, DacBand } from "state.slint";
+import { Typing } from "../widgets/services.slint";
 
 export { Dac }
 
@@ -388,6 +389,13 @@ component Editor inherits VerticalLayout {
                 height: parent.height - 16px;
                 text: Dac.import-text;
                 edited => { Dac.import-text = self.text; }
+                changed has-focus => {
+                    if self.has-focus {
+                        Typing.took(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                    } else {
+                        Typing.left(self.absolute-position.x, self.absolute-position.y);
+                    }
+                }
                 font-family: "Noto Sans Mono";
                 font-size: Theme.fs-small;
                 color: Theme.text;

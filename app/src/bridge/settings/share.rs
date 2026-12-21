@@ -89,10 +89,10 @@ fn cast_status() -> Value {
 }
 
 fn cast_show(st: &Value) {
-    let (want_video, smooth) = {
+    let (want_video, smooth, cast_viz) = {
         let a = app();
         let p = a.core().player.lock();
-        (p.settings.cast_video, p.settings.cast_smooth)
+        (p.settings.cast_video, p.settings.cast_smooth, p.settings.cast_viz)
     };
     let state = sv(st, "state");
     let dev = st.get("device").filter(|d| !d.is_null()).cloned();
@@ -137,6 +137,7 @@ fn cast_show(st: &Value) {
         s.set_mute_local(crate::prefs::get_or("blackbird-cast-mute", "on") != "off");
         s.set_smooth(smooth);
         s.set_video(want_video);
+        s.set_cast_viz(cast_viz);
         s.set_note(if note.is_empty() { String::new() } else if video { note } else { format!("Sound only: {note}") }.into());
         s.set_last_error(if state == "error" { sv(st, "error") } else { String::new() }.into());
     });
@@ -267,6 +268,10 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     s.on_set_smooth(|on| {
         cmd::set_cast_smooth(app().core(), on);
         g(|s| s.set_smooth(on));
+    });
+    s.on_set_cast_viz(|on| {
+        cmd::set_cast_viz(app().core(), on);
+        g(|s| s.set_cast_viz(on));
     });
     s.on_set_video(|on| {
         cmd::set_cast_video(app().core(), on);

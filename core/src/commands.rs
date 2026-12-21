@@ -869,6 +869,10 @@ pub fn set_cast_video(core: S<'_>, on: bool) {
     core.set_cast_video(on)
 }
 
+pub fn set_cast_viz(core: S<'_>, on: bool) {
+    core.set_cast_viz(on)
+}
+
 pub fn set_cast_smooth(core: S<'_>, on: bool) {
     core.set_cast_smooth(on)
 }

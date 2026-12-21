@@ -181,6 +181,8 @@ pub struct Settings {
     /// (it re-buffers, cutting off transitions it hasn't played yet).
     /// Cast a now-playing video to TVs (sound only to speakers).
     pub cast_video: bool,
+    /// TV video shows the visualiser (the full-screen one's look) instead of the now-playing page.
+    pub cast_viz: bool,
     /// DJ mode: separate stems for every track that lands on a deck, in the background.
     pub stems_auto: bool,
     /// Separations to run side by side: 0 = automatic (one in the background, two for ones
@@ -236,6 +238,6 @@ impl Default for EqSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true, radio: true, cast_video: true, share_on: false, cast_smooth: false, stems_auto: false, stems_parallel: 0, stems_model: "auto".into(), mix_play: "varied".into(), mix_stems: true, mix_live: true, use_gpu: true, mix_cue: 0, stream_quality: "auto".into(), download_quality: "original".into(), offline_mode: false, hires_out: false }
+        Self { crossfade: 0.0, sync_mix: true, volume: 0.9, repeat: "off".into(), dj_mode: false, eq: EqSettings::default(), other_media: "pause".into(), pause_others: true, inhibit_idle: true, normalize: "track".into(), restore_tempo: true, radio: true, cast_video: true, cast_viz: false, share_on: false, cast_smooth: false, stems_auto: false, stems_parallel: 0, stems_model: "auto".into(), mix_play: "varied".into(), mix_stems: true, mix_live: true, use_gpu: true, mix_cue: 0, stream_quality: "auto".into(), download_quality: "original".into(), offline_mode: false, hires_out: false }
     }
 }

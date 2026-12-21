@@ -2132,6 +2132,13 @@ impl Core {
         }
     }
 
+    /// What TVs are shown: the visualiser or the now-playing page (switches live).
+    pub fn set_cast_viz(&self, on: bool) {
+        self.player.lock().settings.cast_viz = on;
+        self.save_settings();
+        self.emit_player();
+    }
+
     pub fn set_cast_video(&self, on: bool) {
         self.player.lock().settings.cast_video = on;
         crate::cast::set_video(self, on);

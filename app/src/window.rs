@@ -8,7 +8,7 @@ use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::ComponentHandle;
 
 use crate::ctx::Ctx;
-use crate::{AppWindow, Win};
+use crate::{AppWindow, Typing, Win};
 
 pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     let weak = ui.as_weak();
@@ -29,10 +29,29 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
         }
     });
     let weak = ui.as_weak();
+    // Where the pointer is (logical pixels), for clicks outside a text box.
+    let cursor = std::cell::Cell::new((0f32, 0f32));
     ui.window().on_winit_window_event(move |win, ev| {
         let Some(ui) = weak.upgrade() else { return EventResult::Propagate };
         let g = ui.global::<Win>();
         match ev {
+            winit::event::WindowEvent::CursorMoved { position, .. } => {
+                let s = win.scale_factor();
+                cursor.set((position.x as f32 / s, position.y as f32 / s));
+            }
+            // Clicking away from the box being typed in gives the keyboard back to the window
+            // (Slint keeps it in the box otherwise, and Space, arrows etc. stop working).
+            winit::event::WindowEvent::MouseInput { state: winit::event::ElementState::Pressed, .. } => {
+                let t = ui.global::<Typing>();
+                if t.get_active() {
+                    let (x, y) = cursor.get();
+                    let inside = x >= t.get_x() && x <= t.get_x() + t.get_w() && y >= t.get_y() && y <= t.get_y() + t.get_h();
+                    if !inside {
+                        t.set_active(false);
+                        ui.invoke_release_keys();
+                    }
+                }
+            }
             winit::event::WindowEvent::Occluded(o) => set_visible(&g, !o),
             winit::event::WindowEvent::Focused(f) => {
                 g.set_focused(*f);

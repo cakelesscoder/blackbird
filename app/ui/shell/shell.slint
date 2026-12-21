@@ -677,6 +677,10 @@ component Main inherits Rectangle {
 }
 
 export component Shell inherits Rectangle {
+    // A click outside the text box being typed in (window.rs): the window takes the keyboard.
+    public function release-keys() {
+        fs.focus();
+    }
     property <bool> rail: Ui.left.length == 1 && Ui.left[0].id == "nav" && (Ui.nav-mode == "rail" || (Ui.nav-mode == "auto" && root.width < 1000px));
     property <string> route-key: Nav.route + "|" + Nav.param;
     changed route-key => {

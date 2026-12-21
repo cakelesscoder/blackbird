@@ -104,6 +104,29 @@ export global KeyFocus {
     }
 }
 
+// The text box that has the keyboard (its rectangle in window coordinates): a click anywhere
+// else gives the keyboard back to the window (window.rs), so shortcuts work again.
+export global Typing {
+    in-out property <bool> active;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <length> w;
+    in-out property <length> h;
+    public function took(x: length, y: length, w: length, h: length) {
+        self.x = x;
+        self.y = y;
+        self.w = w;
+        self.h = h;
+        self.active = true;
+    }
+    // Only the box that took it clears it (focus moving between boxes reports both).
+    public function left(x: length, y: length) {
+        if self.x == x && self.y == y {
+            self.active = false;
+        }
+    }
+}
+
 // One tooltip for the whole window (cheaper than a popup per control): controls call `show`
 // when hovered and `hide` when left; the overlay shows it after a short delay.
 export global Tip {

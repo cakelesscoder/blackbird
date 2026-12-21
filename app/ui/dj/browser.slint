@@ -6,7 +6,7 @@ import { ListView } from "std-widgets.slint";
 import { Dj, DjRow } from "state.slint";
 import { Seg, DeckChip } from "controls.slint";
 import { KeyChip } from "../widgets/media.slint";
-import { Dnd } from "../widgets/services.slint";
+import { Dnd, Typing } from "../widgets/services.slint";
 import { HoverTip, Link } from "../widgets/controls.slint";
 import { Lib } from "../library/state.slint";
 import { QueueList } from "../queue/queue.slint";
@@ -248,6 +248,13 @@ export component Browser inherits Rectangle {
                     font-size: Theme.fs-small;
                     vertical-alignment: center;
                     single-line: true;
+                    changed has-focus => {
+                        if self.has-focus {
+                            Typing.took(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                        } else {
+                            Typing.left(self.absolute-position.x, self.absolute-position.y);
+                        }
+                    }
                     edited => {
                         if self.text != "" {
                             Dj.browser-tab = 1;

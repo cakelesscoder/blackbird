@@ -4,6 +4,7 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "../widgets/icons.slint";
 import { Slider, TipArea } from "../widgets/controls.slint";
+import { Typing } from "../widgets/services.slint";
 
 // A card with a heading and an optional line under it.
 export component SetCard inherits Rectangle {
@@ -239,6 +240,13 @@ export component CodeLine inherits Rectangle {
         TextInput {
             text: root.text;
             read-only: true;
+            changed has-focus => {
+                if self.has-focus {
+                    Typing.took(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                } else {
+                    Typing.left(self.absolute-position.x, self.absolute-position.y);
+                }
+            }
             font-family: "Noto Sans Mono";
             font-size: Theme.fs-small;
             color: Theme.text;

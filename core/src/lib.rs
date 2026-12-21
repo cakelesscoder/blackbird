@@ -8,7 +8,7 @@ pub mod netstate;
 pub mod library;
 mod awake;
 mod cast;
-mod castvideo;
+pub mod castvideo;
 mod livestream;
 mod ma;
 mod genres;

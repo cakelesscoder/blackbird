@@ -9,6 +9,7 @@ import { DropSpot } from "browser.slint";
 import { Win } from "../globals.slint";
 import { Link } from "../widgets/controls.slint";
 import { Lib } from "../library/state.slint";
+import { Typing } from "../widgets/services.slint";
 
 // ---------------- BPM, grid and key ----------------
 
@@ -460,6 +461,11 @@ component PadEditor inherits Rectangle {
                     self.clear-focus();
                 }
                 changed has-focus => {
+                    if self.has-focus {
+                        Typing.took(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                    } else {
+                        Typing.left(self.absolute-position.x, self.absolute-position.y);
+                    }
                     if !self.has-focus && self.text != "" && self.text != root.info.name {
                         Dj.pad-rename(root.pad, self.text);
                     }

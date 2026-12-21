@@ -45,6 +45,8 @@ export global Share {
     in property <bool> mute-local: true;
     in property <bool> smooth;
     in property <bool> video: true;
+    // TVs show the visualiser rather than the now-playing page.
+    in property <bool> cast-viz;
     in property <string> note;
     in property <string> cast-error;
     in property <string> last-error;
@@ -59,5 +61,6 @@ export global Share {
     callback set-mute-local(bool);
     callback set-smooth(bool);
     callback set-video(bool);
+    callback set-cast-viz(bool);
     callback open-ma();
 }

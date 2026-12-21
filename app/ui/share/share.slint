@@ -363,6 +363,17 @@ export component CastPopover inherits Rectangle {
                 picked(i) => { Share.set-video(i == 0); }
             }
         }
+        if Share.video: HorizontalLayout {
+            spacing: 8px;
+            Text { text: "TV picture"; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+            Seg {
+                mini: true;
+                tip: "Visualiser: the full-screen visualiser's style and colours, with the song along the bottom";
+                options: [{ label: "Now playing" }, { label: "Visualiser" }];
+                current: Share.cast-viz ? 1 : 0;
+                picked(i) => { Share.set-cast-viz(i == 1); }
+            }
+        }
         if Share.note != "": SetNote { text: Share.note; }
         SetNote { text: "Plays the whole live mix, under 1 s behind (TV video: about 6 s). Smooth adds a few seconds for weak Wi-Fi."; }
         if Share.last-error != "": Text { text: "Last attempt: " + Share.last-error; color: Theme.danger; font-size: Theme.fs-small; wrap: word-wrap; }

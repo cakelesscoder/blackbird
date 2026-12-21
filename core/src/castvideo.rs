@@ -30,6 +30,33 @@ const H: u32 = 720;
 const FPS: u32 = 30;
 const BANDS: usize = 64;
 
+/// The sound for one frame, for a visualiser the app draws.
+pub struct Sound<'a> {
+    /// The engine's log spectrum (0..255 a band).
+    pub spec: &'a [u8],
+    /// The last samples of the master output.
+    pub samples: &'a [f32; crate::audio::engine::VIZ_N],
+    /// Left and right: (mean of |sample|, peak).
+    pub levels: [(f32, f32); 2],
+    pub live: bool,
+    pub dt: f32,
+}
+
+/// Draws the visualiser for TVs (the app's visualisers live in the app, not here).
+pub trait Painter: Send {
+    /// Paint the frame (premultiplied RGBA, `w` × `h`, holding the backdrop) for this moment;
+    /// false when there's nothing to draw it with (the now-playing page is shown instead).
+    fn paint(&mut self, rgba: &mut [u8], w: u32, h: u32, sound: &Sound) -> bool;
+}
+
+type MakePainter = Box<dyn Fn() -> Box<dyn Painter> + Send + Sync>;
+static PAINTER: OnceLock<MakePainter> = OnceLock::new();
+
+/// The app's visualiser, for TVs (Settings: "Picture: Visualiser").
+pub fn set_painter(make: impl Fn() -> Box<dyn Painter> + Send + Sync + 'static) {
+    let _ = PAINTER.set(Box::new(make));
+}
+
 /// Where the running stream's files are, for the share server.
 static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -187,6 +214,7 @@ fn draw_loop(core: &Arc<Core>, mut out: ChildStdin, stop: &AtomicBool, join: Opt
     let mut spectrum: Option<(u32, crate::audio::spectrum::Spectrum)> = None;
     let mut level = [0f32; BANDS];
     let covers: Arc<Mutex<HashMap<String, Option<Arc<image::RgbaImage>>>>> = Arc::default();
+    let mut painter = PAINTER.get().map(|make| make());
     let start = Instant::now();
     let per = Duration::from_secs_f64(1.0 / FPS as f64);
     let mut sent: u64 = 0;
@@ -199,19 +227,20 @@ fn draw_loop(core: &Arc<Core>, mut out: ChildStdin, stop: &AtomicBool, join: Opt
         // What's on: the song, what's next, where it's up to, and the levels.
         // (now_playing locks the player and the engine itself: call it before taking either.)
         let (deck, song) = core.now_playing();
-        let next: Vec<Song> = {
+        let (next, viz_on): (Vec<Song>, bool) = {
             let p = core.player.lock();
             let from = p.index.map_or(0, |i| i + 1);
-            p.queue.iter().skip(from).filter(|s| Some(&s.id) != song.as_ref().map(|x| &x.id)).take(3).cloned().collect()
+            (p.queue.iter().skip(from).filter(|s| Some(&s.id) != song.as_ref().map(|x| &x.id)).take(3).cloned().collect(), p.settings.cast_viz)
         };
-        let (pos, len, mixing, playing, rate) = {
+        let (pos, len, mixing, playing, rate, levels) = {
             let e = core.engine.lock();
             let deck = &e.decks[deck];
             let playing = e.decks.iter().any(|d| d.playing);
             if playing {
                 e.viz_samples(&mut viz_buf);
             }
-            (deck.pos_secs(), deck.length_secs(), e.transition.is_some(), playing, e.out_rate)
+            let levels = if playing { e.viz_levels() } else { [(0.0, 0.0); 2] };
+            (deck.pos_secs(), deck.length_secs(), e.transition.is_some(), playing, e.out_rate, levels)
         };
         let spec = if playing {
             if spectrum.as_ref().map_or(true, |(r, _)| *r != rate) {
@@ -253,8 +282,23 @@ fn draw_loop(core: &Arc<Core>, mut out: ChildStdin, stop: &AtomicBool, join: Opt
             scene = Scene::build(key, song.as_ref(), &next, cover.as_deref(), &fonts, qr.as_ref());
         }
 
-        frame.data_mut().copy_from_slice(scene.base.data());
-        draw_live(&mut frame, &scene, &fonts, pos, len, mixing, &level);
+        // The visualiser (if picked and the app gave one), else the now-playing page.
+        let mut drew_viz = false;
+        if viz_on {
+            if let Some(p) = painter.as_mut() {
+                frame.data_mut().copy_from_slice(scene.viz_bg.data());
+                let sound = Sound { spec: &spec, samples: &viz_buf, levels, live: playing, dt };
+                drew_viz = p.paint(frame.data_mut(), W, H, &sound);
+                if drew_viz {
+                    frame.draw_pixmap(0, 0, scene.viz_top.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+                    draw_caption_live(&mut frame, &scene, &fonts, pos, len, mixing);
+                }
+            }
+        }
+        if !drew_viz {
+            frame.data_mut().copy_from_slice(scene.base.data());
+            draw_live(&mut frame, &scene, &fonts, pos, len, mixing, &level);
+        }
 
         // Send this frame for every frame slot that has come due (normally one).
         let due = (start.elapsed().as_secs_f64() * FPS as f64) as u64 + 1;
@@ -283,6 +327,9 @@ const BARS_H: f32 = 108.0;
 struct Scene {
     key: String,
     base: Pixmap,
+    /// The visualiser picture: the backdrop behind it, and what goes over it (the caption).
+    viz_bg: Pixmap,
+    viz_top: Pixmap,
     accent: [u8; 3],
     accent2: [u8; 3],
 }
@@ -310,6 +357,14 @@ impl Scene {
             }
             None => px.fill(Color::from_rgba8(14, 14, 20, 255)),
         }
+        // Behind the visualiser: the same backdrop, darker, so the picture stands out.
+        let mut viz_bg = px.clone();
+        for v in viz_bg.data_mut().chunks_exact_mut(4) {
+            for c in &mut v[..3] {
+                *c = (*c as u16 * 3 / 5) as u8;
+            }
+        }
+        let viz_top = caption(song, cover, f, qr);
 
         // Cover (or a placeholder), with rounded corners and a soft shadow.
         let (cx, cy) = (PAD, (H as f32 - BARS_H - COVER) / 2.0 - 10.0);
@@ -383,7 +438,73 @@ impl Scene {
                 y += 32.0;
             }
         }
-        Scene { key, base: px, accent, accent2 }
+        Scene { key, base: px, viz_bg, viz_top, accent, accent2 }
+    }
+}
+
+// The visualiser picture's caption, bottom left: cover, title, artist, and a thin progress line.
+const CAP_PAD: f32 = 48.0;
+const CAP_COVER: f32 = 104.0;
+const CAP_X: f32 = CAP_PAD + CAP_COVER + 26.0;
+const CAP_Y: f32 = H as f32 - CAP_PAD - CAP_COVER;
+
+/// What goes over the visualiser and only changes with the song (transparent elsewhere).
+fn caption(song: Option<&Song>, cover: Option<&image::RgbaImage>, f: &Fonts, qr: Option<&Qr>) -> Pixmap {
+    let mut px = Pixmap::new(W, H).unwrap();
+    // A shade along the bottom keeps the words readable over a busy picture.
+    let shade_from = CAP_Y - 70.0;
+    let d = px.data_mut();
+    for y in shade_from as u32..H {
+        let a = ((y as f32 - shade_from) / (H as f32 - shade_from)).powf(1.3) * 190.0;
+        for x in 0..W {
+            d[((y * W + x) * 4 + 3) as usize] = a as u8;
+        }
+    }
+    let (cx, cy) = (CAP_PAD, CAP_Y);
+    fill(&mut px, &rounded(cx + 3.0, cy + 6.0, CAP_COVER, CAP_COVER, 12.0), [0, 0, 0], 70);
+    let shape = rounded(cx, cy, CAP_COVER, CAP_COVER, 10.0);
+    match cover.and_then(|c| to_pixmap(&image::imageops::resize(c, CAP_COVER as u32, CAP_COVER as u32, image::imageops::FilterType::CatmullRom))) {
+        Some(img) => {
+            let paint = Paint {
+                shader: Pattern::new(img.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1.0, Transform::from_translate(cx, cy)),
+                anti_alias: true,
+                ..Default::default()
+            };
+            px.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
+        }
+        None => fill(&mut px, &shape, [40, 40, 52], 255),
+    }
+    let w = W as f32 - CAP_X - CAP_PAD;
+    let title = song.map(|s| s.title.as_str()).unwrap_or("Nothing playing");
+    f.draw(&mut px, &f.bold, title, 36.0, CAP_X, cy + 38.0, [255, 255, 255, 255], w);
+    if let Some(a) = song.and_then(|s| s.artist.as_deref()) {
+        f.draw(&mut px, &f.regular, a, 24.0, CAP_X, cy + 72.0, [255, 255, 255, 190], w);
+    }
+    // "Scan to join the mix", top right (drawn sharp, not scaled, so phones can read it).
+    if let Some(q) = qr {
+        draw_qr(&mut px, q, W as f32 - CAP_PAD - QR_BOX, CAP_PAD);
+    }
+    px
+}
+
+/// The caption's moving parts: progress and the mixing tag.
+fn draw_caption_live(px: &mut Pixmap, s: &Scene, f: &Fonts, pos: f64, len: f64, mixing: bool) {
+    let y = CAP_Y + CAP_COVER - 4.0;
+    let w = W as f32 - CAP_X - CAP_PAD;
+    let frac = if len > 0.0 { (pos / len).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    fill(px, &rounded(CAP_X, y, w, 4.0, 2.0), [255, 255, 255], 50);
+    if frac > 0.0 {
+        fill(px, &rounded(CAP_X, y, (w * frac).max(4.0), 4.0, 2.0), s.accent, 255);
+    }
+    let t = |x: f64| format!("{}:{:02}", (x.max(0.0) as u64) / 60, (x.max(0.0) as u64) % 60);
+    let times = format!("{} / {}", t(pos), t(len));
+    let tw = f.measure(&f.regular, &times, 18.0);
+    f.draw(px, &f.regular, &times, 18.0, CAP_X + w - tw, y - 14.0, [255, 255, 255, 160], tw + 4.0);
+    if mixing {
+        let mw = f.measure(&f.bold, "MIXING", 14.0);
+        let x = CAP_X + w - tw - mw - 48.0;
+        fill(px, &rounded(x, y - 36.0, mw + 24.0, 26.0, 13.0), s.accent, 255);
+        f.draw(px, &f.bold, "MIXING", 14.0, x + 12.0, y - 17.0, [12, 12, 18, 255], mw + 4.0);
     }
 }
 
