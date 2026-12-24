@@ -903,7 +903,15 @@ pub(crate) fn tag_bpm(s: &Song) -> Option<f64> {
 /// Bump when the detectors change so cached results are recomputed.
 /// 2: tempo octave rule (half-time feel over 155 BPM, by genre).
 /// 3: neural beat tracking (`audio::beats`): tempo, grid and bar 1 from tracked beats.
-pub(crate) const TRACK_INFO_VERSION: u32 = 3;
+/// 4: key detector: fitted templates in two registers, at one working rate whatever the file's
+///    sample rate (hi-res files used to get different keys from the same music).
+pub(crate) const TRACK_INFO_VERSION: u32 = 4;
+
+/// What tells one file of a song from another: its size on the server. A song keeps its id when
+/// its file is replaced (a better rip, a switch to FLAC), but hardly ever its exact size.
+fn source_size(s: &Song) -> Option<u64> {
+    s.extra.get("size").and_then(Value::as_u64).filter(|n| *n > 0)
+}
 
 /// What we remember about a song after analysing it once.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -913,11 +921,21 @@ pub struct TrackInfo {
     pub offset: f64,
     /// (tonic pitch class, minor)
     pub key: Option<(u8, bool)>,
+    /// The file this was measured on (`source_size`). None: not known (an entry from before
+    /// this was recorded, or one another machine shared).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub src: Option<u64>,
 }
 
 impl TrackInfo {
-    fn from_analysis(a: &crate::audio::analysis::Analysis) -> Self {
-        Self { v: TRACK_INFO_VERSION, bpm: a.detected_bpm, offset: a.detected_offset, key: a.key.map(|k| (k.tonic, k.minor)) }
+    fn from_analysis(a: &crate::audio::analysis::Analysis, src: Option<u64>) -> Self {
+        Self { v: TRACK_INFO_VERSION, bpm: a.detected_bpm, offset: a.detected_offset, key: a.key.map(|k| (k.tonic, k.minor)), src }
+    }
+
+    /// Measured on a different file from the one the song has now: its tempo, grid and key
+    /// belong to the old audio (another master can be a few percent faster, or start later).
+    fn from_another_file(&self, now: Option<u64>) -> bool {
+        matches!((self.src, now), (Some(was), Some(now)) if was != now)
     }
 
     /// An entry still current, or None when the song needs analysing again: every older
@@ -1320,13 +1338,23 @@ impl Core {
 
     /// The cached analysis of a song, brought up to date for the current detector where that
     /// needs no audio (see `TrackInfo::upgrade`). None: it has to be analysed (again).
-    fn cached_info(&self, id: &str, genre: Option<&str>) -> Option<TrackInfo> {
+    fn cached_info(&self, song: &Song) -> Option<TrackInfo> {
+        let (id, genre, size) = (song.id.as_str(), song_genre(song), source_size(song));
         let mut info = self.track_info.lock();
-        let old = info.get(id)?;
+        let old = info.get_mut(id)?;
+        // The song's file was replaced since: analyse the new one.
+        if old.from_another_file(size) {
+            return None;
+        }
         if old.v == TRACK_INFO_VERSION {
+            // Not known which file it came from: taken to be this one, so a later swap shows.
+            if old.src.is_none() {
+                old.src = size;
+            }
             return Some(old.clone());
         }
-        let new = old.upgrade(genre)?;
+        let mut new = old.upgrade(genre.as_deref())?;
+        new.src = new.src.or(size);
         info.insert(id.to_string(), new.clone());
         self.info_sync.dirty.store(true, Ordering::Relaxed);
         Some(new)
@@ -1336,7 +1364,7 @@ impl Core {
     /// that the track lists and the Auto DJ read.
     pub fn analyse_songs(self: &Arc<Self>, songs: Vec<Song>) {
         let before = self.track_info.lock().values().filter(|t| t.v != TRACK_INFO_VERSION).count();
-        let todo: Vec<Song> = songs.into_iter().filter(|s| self.cached_info(&s.id, song_genre(s).as_deref()).is_none()).collect();
+        let todo: Vec<Song> = songs.into_iter().filter(|s| self.cached_info(s).is_none()).collect();
         if self.track_info.lock().values().filter(|t| t.v != TRACK_INFO_VERSION).count() != before {
             self.save_track_info();
             self.sync_track_info();
@@ -1560,7 +1588,7 @@ impl Core {
                     anyhow::bail!("cancelled");
                 }
                 let a = crate::audio::analysis::analyze(&buf, song_genre(&song).as_deref());
-                self.track_info.lock().insert(song.id.clone(), TrackInfo::from_analysis(&a));
+                self.track_info.lock().insert(song.id.clone(), TrackInfo::from_analysis(&a, source_size(&song)));
                 Ok(())
             })();
             {
@@ -4393,7 +4421,7 @@ impl Core {
     fn analysis_thread(self: Arc<Self>, d: usize, load_id: u64, t: Arc<TrackBuffer>, song: Option<Song>) {
         let id = song.as_ref().map(|s| s.id.clone());
         let genre = song.as_ref().and_then(song_genre);
-        let known = id.as_ref().and_then(|id| self.cached_info(id, genre.as_deref())).map(|i| i.known());
+        let known = song.as_ref().and_then(|s| self.cached_info(s)).map(|i| i.known());
         let sr = t.sample_rate as usize;
         let mut az = Analyzer::new(t.sample_rate);
         let mut published_secs = -1.0f64;
@@ -4420,7 +4448,7 @@ impl Core {
                 self.apply_user_grid(id.as_deref(), &mut a);
                 if finished && known.is_none() {
                     if let Some(id) = &id {
-                        let info = TrackInfo::from_analysis(&a);
+                        let info = TrackInfo::from_analysis(&a, song.as_ref().and_then(source_size));
                         self.track_info.lock().insert(id.clone(), info);
                         self.save_track_info();
                     }
@@ -4889,10 +4917,27 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_file_is_analysed_again() {
+        let info = |src| TrackInfo { v: TRACK_INFO_VERSION, bpm: Some(123.0), offset: 0.1, key: None, src };
+        // Same id, another file (the album was swapped for FLAC): what was measured is stale.
+        assert!(info(Some(9_000_000)).from_another_file(Some(112_000_000)));
+        assert!(!info(Some(9_000_000)).from_another_file(Some(9_000_000)));
+        // Nothing to compare (an entry another machine shared, a local file with no size): kept.
+        assert!(!info(None).from_another_file(Some(9_000_000)));
+        assert!(!info(Some(9_000_000)).from_another_file(None));
+        // The size travels in the saved cache, and older caches without it still load.
+        let saved = serde_json::to_string(&info(Some(42))).unwrap();
+        assert_eq!(serde_json::from_str::<TrackInfo>(&saved).unwrap().src, Some(42));
+        assert_eq!(serde_json::from_str::<TrackInfo>(r#"{"v":3,"bpm":120.0,"offset":0.0,"key":[0,false]}"#).unwrap().src, None);
+        assert!(!serde_json::to_string(&info(None)).unwrap().contains("src"));
+    }
+
+    #[test]
     fn old_tempo_cache_is_reanalysed() {
-        let old = |v: u32| TrackInfo { v, bpm: Some(128.0), offset: 0.25, key: Some((9, true)) };
+        let old = |v: u32| TrackInfo { v, bpm: Some(128.0), offset: 0.25, key: Some((9, true)), src: None };
         assert!(old(1).upgrade(None).is_none());
         assert!(old(2).upgrade(Some("Electronic")).is_none());
+        assert!(old(3).upgrade(None).is_none());
         let cur = old(TRACK_INFO_VERSION).upgrade(None).unwrap();
         assert_eq!((cur.bpm, cur.offset), (Some(128.0), 0.25));
     }

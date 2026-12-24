@@ -88,7 +88,7 @@ pub fn decode(s: &str) -> HashMap<String, TrackInfo> {
                 Some((n.parse::<u8>().ok().filter(|n| *n < 12)?, m == "m"))
             })
             .flatten();
-        out.insert(id.to_string(), TrackInfo { v, bpm, offset, key });
+        out.insert(id.to_string(), TrackInfo { v, bpm, offset, key, src: None });
     }
     out
 }
@@ -187,10 +187,10 @@ mod tests {
     #[test]
     fn round_trips() {
         let mut m = HashMap::new();
-        m.insert("abc".to_string(), TrackInfo { v: TRACK_INFO_VERSION, bpm: Some(128.00004), offset: 0.12345, key: Some((9, true)) });
-        m.insert("def".to_string(), TrackInfo { v: TRACK_INFO_VERSION, bpm: None, offset: 0.0, key: None });
-        m.insert("lt-local".to_string(), TrackInfo { v: TRACK_INFO_VERSION, bpm: Some(90.0), offset: 0.0, key: None });
-        m.insert("old".to_string(), TrackInfo { v: 1, bpm: Some(90.0), offset: 0.0, key: None });
+        m.insert("abc".to_string(), TrackInfo { v: TRACK_INFO_VERSION, bpm: Some(128.00004), offset: 0.12345, key: Some((9, true)), src: None });
+        m.insert("def".to_string(), TrackInfo { v: TRACK_INFO_VERSION, bpm: None, offset: 0.0, key: None, src: None });
+        m.insert("lt-local".to_string(), TrackInfo { v: TRACK_INFO_VERSION, bpm: Some(90.0), offset: 0.0, key: None, src: None });
+        m.insert("old".to_string(), TrackInfo { v: 1, bpm: Some(90.0), offset: 0.0, key: None, src: None });
         let d = decode(&encode(&m));
         assert_eq!(d.len(), 3);
         assert_eq!(d["old"].v, 1);
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn newer_wins() {
-        let t = |v| TrackInfo { v, bpm: Some(120.0), offset: 0.0, key: None };
+        let t = |v| TrackInfo { v, bpm: Some(120.0), offset: 0.0, key: None, src: None };
         assert!(better(&t(1), None));
         assert!(better(&t(TRACK_INFO_VERSION), Some(&t(1))));
         assert!(!better(&t(1), Some(&t(TRACK_INFO_VERSION))));
