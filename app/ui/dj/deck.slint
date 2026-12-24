@@ -1603,12 +1603,24 @@ export component DeckPanel inherits Rectangle {
                     horizontal-stretch: 1;
                     min-width: root.compact ? 0 : 92px * root.mx;
                     min-height: root.compact ? 0 : 92px * root.mx;
-                    if !root.compact: JogWheel {
-                        deck: root.deck;
-                        width: root.jog-size;
-                        height: self.width;
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
+                    // A plain square clip round the wheel (with room for its shadow). The card is
+                    // drawn through a layer (its rounded clip) that Slint sizes by everything inside
+                    // it and then places on whole pixels: without this the turning platter moved
+                    // those bounds by fractions of a pixel, and the whole card hopped a pixel up and
+                    // down for part of every turn. A clip's own box is all that counts towards them.
+                    if !root.compact: Rectangle {
+                        x: -30px;
+                        y: -30px;
+                        width: parent.width + 60px;
+                        height: parent.height + 60px;
+                        clip: true;
+                        JogWheel {
+                            deck: root.deck;
+                            width: root.jog-size;
+                            height: self.width;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
                     }
                 }
                 if root.deck == 1: DeckTransport { deck: root.deck; mx: root.mx; }
