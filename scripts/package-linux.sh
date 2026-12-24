@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stage and tar the Linux release: target/dist/blackbird-<ver>-linux-x86_64{,.tar.gz}.
-# Usage: scripts/package-linux.sh   (after `cargo build --release -p blackbird`)
+# Run by scripts/build-linux.sh, which builds the program first.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 ver="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/core/Cargo.toml" | head -1)"
@@ -9,6 +9,7 @@ out="$root/target/dist/$name"
 rm -rf "$out" && mkdir -p "$out"
 install -m755 "$root/target/release/blackbird-native" "$out/blackbird"
 strip "$out/blackbird"
+(cd "$root" && . scripts/clean-paths.sh && check_clean "$out/blackbird")
 # Skylark's built-in updater only takes a file named "skylark" from the tarball (a link won't
 # do). Ship one copy under that name for the switch-over release, then drop it.
 cp "$out/blackbird" "$out/skylark"

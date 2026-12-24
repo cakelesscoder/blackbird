@@ -198,7 +198,7 @@ files (`alsa-lib`, `dbus`, `fontconfig` on Arch; `libasound2-dev`, `libdbus-1-de
 ```sh
 cargo build --release -p blackbird     # target/release/blackbird-native
 cargo test -p blackbird-core
-scripts/package-linux.sh               # strips it and makes the release tarball in target/dist
+scripts/build-linux.sh                 # release build + tarball in target/dist, without your folder names in it
 ```
 
 The `ort` crate downloads a prebuilt ONNX Runtime during the first build. On macOS,

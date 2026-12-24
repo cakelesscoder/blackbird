@@ -12,10 +12,12 @@ sdk="${XWIN_CACHE_DIR:-$HOME/.cache/cargo-xwin}/xwin/sdk/lib/um/x86_64"
 for lib in DirectML PathCch; do
   [ -e "$sdk/$lib.lib" ] || ln -s "${lib,,}.lib" "$sdk/$lib.lib"
 done
+. scripts/clean-paths.sh
 cargo xwin build --release -p blackbird --target x86_64-pc-windows-msvc
 rel=target/x86_64-pc-windows-msvc/release
 stage=target/dist/windows
 mkdir -p "$stage"
+check_clean "$rel/blackbird-native.exe"
 cp "$rel/blackbird-native.exe" "$stage/Blackbird.exe"
 cp -L "$rel/DirectML.dll" "$stage/DirectML.dll"
 out="target/dist/Blackbird_${ver}_x64_en-US.msi"
