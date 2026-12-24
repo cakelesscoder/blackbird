@@ -20,35 +20,11 @@ component QueueTools inherits FlexboxLayout {
     cross-axis-alignment: center;
     // Too narrow for the row of actions: they move into a menu.
     property <bool> compact: root.width < 320px;
-    if Queue.selected > 0: Text {
-        text: Queue.selected + " selected";
-        color: Theme.text-dim;
-        font-size: Theme.fs-small;
-        vertical-alignment: center;
-        height: 22px;
-        horizontal-stretch: 1;
-    }
-    if Queue.selected > 0: VerticalLayout {
-        alignment: center;
-        TextBtn { text: "Play next"; tip: "Move the selection to right after the playing track"; clicked => { Queue.play-next(); } }
-    }
-    if Queue.selected > 0: VerticalLayout {
-        alignment: center;
-        TextBtn { text: "To end"; clicked => { Queue.to-end(); } }
-    }
-    if Queue.selected > 0: VerticalLayout {
-        alignment: center;
-        TextBtn { text: "Remove"; danger: true; tip: "Remove (Delete)"; clicked => { Queue.remove-selected(); } }
-    }
-    if Queue.selected > 0 && Queue.server: VerticalLayout {
-        alignment: center;
-        TextBtn { text: "More…"; tip: "Add to playlist and more"; clicked => { Queue.more(self.absolute-position.x, self.absolute-position.y + 24px); } }
-    }
-    if Queue.selected > 0: VerticalLayout {
-        alignment: center;
-        TextBtn { text: "✕"; tip: "Esc"; clicked => { Queue.select-none(); } }
-    }
-    if Queue.selected == 0: Text {
+    // While rows are selected the tools are hidden, not taken out: they keep their place and
+    // their height (SelectionBar is drawn over them), so the list below never moves.
+    property <bool> on: Queue.selected == 0;
+    Text {
+        visible: root.on;
         text: Queue.summary;
         color: Theme.text-dim;
         font-size: Theme.fs-small;
@@ -57,9 +33,11 @@ component QueueTools inherits FlexboxLayout {
         height: 22px;
         horizontal-stretch: 1;
     }
-    if Queue.selected == 0 && Queue.count > 1: VerticalLayout {
+    if Queue.count > 1: VerticalLayout {
         alignment: center;
         ab := TextBtn {
+            visible: root.on;
+            enabled: root.on;
             text: "Artists";
             on: pop.is-open;
             tip: "Artists in the queue: take one out entirely";
@@ -138,35 +116,67 @@ component QueueTools inherits FlexboxLayout {
             }
         }
     }
-    if !root.compact && Queue.selected == 0 && Queue.server && Queue.count > 0: VerticalLayout {
+    if !root.compact && Queue.server && Queue.count > 0: VerticalLayout {
         alignment: center;
-        TextBtn { text: "Save"; tip: "Save the whole queue as a new playlist"; clicked => { Queue.save(); } }
+        TextBtn { visible: root.on; enabled: root.on; text: "Save"; tip: "Save the whole queue as a new playlist"; clicked => { Queue.save(); } }
     }
-    if !root.compact && Queue.selected == 0: VerticalLayout {
+    if !root.compact: VerticalLayout {
         alignment: center;
-        TextBtn { text: "Replan"; tip: "Re-plan the tracks still to come into a smooth running order (tempo, key, artist variety), keeping the next track if it's already cued"; clicked => { Queue.replan(); } }
+        TextBtn { visible: root.on; enabled: root.on; text: "Replan"; tip: "Re-plan the tracks still to come into a smooth running order (tempo, key, artist variety), keeping the next track if it's already cued"; clicked => { Queue.replan(); } }
     }
-    if !root.compact && Queue.selected == 0: VerticalLayout {
+    if !root.compact: VerticalLayout {
         alignment: center;
-        TextBtn { text: "Shuffle rest"; tip: "Shuffle only the tracks still to come"; clicked => { Queue.shuffle-rest(); } }
+        TextBtn { visible: root.on; enabled: root.on; text: "Shuffle rest"; tip: "Shuffle only the tracks still to come"; clicked => { Queue.shuffle-rest(); } }
     }
-    if !root.compact && Queue.selected == 0 && Queue.current > 0: VerticalLayout {
+    if !root.compact && Queue.current > 0: VerticalLayout {
         alignment: center;
-        TextBtn { text: "Clear played"; tip: "Remove the tracks before the current one"; clicked => { Queue.clear-played(); } }
+        TextBtn { visible: root.on; enabled: root.on; text: "Clear played"; tip: "Remove the tracks before the current one"; clicked => { Queue.clear-played(); } }
     }
-    if !root.compact && Queue.selected == 0: VerticalLayout {
+    if !root.compact: VerticalLayout {
         alignment: center;
-        TextBtn { text: "Clear"; tip: "Clear everything except the current track"; clicked => { Queue.clear(); } }
+        TextBtn { visible: root.on; enabled: root.on; text: "Clear"; tip: "Clear everything except the current track"; clicked => { Queue.clear(); } }
     }
-    if root.compact && Queue.selected == 0 && Queue.count > 0: VerticalLayout {
+    if root.compact && Queue.count > 0: VerticalLayout {
         alignment: center;
         IconButton {
+            visible: root.on;
+            enabled: root.on;
             icon: "more";
             size: 24px;
             icon-size: 14px;
             tip: "Queue actions";
             clicked => { Queue.actions(self.absolute-position.x, self.absolute-position.y + 26px); }
         }
+    }
+}
+
+// What to do with the selected rows. One line, drawn over the queue tools (in their box) while
+// rows are selected. It used to replace them in the layout; being a line shorter, the whole list
+// jumped up half a row at the first click, and the second click of a double-click landed on the
+// next row instead of playing the one you meant.
+component SelectionBar inherits Rectangle {
+    // Not enough room to name every action: moving goes into the More… menu.
+    property <bool> tight: root.width < 330px;
+    HorizontalLayout {
+        x: 12px;
+        y: 2px;
+        width: parent.width - 20px;
+        height: 22px;
+        spacing: 2px;
+        Text {
+            text: Queue.selected + " selected";
+            color: Theme.text-dim;
+            font-size: Theme.fs-small;
+            vertical-alignment: center;
+            overflow: elide;
+            min-width: 0;
+            horizontal-stretch: 1;
+        }
+        if !root.tight: TextBtn { text: "Play next"; tip: "Move the selection to right after the playing track"; clicked => { Queue.play-next(); } }
+        if !root.tight: TextBtn { text: "To end"; clicked => { Queue.to-end(); } }
+        TextBtn { text: "Remove"; danger: true; tip: "Remove (Delete)"; clicked => { Queue.remove-selected(); } }
+        TextBtn { text: "More…"; tip: "Play next, move to the end, add to a playlist and more"; clicked => { Queue.more(self.absolute-position.x, self.absolute-position.y + 24px); } }
+        TextBtn { text: "✕"; tip: "Esc"; clicked => { Queue.select-none(); } }
     }
 }
 
@@ -188,11 +198,33 @@ export component QueueList inherits Rectangle {
     }
     VerticalLayout {
         QueueTools { }
-        Rectangle {
+        listbox := Rectangle {
             vertical-stretch: 1;
-            DropZone {
+            lz := DropZone {
                 key: "queue";
                 label: Dnd.kind == "queue" ? "Move to the end" : "Add to queue";
+                // Lit only when it is where the drop goes (under the last row, or an empty
+                // queue): over a row, that row's line shows the place instead.
+                show-highlight: Dnd.target == "queue";
+            }
+            // Coming off the last row into the space under it, the row gives the target up:
+            // the list takes it (the end of the queue).
+            property <string> dnd-target: Dnd.target;
+            changed dnd-target => {
+                if Dnd.active && lz.over && Dnd.target == "" {
+                    Dnd.target = "queue";
+                    Dnd.target-label = lz.label;
+                }
+            }
+            // Dragging near the top or bottom edge scrolls the list, to reach rows out of view.
+            property <length> dnd-y: Dnd.y - self.absolute-position.y;
+            property <int> edge: !Dnd.active || Dnd.x < self.absolute-position.x || Dnd.x > self.absolute-position.x + self.width ? 0
+                : self.dnd-y > -12px && self.dnd-y < 34px ? -1
+                : self.dnd-y > self.height - 34px && self.dnd-y < self.height + 12px ? 1 : 0;
+            Timer {
+                interval: 16ms;
+                running: listbox.edge != 0;
+                triggered => { sa.scroll-by(listbox.edge * 9px); }
             }
             if Queue.count == 0: Text {
                 x: 24px;
@@ -379,13 +411,19 @@ export component QueueList inherits Rectangle {
             padding-right: 12px;
             height: 26px;
             Text {
-                text: "Click, Ctrl- or Shift-click to select · drag to reorder · Del removes";
+                text: "Double-click plays · drag to reorder · click, Ctrl- or Shift-click selects · Del removes";
                 color: Theme.text-dim;
                 font-size: Theme.fs-small;
                 vertical-alignment: center;
                 overflow: elide;
             }
         }
+    }
+    if Queue.selected > 0: SelectionBar {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: listbox.y;
     }
 }
 

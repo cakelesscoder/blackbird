@@ -389,8 +389,13 @@ pub fn install(ui: &AppWindow, ctx: &Arc<Ctx>) {
     }
     q.on_remove_selected(|| remove_many(removable()));
     q.on_more(|x, y| {
-        let songs = songs_at(&selected());
-        super::library::menu::open(x, y, super::library::menu::Target { songs, ..Default::default() });
+        // The same menu as a right-click on the selection: moving and removing included (in a
+        // narrow panel the bar has no room for those by name). The playing row stays where it is.
+        let all = selected();
+        let idx = Q.with(|q| q.borrow().index);
+        let ix: Vec<usize> = all.iter().copied().filter(|&j| Some(j) != idx).collect();
+        let songs = songs_at(if ix.is_empty() { &all } else { &ix });
+        super::library::menu::open(x, y, super::library::menu::Target { songs, queue: if ix.is_empty() { None } else { Some(ix) }, ..Default::default() });
     });
     q.on_actions(|x, y| {
         let ui = app().ui();
