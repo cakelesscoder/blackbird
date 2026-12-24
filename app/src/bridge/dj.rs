@@ -74,8 +74,6 @@ struct Simple {
 
 #[derive(Default)]
 struct Clock {
-    pos: f64,
-    at: Option<Instant>,
     shown: f64,
 }
 
@@ -805,19 +803,20 @@ fn refresh(st: &Shared, full: bool) {
     };
     let now = Instant::now();
     let g = ui.global::<Dj>();
-    // Positions, eased between the audio thread's updates.
+    // Positions, carried on between the audio thread's updates. Those come a buffer at a time
+    // (25 to 45 ms apart on some outputs, slower than the frames here), so the playhead is
+    // placed from when the audio thread says it last moved them. Timing it from the frame that
+    // first saw the change instead was up to a frame late, differently each buffer: the
+    // waveform shook by a pixel or two.
     let mut pos = [0.0; 2];
     {
         let mut s = st.borrow_mut();
+        let age = snap.age.clamp(0.0, 0.25);
         for d in 0..2 {
             let ds = &snap.decks[d];
             let c = &mut s.clocks[d];
-            if ds.pos != c.pos || c.at.is_none() {
-                c.pos = ds.pos;
-                c.at = Some(now);
-            }
             let moving = ds.playing && !ds.buffering && !ds.scratching;
-            let mut p = if moving { ds.pos + now.duration_since(c.at.unwrap()).as_secs_f64().min(0.25) * ds.rate } else { ds.pos };
+            let mut p = if moving { ds.pos + age * ds.rate } else { ds.pos };
             if ds.duration > 0.0 {
                 p = p.min(ds.duration);
             }

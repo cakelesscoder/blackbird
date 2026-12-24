@@ -426,8 +426,16 @@ impl Player {
     }
 
     /// Songs follow each other as they are (no mixing): a queue played in order, not shuffled.
+    /// What radio adds after it isn't part of that order: Auto DJ mixes into its picks.
     fn straight(&self) -> bool {
-        self.ordered && !self.shuffle
+        self.ordered && !self.shuffle && !self.next_index(true).is_some_and(|i| is_radio_pick(&self.queue[i]))
+    }
+
+    /// What's coming up was rearranged for mixing (songs mixed in, a replan): the queue is no
+    /// longer the album or playlist in its own order, so Auto DJ mixes it. A gapless handoff
+    /// already armed for the next song is planned again as a mix.
+    fn unorder(&mut self) -> bool {
+        std::mem::take(&mut self.ordered)
     }
 
     fn wants_analysis(&self) -> bool {
@@ -3361,6 +3369,9 @@ impl Core {
         let rest = crate::flow::scatter(rest, songs, &info);
         p.queue.extend(rest);
         let added = p.queue.len() - before;
+        if added > 0 && p.unorder() {
+            self.replan_pending(&mut p);
+        }
         self.revalidate_next(&mut p);
         drop(p);
         self.emit_player();
@@ -3411,6 +3422,9 @@ impl Core {
         };
         p.queue.truncate(start);
         p.queue.extend(rest);
+        if p.unorder() {
+            self.replan_pending(&mut p);
+        }
         self.revalidate_next(&mut p);
         drop(p);
         self.emit_player();
@@ -3425,7 +3439,9 @@ impl Core {
         let from = p.index.and_then(|i| p.queue.get(i).cloned());
         let rest = Self::flow_shuffle(from.as_ref(), rest, &info);
         p.queue.extend(rest);
-        p.ordered = false;
+        if p.unorder() {
+            self.replan_pending(&mut p);
+        }
         self.revalidate_next(&mut p);
         drop(p);
         self.emit_player();
@@ -4839,6 +4855,37 @@ mod tests {
         p.index = Some(0);
         p.bad.insert("b".into());
         assert_eq!(ids(&p, 2), ["new", "c"]);
+    }
+
+    #[test]
+    fn an_album_plays_straight_until_radio_takes_over() {
+        let song = |id: &str| Song { id: id.into(), title: id.into(), artist: None, album: None, duration: None, suffix: None, extra: Map::new() };
+        let mut p = Player::new(Settings::default());
+        p.settings.dj_mode = true;
+        p.repeat = Repeat::Off;
+        p.queue = ["a", "b", "c"].map(song).to_vec();
+        p.index = Some(0);
+        // A mix or a shuffle: Auto DJ mixes it.
+        assert!(p.mix_secs() >= 0.5);
+        // An album in its own order plays gapless, even in DJ mode...
+        p.ordered = true;
+        assert_eq!(p.mix_secs(), 0.0);
+        // ...up to its last song: radio's pick after it is mixed into, and so are the rest.
+        let mut pick = song("r1");
+        pick.extra.insert(RADIO_MARK.into(), Value::Bool(true));
+        p.queue.push(pick.clone());
+        p.queue.push(pick);
+        p.index = Some(1);
+        assert_eq!(p.mix_secs(), 0.0);
+        p.index = Some(2);
+        assert!(p.mix_secs() >= 0.5);
+        p.index = Some(3);
+        assert!(p.mix_secs() >= 0.5);
+        // Mixed in or replanned: no longer the album's order.
+        p.index = Some(0);
+        assert!(p.unorder());
+        assert!(p.mix_secs() >= 0.5);
+        assert!(!p.unorder());
     }
 
     #[test]

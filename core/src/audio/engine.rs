@@ -571,6 +571,10 @@ pub struct Engine {
     /// A synced pair where the user moved `.0` by hand (scratch, throw, bar jump): sync holds
     /// off while it's handled, then slides that deck (only) back onto the beat.
     sync_settle: Option<usize>,
+    /// When the audio callback last ran. The positions only move there, a buffer at a time
+    /// (tens of milliseconds apart on some outputs), so whoever draws them needs to know how
+    /// old they are to place the playhead in between.
+    rendered_at: Option<std::time::Instant>,
 }
 
 /// Tempo ratio that brings `bpm` to `target`, allowing half/double time,
@@ -623,6 +627,7 @@ impl Engine {
             meter_decay: (-1.0 / (0.25 * fs)).exp(),
             output_error: None,
             want_rate: None,
+            rendered_at: None,
         }
     }
 
@@ -1793,6 +1798,7 @@ impl Engine {
 
     /// Fill an interleaved output buffer.
     pub fn render(&mut self, out: &mut [f32], channels: usize) {
+        self.rendered_at = Some(std::time::Instant::now());
         let channels = channels.max(1);
         self.follow_sync();
         let out_rate = self.out_rate as f64;
@@ -2051,6 +2057,7 @@ impl Engine {
 
     pub fn snapshot(&self) -> EngineSnapshot {
         EngineSnapshot {
+            age: self.rendered_at.map_or(0.0, |t| t.elapsed().as_secs_f64()),
             decks: [self.deck_snapshot(0), self.deck_snapshot(1)],
             crossfader: self.crossfader,
             master: self.master,
@@ -2210,6 +2217,9 @@ pub struct DeckSnapshot {
 
 #[derive(Serialize, Clone)]
 pub struct EngineSnapshot {
+    /// Seconds since the audio callback last ran: how old the deck positions are. A playing
+    /// deck is really at `pos + age * rate` (0 before the output has started).
+    pub age: f64,
     pub decks: [DeckSnapshot; DECKS],
     pub crossfader: f32,
     pub master: f32,
@@ -2282,6 +2292,25 @@ mod tests {
             e.render(c, 2);
         }
         out
+    }
+
+    /// The positions move a buffer at a time; the snapshot says how old they are, so a view
+    /// can place the playhead between two buffers instead of guessing when they changed.
+    #[test]
+    fn snapshot_says_how_old_the_positions_are() {
+        let mut e = Engine::new(48000);
+        assert_eq!(e.snapshot().age, 0.0, "nothing rendered yet");
+        e.load(0, tone_track(2.0, 48000), 1);
+        e.play(0);
+        run(&mut e, 0.1);
+        let fresh = e.snapshot();
+        assert!(fresh.age < 0.02, "just rendered: {}", fresh.age);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let later = e.snapshot();
+        assert_eq!(later.decks[0].pos, fresh.decks[0].pos);
+        assert!(later.age >= 0.03 && later.age >= fresh.age + 0.03, "aged: {} -> {}", fresh.age, later.age);
+        run(&mut e, 0.01);
+        assert!(e.snapshot().age < 0.02);
     }
 
     #[test]
